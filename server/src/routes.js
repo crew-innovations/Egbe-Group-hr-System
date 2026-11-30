@@ -939,9 +939,9 @@ export function registerRoutes(app) {
       await client.query('BEGIN');
       const saved = await client.query(
         `UPDATE onboarding_steps
-         SET done = $3, note = $4,
-             done_at = CASE WHEN $3 THEN now() ELSE NULL END,
-             done_by = CASE WHEN $3 THEN $5 ELSE NULL END
+         SET done = $3::boolean, note = $4,
+             done_at = CASE WHEN $3::boolean THEN now() ELSE NULL END,
+             done_by = CASE WHEN $3::boolean THEN $5::integer ELSE NULL END
          WHERE worker_id = $1 AND step_key = $2`,
         [worker.id, key, done, note, req.user.id],
       );
