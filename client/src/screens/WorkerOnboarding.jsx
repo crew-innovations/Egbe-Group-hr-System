@@ -70,17 +70,29 @@ export function WorkerOnboarding() {
       {board.readiness.warnings?.length ? <ul className="warn">{board.readiness.warnings.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
-      <form className="filters" onSubmit={saveType}>
-        <label>
-          Hire type
-          <select value={hireType} disabled={!board.canSetType} onChange={(event) => setHireType(event.target.value)}>
-            <option value="">Not started</option>
-            {board.types.map((type) => <option key={type.key} value={type.key}>{type.label}</option>)}
-          </select>
-        </label>
-        {board.canSetType ? <button className="button" type="submit" disabled={!hireType || hireType === board.hireType}>Use this checklist</button> : null}
+      <form className="panel form-card" onSubmit={saveType}>
+        <h2>Hire type</h2>
+        <p className="hint">Pick one list for this worker. The steps below change with the type.</p>
+        <div className="field-stack">
+          <label>
+            Checklist
+            <select value={hireType} disabled={!board.canSetType} onChange={(event) => setHireType(event.target.value)}>
+              <option value="">Not started</option>
+              {board.types.map((type) => <option key={type.key} value={type.key}>{type.label}</option>)}
+            </select>
+          </label>
+        </div>
+        {board.canSetType ? (
+          <div className="form-actions">
+            <button className="button" type="submit" disabled={!hireType || hireType === board.hireType}>
+              Use this checklist
+            </button>
+          </div>
+        ) : null}
       </form>
-      {board.progress.total ? <p>{board.progress.done} of {board.progress.total} ticked{board.progress.nextStep ? `. Next: ${board.progress.nextStep}` : ''}.</p> : <p>Choose a hire type to open the steps.</p>}
+      {board.progress.total
+        ? <p>{board.progress.done} of {board.progress.total} ticked{board.progress.nextStep ? `. Next: ${board.progress.nextStep}` : ''}.</p>
+        : <p className="lede">Still <strong>Not started</strong> — select Overseas hire, In-country transfer, Part-time, Emirati, Office staff, or GCC national, then save.</p>}
       <div className="steps">
         {board.steps.map((step) => (
           <article className={step.done ? 'step step-done' : 'step'} key={step.key}>

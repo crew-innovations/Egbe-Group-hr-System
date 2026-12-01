@@ -1,4 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { query } from './db.js';
+
+const uploadDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../uploads');
+fs.mkdirSync(uploadDir, { recursive: true });
 
 function site() {
   return String(process.env.WP_URL || '').replace(/\/$/, '');
@@ -16,6 +23,46 @@ function authHeader() {
 function cleanMessage(data) {
   const raw = data?.message || 'The website did not accept this vacancy.';
   return String(raw).replace(/<[^>]+>/g, '');
+}
+
+function mapCandidateStatus(value) {
+  const status = String(value || '').toLowerCase();
+  if (status === 'placed' || status === 'hired') return 'placed';
+  if (status === 'rejected' || status === 'closed') return 'rejected';
+  if (status === 'hold' || status === 'on_hold') return 'hold';
+  if (status === 'screening' || status === 'interview') return 'screening';
+  return 'new';
+}
+
+function profileValue(profile, keys) {
+  if (!profile || typeof profile !== 'object') return '';
+  for (const key of keys) {
+    if (profile[key]) return String(profile[key]).trim();
+  }
+  const lower = Object.fromEntries(Object.entries(profile).map(([key, value]) => [key.toLowerCase(), value]));
+  for (const key of keys) {
+    if (lower[key.toLowerCase()]) return String(lower[key.toLowerCase()]).trim();
+  }
+  return '';
+}
+
+async function downloadCv(files) {
+  if (!Array.isArray(files) || !files.length) return { stored: '', name: '' };
+  const file = files[0] || {};
+  const url = file.url || file.source_url || '';
+  const name = file.name || file.filename || path.basename(String(url).split('?')[0] || 'cv.bin');
+  if (!url || !/^https?:\/\//i.test(url)) return { stored: '', name: name || '' };
+  try {
+    const response = await fetch(url, { headers: { Authorization: authHeader() } });
+    if (!response.ok) return { stored: '', name };
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const ext = path.extname(name) || '.bin';
+    const stored = `${randomBytes(12).toString('hex')}${ext.toLowerCase()}`;
+    fs.writeFileSync(path.join(uploadDir, stored), buffer);
+    return { stored, name };
+  } catch {
+    return { stored: '', name };
+  }
 }
 
 export async function pushVacancy(row) {
@@ -84,4 +131,103 @@ export async function syncStoredVacancies() {
       console.error(`Website vacancy ${row.id} was not updated: ${error.message}`);
     }
   }
+}
+
+export async function pullWebsiteCandidates() {
+  if (!websiteConfigured()) {
+    return { configured: false, imported: 0, updated: 0, errors: ['Website credentials are not set.'] };
+  }
+  const errors = [];
+  let imported = 0;
+  let updated = 0;
+  let page = 1;
+  const vacancies = await query('SELECT id, wp_id FROM vacancies WHERE wp_id IS NOT NULL');
+  const byWp = new Map(vacancies.rows.map((row) => [Number(row.wp_id), row.id]));
+
+  while (page <= 20) {
+    const response = await fetch(
+      `${site()}/wp-json/wp/v2/egbe_candidate?per_page=50&page=${page}&status=any&context=edit`,
+      { headers: { Authorization: authHeader() } },
+    );
+    const data = await response.json().catch(() => ([]));
+    if (!response.ok) {
+      errors.push(cleanMessage(data));
+      break;
+    }
+    if (!Array.isArray(data) || !data.length) break;
+
+    for (const post of data) {
+      try {
+        const meta = post.meta || {};
+        const reference = String(meta._egbe_ref || '').trim() || `CN-WP-${post.id}`;
+        const profile = meta._egbe_profile || {};
+        const name = String(post.title?.rendered || post.title || '').replace(/<[^>]+>/g, '').trim()
+          || profileValue(profile, ['Full name', 'Name', 'name'])
+          || reference;
+        const email = String(meta._egbe_email || profileValue(profile, ['Email', 'email']) || '').trim();
+        const phone = String(meta._egbe_phone || profileValue(profile, ['Phone', 'Mobile', 'phone']) || '').trim();
+        const trade = String(meta._egbe_category || profileValue(profile, ['Trade', 'Job category', 'Category']) || '').trim();
+        const nationality = profileValue(profile, ['Nationality', 'nationality']);
+        const visaNote = String(meta._egbe_visa || profileValue(profile, ['Visa', 'Visa status']) || '').trim();
+        const status = mapCandidateStatus(meta._egbe_status);
+        const vacancyId = byWp.get(Number(meta._egbe_vacancy)) || null;
+        const existing = await query(
+          'SELECT * FROM candidates WHERE wp_id = $1 OR lower(reference) = lower($2) LIMIT 1',
+          [post.id, reference],
+        );
+        let cvStored = existing.rows[0]?.cv_stored || '';
+        let cvName = existing.rows[0]?.cv_name || '';
+        if (!cvStored) {
+          const cv = await downloadCv(meta._egbe_files);
+          cvStored = cv.stored;
+          cvName = cv.name;
+        }
+        if (existing.rowCount) {
+          await query(
+            `UPDATE candidates SET
+               reference = $2, vacancy_id = COALESCE($3, vacancy_id), name = $4, email = $5, phone = $6,
+               nationality = $7, trade = $8, visa_note = $9, status = CASE WHEN status = 'placed' THEN status ELSE $10 END,
+               cv_stored = CASE WHEN cv_stored = '' THEN $11 ELSE cv_stored END,
+               cv_name = CASE WHEN cv_name = '' THEN $12 ELSE cv_name END,
+               wp_id = $13
+             WHERE id = $1`,
+            [
+              existing.rows[0].id, reference, vacancyId, name, email, phone, nationality, trade, visaNote,
+              existing.rows[0].status === 'placed' ? 'placed' : status, cvStored, cvName, post.id,
+            ],
+          );
+          updated += 1;
+        } else {
+          await query(
+            `INSERT INTO candidates (
+               reference, vacancy_id, name, email, phone, nationality, trade, visa_note, cv_stored, cv_name, status, wp_id
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+            [reference, vacancyId, name, email, phone, nationality, trade, visaNote, cvStored, cvName, status, post.id],
+          );
+          imported += 1;
+        }
+      } catch (error) {
+        errors.push(`WP ${post.id}: ${error.message}`);
+      }
+    }
+
+    if (data.length < 50) break;
+    page += 1;
+  }
+
+  return { configured: true, imported, updated, errors };
+}
+
+export function startCandidatePoll(intervalMs = 5 * 60 * 1000) {
+  if (!websiteConfigured()) return;
+  const run = () => pullWebsiteCandidates()
+    .then((result) => {
+      if (result.imported || result.updated) {
+        console.log(`Website candidates: imported ${result.imported}, updated ${result.updated}`);
+      }
+      if (result.errors?.length) console.error(result.errors.join(' | '));
+    })
+    .catch((error) => console.error(error.message));
+  run();
+  setInterval(run, intervalMs);
 }

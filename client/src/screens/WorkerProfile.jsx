@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
+import { descriptorFromImage } from '../face';
 import { IconButton } from '../icons';
 
 const trades = ['General helper', 'Cleaner', 'Housekeeping', 'Electrician', 'Plumber', 'AC technician', 'Mason', 'Painter', 'Carpenter', 'Warehouse assistant', 'Factory worker', 'Hospitality staff', 'Construction worker', 'Supervisor', 'Office / administration', 'Professional / executive', 'Other'];
@@ -13,7 +14,8 @@ const labels = {
   contractStart: 'Contract start', contractEnd: 'Contract end', probationEnd: 'Probation end', notice: 'Notice',
   division: 'Division', supervisor: 'Supervisor', shift: 'Shift', accommodation: 'Accommodation', transport: 'Transport',
   basic: 'Basic salary', allowHousing: 'Housing allowance', allowTransport: 'Transport allowance',
-  allowFood: 'Food allowance', allowOther: 'Other allowance', iban: 'IBAN', wpsId: 'WPS person ID',
+  allowFood: 'Food allowance', allowOther: 'Other allowance', paidLeavePerMonth: 'Paid leave days / month',
+  iban: 'IBAN', wpsId: 'WPS person ID',
 };
 const sections = ['identity', 'immigration', 'contract', 'pay', 'documents', 'placements'];
 
@@ -31,17 +33,35 @@ export function WorkerProfile({ creating = false }) {
   const navigate = useNavigate();
   const [worker, setWorker] = useState(null);
   const [draft, setDraft] = useState({ name: '', relationship: 'own', trade: '', phone: '', nationality: '' });
-  const [section, setSection] = useState(params.get('panel') === 'sign-in' ? 'sign-in' : 'identity');
+  const [section, setSection] = useState('identity');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [loginDraft, setLoginDraft] = useState({ email: '', password: '' });
-  const [placement, setPlacement] = useState({ status: 'planned', client: '', site: '', start: '', end: '' });
+  const [placement, setPlacement] = useState({ status: 'planned', client: '', site: '', start: '', end: '', clientId: '', siteId: '' });
   const [documentDraft, setDocumentDraft] = useState({ type: 'certificate', number: '', expiry: '' });
+  const [clientOptions, setClientOptions] = useState([]);
+  const [siteOptions, setSiteOptions] = useState([]);
 
   useEffect(() => {
     if (creating) return;
+    if (params.get('panel') === 'sign-in') {
+      navigate(`/hr/workers/${id}/account`, { replace: true });
+      return;
+    }
     api.worker(id).then(setWorker).catch((err) => setError(err.message));
-  }, [creating, id]);
+  }, [creating, id, params, navigate]);
+
+  useEffect(() => {
+    if (creating) return;
+    api.clients().then((data) => setClientOptions(data.clients || [])).catch(() => setClientOptions([]));
+  }, [creating]);
+
+  useEffect(() => {
+    if (!placement.clientId) {
+      setSiteOptions([]);
+      return;
+    }
+    api.sites({ clientId: placement.clientId }).then((data) => setSiteOptions(data.sites || [])).catch(() => setSiteOptions([]));
+  }, [placement.clientId]);
 
   async function createWorker(event) {
     event.preventDefault();
@@ -66,19 +86,6 @@ export function WorkerProfile({ creating = false }) {
     }
   }
 
-  async function createLogin(event) {
-    event.preventDefault();
-    setError('');
-    setMessage('');
-    try {
-      setWorker(await api.createWorkerLogin(worker.id, loginDraft));
-      setLoginDraft({ email: '', password: '' });
-      setMessage('Worker login created. They sign in on the worker page.');
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
   async function addPlacement(event) {
     event.preventDefault();
     setError('');
@@ -87,7 +94,7 @@ export function WorkerProfile({ creating = false }) {
         ? await api.updatePlacement(worker.id, placement.id, placement)
         : await api.addPlacement(worker.id, placement);
       setWorker(saved);
-      setPlacement({ status: 'planned', client: '', site: '', start: '', end: '' });
+      setPlacement({ status: 'planned', client: '', site: '', start: '', end: '', clientId: '', siteId: '' });
       setMessage(placement.id ? 'Placement saved.' : 'Placement added. Earlier rows stay on the profile.');
     } catch (err) {
       setError(err.message);
@@ -158,11 +165,46 @@ export function WorkerProfile({ creating = false }) {
       <h1>{worker.name}</h1>
       {worker.candidate ? <p>From candidate <Link to={`/hr/candidates/${worker.candidate.id}`}>{worker.candidate.reference}</Link></p> : null}
       <p className={worker.readiness.status === 'blocked' ? 'pill pill-bad' : 'pill'}>{worker.readiness.status === 'blocked' ? 'Blocked' : 'Ready'}</p>
-      <p><Link to={`/hr/workers/${worker.id}/onboarding`}>Onboarding checklist</Link></p>
+      <p>
+        <Link to={`/hr/workers/${worker.id}/onboarding`}>Onboarding checklist</Link>
+        {' · '}
+        <Link to={`/hr/workers/${worker.id}/account`}>{worker.loginEmail ? 'Account' : 'Create login'}</Link>
+      </p>
       {worker.readiness.reasons?.length ? <ul>{worker.readiness.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
       {worker.warnings?.length ? <ul className="warn">{worker.warnings.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
+      {worker.can.identity ? (
+        <section className="panel">
+          <h2>Face photo for clock</h2>
+          <p className="hint">{worker.hasFacePhoto ? 'A face photo is on file.' : 'No face photo yet.'}</p>
+          {worker.hasFacePhoto ? <img className="thumb" src={`/api/workers/${worker.id}/face-photo`} alt="" /> : null}
+          <label>Upload face photo
+            <input type="file" accept="image/*" onChange={async (event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              setError('');
+              setMessage('');
+              try {
+                const bitmap = await createImageBitmap(file);
+                const canvas = document.createElement('canvas');
+                canvas.width = bitmap.width;
+                canvas.height = bitmap.height;
+                canvas.getContext('2d').drawImage(bitmap, 0, 0);
+                const descriptor = await descriptorFromImage(canvas);
+                if (!descriptor) throw new Error('No face found in that photo.');
+                const photo = canvas.toDataURL('image/jpeg', 0.85);
+                setWorker(await api.uploadWorkerFace(worker.id, { photo, descriptor }));
+                setMessage('Face photo saved.');
+              } catch (err) {
+                setError(err.message);
+              } finally {
+                event.target.value = '';
+              }
+            }} />
+          </label>
+        </section>
+      ) : null}
       {worker.can.identity ? (
         <div className="row-actions">
           <IconButton name="trash" tone="danger" label={`Delete ${worker.name}`} onClick={async () => {
@@ -177,8 +219,8 @@ export function WorkerProfile({ creating = false }) {
         </div>
       ) : null}
       <div className="tabs">
-        {[...sections, ...(worker.can.login ? ['sign-in'] : [])].map((item) => (
-          <button key={item} type="button" className={section === item ? 'tab tab-on' : 'tab'} onClick={() => setSection(item)}>{item === 'sign-in' ? 'Sign-in' : item}</button>
+        {sections.map((item) => (
+          <button key={item} type="button" className={section === item ? 'tab tab-on' : 'tab'} onClick={() => setSection(item)}>{item}</button>
         ))}
       </div>
       {section === 'identity' && worker.identity ? (
@@ -237,8 +279,8 @@ export function WorkerProfile({ creating = false }) {
       ) : null}
       {section === 'pay' && worker.pay ? (
         <div className="grid">
-          {['basic', 'allowHousing', 'allowTransport', 'allowFood', 'allowOther', 'iban', 'wpsId'].map((key) => (
-            <Text key={key} label={labels[key] || key} value={worker.pay[key]} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, [key]: value } })} />
+          {['basic', 'allowHousing', 'allowTransport', 'allowFood', 'allowOther', 'paidLeavePerMonth', 'iban', 'wpsId'].map((key) => (
+            <Text key={key} label={labels[key] || key} value={worker.pay[key] ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, [key]: value } })} />
           ))}
           <Field label="Pay basis">
             <select value={worker.pay.payBasis} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, payBasis: event.target.value } })}>
@@ -288,29 +330,28 @@ export function WorkerProfile({ creating = false }) {
           ) : null}
         </div>
       ) : null}
-      {section === 'sign-in' && !worker.can.login ? <p>Only an administrator or HR can create a worker login.</p> : null}
-      {section === 'sign-in' && worker.can.login ? (
-        <form className="panel" onSubmit={createLogin}>
-          <h2>Worker login</h2>
-          <p className="lede">An administrator or HR creates this. The worker then signs in on the worker page.</p>
-          {worker.loginEmail ? <p>This worker signs in as <strong>{worker.loginEmail}</strong>.</p> : (
-            <div className="grid">
-              <Text label="Email" type="email" value={loginDraft.email} onChange={(email) => setLoginDraft((current) => ({ ...current, email }))} />
-              <Text label="Password" type="password" value={loginDraft.password} onChange={(password) => setLoginDraft((current) => ({ ...current, password }))} />
-              <button className="button" type="submit">Create login</button>
-            </div>
-          )}
-        </form>
-      ) : null}
       {section === 'placements' ? (
         <div>
+          <p className="lede">
+            Long-term company and site assignment. For a specific date and clock time, use{' '}
+            <Link to="/hr/roster">Roster</Link> only — do not duplicate shift times here.
+          </p>
           <ul className="plain">
             {(worker.placements || []).map((row) => (
               <li key={row.id}>
                 {row.status}: {row.client} / {row.site} {row.start} {row.end}
                 {worker.can.placements ? (
                   <div className="row-actions">
-                    <IconButton name="edit" label="Edit placement" onClick={() => setPlacement({ id: row.id, status: row.status, client: row.client, site: row.site, start: row.start, end: row.end })} />
+                    <IconButton name="edit" label="Edit placement" onClick={() => setPlacement({
+                      id: row.id,
+                      status: row.status,
+                      client: row.client,
+                      site: row.site,
+                      start: row.start,
+                      end: row.end,
+                      clientId: row.clientId || '',
+                      siteId: row.siteId || '',
+                    })} />
                     {row.status !== 'finished' ? <button type="button" className="button button-quiet" onClick={() => finishPlacement(row)}>Mark finished</button> : null}
                     <IconButton name="trash" tone="danger" label="Delete placement" onClick={async () => {
                       if (!window.confirm('Delete this placement?')) return;
@@ -336,13 +377,48 @@ export function WorkerProfile({ creating = false }) {
                   <option value="finished">finished</option>
                 </select>
               </Field>
-              <Text label="Client" value={placement.client} onChange={(client) => setPlacement({ ...placement, client })} />
-              <Text label="Site" value={placement.site} onChange={(site) => setPlacement({ ...placement, site })} />
+              {clientOptions.length ? (
+                <>
+                  <Field label="Client">
+                    <select
+                      value={placement.clientId || ''}
+                      onChange={(event) => setPlacement({
+                        ...placement,
+                        clientId: event.target.value,
+                        siteId: '',
+                        client: clientOptions.find((item) => String(item.id) === event.target.value)?.legalName || '',
+                        site: '',
+                      })}
+                    >
+                      <option value="">—</option>
+                      {clientOptions.map((client) => <option key={client.id} value={client.id}>{client.legalName}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Site">
+                    <select
+                      value={placement.siteId || ''}
+                      onChange={(event) => setPlacement({
+                        ...placement,
+                        siteId: event.target.value,
+                        site: siteOptions.find((item) => String(item.id) === event.target.value)?.name || '',
+                      })}
+                    >
+                      <option value="">—</option>
+                      {siteOptions.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+                    </select>
+                  </Field>
+                </>
+              ) : (
+                <>
+                  <Text label="Client" value={placement.client} onChange={(client) => setPlacement({ ...placement, client })} />
+                  <Text label="Site" value={placement.site} onChange={(site) => setPlacement({ ...placement, site })} />
+                </>
+              )}
               <Text label="Start" type="date" value={placement.start} onChange={(start) => setPlacement({ ...placement, start })} />
               <Text label="End" type="date" value={placement.end} onChange={(end) => setPlacement({ ...placement, end })} />
               <div className="actions">
                 <button className="button" type="submit">{placement.id ? 'Save placement' : 'Add placement'}</button>
-                {placement.id ? <button className="button button-quiet" type="button" onClick={() => setPlacement({ status: 'planned', client: '', site: '', start: '', end: '' })}>Cancel</button> : null}
+                {placement.id ? <button className="button button-quiet" type="button" onClick={() => setPlacement({ status: 'planned', client: '', site: '', start: '', end: '', clientId: '', siteId: '' })}>Cancel</button> : null}
               </div>
             </form>
           ) : null}

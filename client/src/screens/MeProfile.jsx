@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { descriptorFromImage } from '../face';
 
 const labels = {
   phone: 'Phone',
@@ -76,6 +77,34 @@ export function MeProfile() {
           <article className="fact" key={label}><span>{label}</span><strong>{value === '' || value === null ? '—' : `AED ${value}`}</strong></article>
         ))}
       </div>
+      <section className="panel">
+        <h2>Face photo for clock</h2>
+        <p className="hint">Used only for attendance matching on the clock page.</p>
+        <img className="thumb" src="/api/me/face-photo" alt="" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+        <label>Upload face photo
+          <input type="file" accept="image/*" onChange={async (event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            setError('');
+            setMessage('');
+            try {
+              const bitmap = await createImageBitmap(file);
+              const canvas = document.createElement('canvas');
+              canvas.width = bitmap.width;
+              canvas.height = bitmap.height;
+              canvas.getContext('2d').drawImage(bitmap, 0, 0);
+              const descriptor = await descriptorFromImage(canvas);
+              if (!descriptor) throw new Error('No face found in that photo. Try again in better light.');
+              await api.uploadMyFace({ photo: canvas.toDataURL('image/jpeg', 0.85), descriptor });
+              setMessage('Face photo saved for clock.');
+            } catch (err) {
+              setError(err.message);
+            } finally {
+              event.target.value = '';
+            }
+          }} />
+        </label>
+      </section>
       {profile.pending ? (
         <section className="panel">
           <h2>Waiting for HR</h2>

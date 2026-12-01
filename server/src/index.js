@@ -2,11 +2,11 @@ import './env.js';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import { migrate } from './db.js';
-import { syncStoredVacancies } from './website.js';
+import { startCandidatePoll, syncStoredVacancies } from './website.js';
 import { HttpError, registerRoutes } from './routes.js';
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '8mb' }));
 app.use(cookieParser());
 
 function catchAsync(handler) {
@@ -45,6 +45,7 @@ async function main() {
   app.listen(port, () => {
     console.log(`API on http://localhost:${port}`);
     syncStoredVacancies().catch((error) => console.error(error.message));
+    startCandidatePoll();
   });
 }
 

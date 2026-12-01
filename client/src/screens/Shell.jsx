@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { Icon } from '../icons';
+import { NotificationsBell } from './NotificationsBell';
 
 const items = [
   { to: '/hr', end: true, label: 'Home', icon: 'home', cap: null },
@@ -10,6 +11,14 @@ const items = [
   { to: '/hr/onboarding', label: 'Onboarding', icon: 'onboarding', cap: 'workerRead', count: 'openOnboarding' },
   { to: '/hr/candidates', label: 'Candidates', icon: 'candidates', cap: 'candidateRead' },
   { to: '/hr/vacancies', label: 'Vacancies', icon: 'vacancies', cap: 'candidateRead' },
+  { to: '/hr/clients', label: 'Clients', icon: 'clients', cap: 'clientRead' },
+  { to: '/hr/sites', label: 'Sites', icon: 'sites', cap: 'clientRead' },
+  { to: '/hr/contracts', label: 'Contracts', icon: 'contracts', cap: 'clientRead' },
+  { to: '/hr/roster', label: 'Roster', icon: 'roster', cap: 'roster' },
+  { to: '/hr/attendance', label: 'Attendance', icon: 'attendance', cap: 'attendance', count: 'openExceptions' },
+  { to: '/hr/timesheets', label: 'Timesheets', icon: 'timesheets', cap: 'timesheetApprove', count: 'draftTimesheets' },
+  { to: '/hr/leave', label: 'Leave', icon: 'requests', cap: 'requestManage', count: 'pendingLeave' },
+  { to: '/hr/payroll', label: 'Payroll', icon: 'timesheets', cap: 'workerEditPay' },
   { to: '/hr/requests', label: 'Requests', icon: 'requests', cap: 'requestManage', count: 'pendingRequests' },
   { to: '/hr/letters', label: 'Letters', icon: 'letters', cap: 'requestManage', count: 'pendingLetters' },
   { to: '/hr/staff', label: 'Staff access', icon: 'staff', cap: 'staffManage' },
@@ -68,10 +77,13 @@ export function Shell() {
             <strong>{user.name}</strong>
             <small>{user.roleLabel}</small>
           </div>
-          <button className="button button-quiet" type="button" onClick={signOut}>
-            <Icon name="signout" />
-            Sign out
-          </button>
+          <div className="top-actions">
+            <NotificationsBell />
+            <button className="button button-quiet" type="button" onClick={signOut}>
+              <Icon name="signout" />
+              Sign out
+            </button>
+          </div>
         </header>
         <Outlet />
       </div>

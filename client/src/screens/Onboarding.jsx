@@ -20,19 +20,46 @@ export function Onboarding() {
       .catch((err) => setError(err.message));
   }, [filter]);
 
-  const chips = [{ key: 'all', label: 'Open' }, { key: 'new', label: 'Not started' }, ...types];
+  const options = [
+    { key: 'all', label: 'All open checklists' },
+    { key: 'new', label: 'Not started' },
+    ...types.map((type) => ({ key: type.key, label: type.label })),
+  ];
+  const selected = options.find((item) => item.key === filter) || options[0];
 
   return (
     <section className="page">
       <p className="eyebrow">Workers</p>
       <h1>Onboarding</h1>
-      <p className="lede">A worker stays blocked from a roster and from clocking in until the checklist for their hire type is finished. Ready to deploy is the last tick, and only after the required steps.</p>
+      <p className="lede">
+        Choose a hire type to see who is on that checklist. Hire type is set on each worker’s onboarding page
+        (Overseas hire, In-country transfer, Part-time, Emirati, Office staff, or GCC national).
+      </p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      <div className="chips">
-        {chips.map((item) => (
-          <button key={item.key} className={filter === item.key ? 'chip chip-on' : 'chip'} type="button" onClick={() => setFilter(item.key)}>{item.label}</button>
-        ))}
+
+      <div className="panel form-card">
+        <label>
+          Show workers by hire type
+          <select value={filter} onChange={(event) => setFilter(event.target.value)}>
+            {options.map((item) => (
+              <option key={item.key} value={item.key}>{item.label}</option>
+            ))}
+          </select>
+        </label>
+        <p className="hint">
+          {filter === 'new'
+            ? 'Workers with no hire type yet — open one and choose a type to start the steps.'
+            : filter === 'all'
+              ? 'Everyone with an unfinished checklist.'
+              : `Only workers on the “${selected.label}” checklist.`}
+        </p>
       </div>
+
+      <div className="page-head" style={{ marginTop: '1.2rem' }}>
+        <h2 style={{ margin: 0 }}>{selected.label}</h2>
+        <span className="pill">{rows.length}</span>
+      </div>
+
       {rows.length ? (
         <div className="queue">
           {rows.map((row) => (
@@ -43,12 +70,19 @@ export function Onboarding() {
                   <p>{row.trade ? `${row.trade} · ` : ''}{row.hireLabel}</p>
                   <p>Next: {row.nextStep}{row.total ? ` · ${row.done} of ${row.total}` : ''}</p>
                 </div>
-                <span className="pill pill-wait">Open</span>
+                <div className="row-actions">
+                  <span className="pill pill-wait">{row.hireType ? row.hireLabel : 'Not started'}</span>
+                  <Link className="button button-quiet" to={`/hr/workers/${row.id}/onboarding`}>
+                    {row.hireType ? 'Open checklist' : 'Choose hire type'}
+                  </Link>
+                </div>
               </div>
             </article>
           ))}
         </div>
-      ) : <p className="empty-card">No open checklists in this view.</p>}
+      ) : (
+        <p className="empty-card">No workers in “{selected.label}” right now.</p>
+      )}
     </section>
   );
 }

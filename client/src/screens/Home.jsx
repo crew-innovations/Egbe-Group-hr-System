@@ -40,10 +40,34 @@ export function Home() {
       { label: 'New candidates', key: 'newCandidates', hint: 'Applications waiting to be read', to: '/hr/candidates?status=new' },
     );
   }
+  if (user.caps.clientRead) {
+    cards.push(
+      { label: 'Clients', key: 'clients', hint: 'Companies and internal EGBE', to: '/hr/clients' },
+      { label: 'Sites', key: 'sites', hint: 'Geofenced work locations', to: '/hr/sites' },
+    );
+  }
+  if (user.caps.roster) {
+    cards.push(
+      { label: 'Shifts this week', key: 'weekShifts', hint: 'Roster rows in the current week', to: '/hr/roster' },
+      { label: 'Unassigned shifts', key: 'unassignedShifts', hint: 'Open posts still needing a worker', to: '/hr/roster' },
+    );
+  }
+  if (user.caps.attendance) {
+    cards.push(
+      { label: 'Open exceptions', key: 'openExceptions', hint: 'Punches waiting for accept or reject', to: '/hr/attendance' },
+      { label: 'Draft timesheets', key: 'draftTimesheets', hint: 'Lines ready to approve', to: '/hr/timesheets?status=draft' },
+    );
+  }
   if (user.caps.requestManage) {
     cards.push(
+      { label: 'Leave waiting', key: 'pendingLeave', hint: 'Paid or unpaid leave to decide', to: '/hr/leave' },
       { label: 'Profile requests', key: 'pendingRequests', hint: 'Worker details waiting for approval', to: '/hr/requests' },
       { label: 'Letters waiting', key: 'pendingLetters', hint: 'Salary, NOC, or experience letters', to: '/hr/letters' },
+    );
+  }
+  if (user.caps.workerEditPay) {
+    cards.push(
+      { label: 'Payroll', key: 'payroll', hint: 'Issue monthly pay receipts', to: '/hr/payroll', display: 'Open' },
     );
   }
 
@@ -61,7 +85,7 @@ export function Home() {
         {cards.map((card) => (
           <Link className="card" key={card.key} to={card.to}>
             <span>{card.label}</span>
-            <strong>{value(card.key)}</strong>
+            <strong>{card.display || value(card.key)}</strong>
             <small>{card.hint}</small>
           </Link>
         ))}

@@ -1,0 +1,291 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../api';
+import {
+  formatClockTime, quickSignOut, readLocation, signedInPunch,
+} from '../clockState';
+import { captureFromVideo, loadFaceModels } from '../face';
+import { Icon } from '../icons';
+
+export function MeClock() {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [data, setData] = useState(null);
+  const [siteId, setSiteId] = useState('');
+  const [shiftId, setShiftId] = useState('');
+  const [pin, setPin] = useState('');
+  const [usePin, setUsePin] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [location, setLocation] = useState(null);
+  const [locationError, setLocationError] = useState('');
+  const [locating, setLocating] = useState(false);
+
+  function load() {
+    return api.myClock().then((payload) => {
+      setData(payload);
+      const first = payload.sites?.[0];
+      if (first) {
+        setSiteId(String(first.siteId));
+        setShiftId(first.shiftId ? String(first.shiftId) : '');
+      }
+      return payload;
+    }).catch((err) => {
+      setError(err.message);
+      return null;
+    });
+  }
+
+  function refreshLocation() {
+    setLocating(true);
+    setLocationError('');
+    readLocation()
+      .then((coords) => setLocation(coords))
+      .catch((err) => {
+        setLocation(null);
+        setLocationError(err.message);
+      })
+      .finally(() => setLocating(false));
+  }
+
+  useEffect(() => { load(); }, []);
+  useEffect(() => { refreshLocation(); }, []);
+
+  const openIn = signedInPunch(data?.punches || []);
+  const dayDone = Boolean(data?.signedInOnceToday) && !openIn;
+  const needCamera = Boolean(data?.privacyAccepted && !openIn && !dayDone && !usePin);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function start() {
+      if (!needCamera) {
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+        }
+        setCameraReady(false);
+        return;
+      }
+      try {
+        await loadFaceModels();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user' },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+          setCameraReady(true);
+        }
+      } catch {
+        setError('Camera access is needed for face clock. You can still use a PIN if HR set one.');
+      }
+    }
+    start();
+    return () => {
+      cancelled = true;
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+    };
+  }, [needCamera]);
+
+  if (error && !data) return <p className="page banner banner-bad">{error}</p>;
+  if (!data) return <p className="page">Opening clock…</p>;
+
+  async function acceptPrivacy() {
+    setError('');
+    try {
+      await api.acceptClockPrivacy();
+      setData({ ...data, privacyAccepted: true });
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function submitIn(event) {
+    event.preventDefault();
+    setError('');
+    setMessage('');
+    setBusy(true);
+    try {
+      const coords = location || await readLocation();
+      setLocation(coords);
+      let photo = '';
+      let descriptor = null;
+      if (!usePin) {
+        if (!videoRef.current || !cameraReady) throw new Error('Camera is not ready yet.');
+        const capture = await captureFromVideo(videoRef.current);
+        photo = capture.photo;
+        descriptor = capture.descriptor;
+        if (!descriptor) throw new Error('No face found. Face the camera and try again.');
+      }
+      const punch = await api.clockPunch({
+        siteId: Number(siteId),
+        shiftId: shiftId ? Number(shiftId) : null,
+        kind: 'in',
+        source: usePin ? 'pin' : 'phone',
+        pin: usePin ? pin : undefined,
+        photo,
+        descriptor,
+        ...coords,
+      });
+      setMessage(punch.exception
+        ? 'Punch saved as an exception. A supervisor will review it.'
+        : 'Signed in for today.');
+      setPin('');
+      await load();
+    } catch (err) {
+      setError(err.message);
+      refreshLocation();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOutPunch() {
+    setError('');
+    setMessage('');
+    setBusy(true);
+    try {
+      const punch = await quickSignOut(api, { ...data, punches: data.punches });
+      setMessage(punch.exception
+        ? 'Sign-out needs review.'
+        : 'Signed out.');
+      await load();
+    } catch (err) {
+      setError(err.message);
+      refreshLocation();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const locationHint = locating
+    ? 'Getting your location…'
+    : location
+      ? `Location ready (±${Math.round(location.accuracyM || 0)}m)`
+      : (locationError || 'Waiting for location');
+
+  if (!data.privacyAccepted) {
+    return (
+      <section className="page">
+        <p className="eyebrow">Clock</p>
+        <h1>Attendance privacy</h1>
+        {error ? <p className="banner banner-bad">{error}</p> : null}
+        <div className="panel form-card">
+          <p>
+            Face photos and your phone location are used only to confirm attendance at EGBE sites.
+            Sign-in is rejected if your face or location does not match the site.
+          </p>
+          <button className="button" type="button" onClick={acceptPrivacy}>I understand — continue</button>
+        </div>
+      </section>
+    );
+  }
+
+  if (openIn) {
+    return (
+      <section className="page">
+        <p className="eyebrow">Clock</p>
+        <h1>Signed in</h1>
+        {error ? <p className="banner banner-bad">{error}</p> : null}
+        {message ? <p className="banner">{message}</p> : null}
+        <div className="clock-dash clock-dash-compact">
+          <div className="signed-chip">
+            <span className="signed-dot" aria-hidden="true">✓</span>
+            <span>Signed in <strong>{formatClockTime(openIn.punchedAt)}</strong></span>
+          </div>
+          <p className="clock-meta">{openIn.clientName} / {openIn.siteName}</p>
+          <p className="hint" style={{ color: 'rgba(247,244,239,0.8)' }}>{locationHint}</p>
+          <button className="button button-signout" type="button" disabled={busy || locating || !location} onClick={signOutPunch}>
+            <Icon name="signout" />
+            {busy ? 'Signing out…' : 'Sign out'}
+          </button>
+          <p className="hint" style={{ color: 'rgba(247,244,239,0.75)' }}>You can only sign in once per day. After sign-out, clock-in stays closed until tomorrow.</p>
+        </div>
+      </section>
+    );
+  }
+
+  if (dayDone) {
+    return (
+      <section className="page">
+        <p className="eyebrow">Clock</p>
+        <h1>Done for today</h1>
+        {message ? <p className="banner">{message}</p> : null}
+        <div className="panel form-card">
+          <p>You already signed in today. Sign-in is allowed once per day.</p>
+          <p className="hint"><Link to="/me">Back to home</Link> · <Link to="/me/attendance">Attendance calendar</Link></p>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="page">
+      <p className="eyebrow">Clock</p>
+      <h1>Sign in</h1>
+      {error ? <p className="banner banner-bad">{error}</p> : null}
+      {message ? <p className="banner">{message}</p> : null}
+      {!data.hasFacePhoto && !usePin ? (
+        <p className="banner banner-bad">
+          Add a face photo on <Link to="/me/profile">your profile</Link>, or use a PIN if HR set one.
+        </p>
+      ) : null}
+      <form className="panel form-card" onSubmit={submitIn}>
+        <div className="field-stack">
+          <label>Site / shift
+            <select required value={`${siteId}|${shiftId}`} onChange={(e) => {
+              const [nextSite, nextShift] = e.target.value.split('|');
+              setSiteId(nextSite);
+              setShiftId(nextShift || '');
+            }}>
+              {data.sites.length === 0 ? <option value="">No rostered site today</option> : null}
+              {data.sites.map((site) => (
+                <option key={`${site.siteId}-${site.shiftId || 'p'}`} value={`${site.siteId}|${site.shiftId || ''}`}>
+                  {site.clientName} / {site.siteName}
+                  {site.startTime ? ` · ${site.startTime}–${site.endTime}` : ' · current placement'}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className={location ? 'hint' : 'banner banner-bad'}>{locationHint}</p>
+        {!location ? (
+          <button className="button button-quiet" type="button" onClick={refreshLocation}>Retry location</button>
+        ) : null}
+        {!usePin ? (
+          <div className="camera-box">
+            <video ref={videoRef} playsInline muted />
+            <p className="hint">{cameraReady ? 'Look at the camera, then submit.' : 'Starting camera…'}</p>
+          </div>
+        ) : (
+          <label>Clock PIN
+            <input inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} required={usePin} />
+          </label>
+        )}
+        {data.hasClockPin ? (
+          <label className="check">
+            <input type="checkbox" checked={usePin} onChange={(e) => setUsePin(e.target.checked)} />
+            Use PIN instead of face
+          </label>
+        ) : null}
+        <div className="form-actions">
+          <button className="button" type="submit" disabled={busy || !data.sites.length || !location}>
+            {busy ? 'Checking…' : 'Sign in'}
+          </button>
+        </div>
+        <p className="hint">Location is taken automatically. Wrong place or face → sign-in is rejected.</p>
+      </form>
+    </section>
+  );
+}

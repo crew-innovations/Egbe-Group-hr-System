@@ -93,11 +93,9 @@ export function Workers() {
                   <td>{row.visaExpiry || '—'}</td>
                   <td>{row.assignment || '—'}</td>
                   <td>
-                    {row.hasLogin ? 'Can sign in' : (
-                      user.caps.workerLogin
-                        ? <Link to={`/hr/workers/${row.id}?panel=sign-in`}>Create login</Link>
-                        : 'No login'
-                    )}
+                    {user.caps.workerLogin ? (
+                      <Link to={`/hr/workers/${row.id}/account`}>{row.hasLogin ? 'Account' : 'Create login'}</Link>
+                    ) : (row.hasLogin ? 'Can sign in' : 'No login')}
                   </td>
                   {user.caps.workerEditIdentity ? (
                     <td>
