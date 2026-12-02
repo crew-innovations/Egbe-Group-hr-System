@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { query } from './db.js';
 
-const uploadDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../uploads');
+const uploadDir = process.env.UPLOAD_DIR
+  ? path.resolve(process.env.UPLOAD_DIR)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
 
 function site() {
