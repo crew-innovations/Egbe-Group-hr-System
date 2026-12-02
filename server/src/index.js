@@ -1,6 +1,9 @@
 import './env.js';
 import cookieParser from 'cookie-parser';
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { migrate } from './db.js';
 import { startCandidatePoll, syncStoredVacancies } from './website.js';
 import { HttpError, registerRoutes } from './routes.js';
@@ -31,6 +34,16 @@ if (!databaseReady) {
   });
 } else {
   registerRoutes(app);
+}
+
+// Serve the built React app (client/dist) in production.
+const clientDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/dist');
+if (fs.existsSync(clientDist)) {
+  rawUse(express.static(clientDist));
+  rawUse((req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(clientDist, 'index.html'));
+  });
 }
 
 rawUse((error, _req, res, _next) => {
