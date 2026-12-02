@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { Icon } from '../icons';
 
 export function NotificationsBell() {
-  const location = useLocation();
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState([]);
   const [unread, setUnread] = useState(0);
@@ -19,12 +18,12 @@ export function NotificationsBell() {
   useEffect(() => {
     load();
     window.addEventListener('egbe-queues', load);
-    const timer = setInterval(load, 60000);
+    const timer = setInterval(load, 90000);
     return () => {
       window.removeEventListener('egbe-queues', load);
       clearInterval(timer);
     };
-  }, [location.pathname]);
+  }, []);
 
   async function markAll() {
     await api.readNotifications({});
@@ -53,7 +52,7 @@ export function NotificationsBell() {
         title="Notifications"
         onClick={() => setOpen((value) => !value)}
       >
-        <Icon name="requests" />
+        <Icon name="bell" />
         {unread > 0 ? <span className="nav-badge">{unread}</span> : null}
       </button>
       {open ? (

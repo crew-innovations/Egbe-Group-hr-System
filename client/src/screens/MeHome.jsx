@@ -5,6 +5,7 @@ import {
   formatClockTime, formatLiveTime, formatLongDate, isPresentToday, quickSignOut, signedInPunch,
 } from '../clockState';
 import { Icon } from '../icons';
+import { PageSkeleton } from './Skeleton';
 
 function greeting() {
   const hour = new Date().getHours();
@@ -19,29 +20,41 @@ function bandText(band) {
   return '';
 }
 
+function LiveClock({ shiftLabel }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <>
+      <p className="clock-now">{formatLiveTime(now)}</p>
+      <p className="clock-meta">{formatLongDate(now)} · {shiftLabel}</p>
+    </>
+  );
+}
+
 export function MeHome() {
   const [home, setHome] = useState(null);
   const [clock, setClock] = useState(null);
   const [hours, setHours] = useState(null);
-  const [now, setNow] = useState(() => new Date());
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
   function load() {
     api.myHome().then(setHome).catch((err) => setError(err.message));
-    api.myClock().then(setClock).catch(() => setClock(null));
-    api.myTimesheets().then(setHours).catch(() => setHours(null));
+    // Defer secondary calls so home paints first; skip stale auto-close on dashboard.
+    Promise.resolve().then(() => {
+      api.myClock().then(setClock).catch(() => setClock(null));
+      api.myTimesheets().then(setHours).catch(() => setHours(null));
+    });
   }
 
   useEffect(() => { load(); }, []);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   if (error && !home) return <p className="page banner banner-bad">{error}</p>;
-  if (!home) return <p className="page">Opening your page…</p>;
+  if (!home) return <PageSkeleton cards={2} rows={5} />;
 
   const openIn = signedInPunch(clock?.punches || []);
   const present = isPresentToday(clock?.punches || []);
@@ -67,38 +80,38 @@ export function MeHome() {
   }
 
   return (
-    <section className="page">
+    <section className="page me-page">
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
 
       <div className="clock-dash">
         <p className="clock-greet">{greeting()}</p>
         <h1 className="clock-name">{home.name}</h1>
-        <p className="clock-now">{formatLiveTime(now)}</p>
-        <p className="clock-meta">{formatLongDate(now)} · {shiftLabel}</p>
+        <LiveClock shiftLabel={shiftLabel} />
 
         <div className="clock-actions">
-          {openIn ? (
+          {busy ? (
+            <div className="signed-chip">
+              <span>Signing out…</span>
+            </div>
+          ) : openIn ? (
             <>
               <div className="signed-chip">
                 <span className="signed-dot" aria-hidden="true">✓</span>
                 <span>Signed in <strong>{formatClockTime(openIn.punchedAt)}</strong></span>
               </div>
-              <button className="button button-signout" type="button" disabled={busy} onClick={signOutPunch}>
+              <button className="button button-signout" type="button" onClick={signOutPunch}>
                 <Icon name="signout" />
-                {busy ? 'Signing out…' : 'Sign out'}
+                Sign out
               </button>
             </>
           ) : dayDone ? (
             <div className="signed-chip">
               <span className="signed-dot" aria-hidden="true">✓</span>
-              <span>Signed in once today · closed until tomorrow</span>
+              <span>Signed out · closed until tomorrow</span>
             </div>
           ) : (
-            <Link className="button button-signout" to="/me/clock">
-              <Icon name="attendance" />
-              Sign in
-            </Link>
+            <Link className="button" to="/me/clock">Sign in</Link>
           )}
         </div>
 
@@ -110,53 +123,74 @@ export function MeHome() {
         </div>
       </div>
 
-      <div className="facts">
-        <article className="fact">
-          <span>Your hours this week</span>
-          <strong>{hours ? `${hours.hours} hours` : '—'}</strong>
-          <p className="hint"><Link to="/me/timesheets">Timesheet</Link> · <Link to="/me/attendance">Attendance</Link></p>
+      {(home.announcements || []).length ? (
+        <div className="section-card me-card">
+          <div className="section-card-head">
+            <h3>Announcements</h3>
+            <Link className="button button-quiet" to="/me/announcements">All</Link>
+          </div>
+          <ul className="plain">
+            {home.announcements.slice(0, 3).map((row) => (
+              <li key={row.id}>
+                <strong>{row.title}</strong>
+                <div className="hint">{row.body}</div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <div className="stat-grid me-stat-grid">
+        <article className="stat-card">
+          <div className="stat-card-top">
+            <span className="stat-icon stat-icon-green" aria-hidden="true">H</span>
+            <span className="stat-label">Hours this week</span>
+          </div>
+          <strong className="stat-value">{hours ? `${hours.hours}h` : '—'}</strong>
+          <small className="stat-hint"><Link to="/me/timesheets">Timesheet</Link> · <Link to="/me/attendance">Attendance</Link></small>
         </article>
-        <article className="fact">
-          <span>Current assignment</span>
-          <strong>{home.assignment || 'No current site'}</strong>
+        <article className="stat-card">
+          <div className="stat-card-top">
+            <span className="stat-icon stat-icon-gold" aria-hidden="true">S</span>
+            <span className="stat-label">Assignment</span>
+          </div>
+          <strong className="stat-value me-stat-text">{home.assignment || 'No site'}</strong>
         </article>
-        <article className="fact">
-          <span>Paid leave this month</span>
-          <strong>
+        <article className="stat-card">
+          <div className="stat-card-top">
+            <span className="stat-icon stat-icon-green" aria-hidden="true">L</span>
+            <span className="stat-label">Paid leave</span>
+          </div>
+          <strong className="stat-value me-stat-text">
             {home.leave
-              ? `${home.leave.paidTaken} used of ${home.leave.paidAllowed} allowed`
+              ? `${home.leave.paidTaken}/${home.leave.paidAllowed}`
               : '—'}
           </strong>
-          <p className="hint">
-            Unpaid taken: {home.leave?.unpaidTaken ?? '—'} · <Link to="/me/pay">Pay & leave</Link>
-          </p>
+          <small className="stat-hint">Unpaid {home.leave?.unpaidTaken ?? '—'} · <Link to="/me/pay">Pay</Link></small>
         </article>
-        <article className="fact">
-          <span>Monthly pay</span>
-          <strong>
+        <article className="stat-card">
+          <div className="stat-card-top">
+            <span className="stat-icon stat-icon-gold" aria-hidden="true">AED</span>
+            <span className="stat-label">Monthly pay</span>
+          </div>
+          <strong className="stat-value me-stat-text">
             {home.payslip
-              ? `Net ${home.payslip.net} ${home.payslip.currency}`
-              : (home.pay?.basic ? `Basic ${home.pay.basic} AED` : 'Receipt not issued')}
+              ? `Net ${home.payslip.net}`
+              : (home.pay?.basic ? `Basic ${home.pay.basic}` : 'No slip')}
           </strong>
-          <p className="hint">
-            {[
-              home.pay?.allowHousing && `Housing ${home.pay.allowHousing}`,
-              home.pay?.allowTransport && `Transport ${home.pay.allowTransport}`,
-              home.pay?.allowFood && `Food ${home.pay.allowFood}`,
-              home.pay?.allowOther && `Other ${home.pay.allowOther}`,
-            ].filter(Boolean).join(' · ') || 'Allowances on Pay'}
-            {' · '}<Link to="/me/pay">Open receipt</Link>
-          </p>
+          <small className="stat-hint"><Link to="/me/pay">Open pay</Link></small>
         </article>
-        <article className="fact">
-          <span>Next document expiry</span>
-          {home.nextExpiry ? (
-            <strong>
-              {home.nextExpiry.label} · {home.nextExpiry.date}
-              {bandText(home.nextExpiry.band) ? ` · ${bandText(home.nextExpiry.band)}` : ''}
-            </strong>
-          ) : <strong>No dates on file</strong>}
-          <p className="hint"><Link to="/me/documents">Open documents</Link></p>
+        <article className="stat-card">
+          <div className="stat-card-top">
+            <span className="stat-icon stat-icon-green" aria-hidden="true">D</span>
+            <span className="stat-label">Next expiry</span>
+          </div>
+          <strong className="stat-value me-stat-text">
+            {home.nextExpiry
+              ? `${home.nextExpiry.label} · ${home.nextExpiry.date}${bandText(home.nextExpiry.band) ? ` · ${bandText(home.nextExpiry.band)}` : ''}`
+              : 'No dates'}
+          </strong>
+          <small className="stat-hint"><Link to="/me/documents">Documents</Link></small>
         </article>
       </div>
     </section>

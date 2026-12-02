@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
+import { PageSkeleton } from './Skeleton';
 
 function when(value) {
   if (!value) return '';
@@ -57,7 +58,7 @@ export function WorkerOnboarding() {
   }
 
   if (error && !board) return <p className="page banner banner-bad">{error}</p>;
-  if (!board) return <p className="page">Opening the checklist…</p>;
+  if (!board) return <PageSkeleton />;
 
   const blocked = board.readiness.status === 'blocked';
 

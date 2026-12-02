@@ -1,0 +1,2264 @@
+import { query } from './db.js';
+import { writeAudit } from './audit.js';
+import { notifyOfficeCap, notifyWorkerUsers } from './notify.js';
+import { buildInvoicePdf, buildPayslipPdf, sendPdf } from './pdfDocs.js';
+import {
+  getSettings, saveSettings, companyFromSettings, money, moneyText, monthBounds, inclusiveDays,
+} from './settings.js';
+
+export function registerMoneyRoutes(app, ctx) {
+  const {
+    HttpError, requirePortal, requireWorker, ownWorker, mapWorker, visibleWorkerRows,
+    readinessOf, isScoped, siteAllowed,
+  } = ctx;
+
+  function publicAdvance(row) {
+    return {
+      id: row.id,
+      workerId: row.worker_id,
+      workerName: row.worker_name || '',
+      amount: row.amount,
+      earnedBasis: row.earned_basis,
+      note: row.note || '',
+      status: row.status,
+      reason: row.reason || '',
+      createdAt: row.created_at,
+      paidAt: row.paid_at || null,
+    };
+  }
+
+  function publicDeduction(row) {
+    return {
+      id: row.id,
+      workerId: row.worker_id,
+      workerName: row.worker_name || '',
+      category: row.category,
+      amount: row.amount,
+      period: row.period || '',
+      note: row.note || '',
+      carryForward: Boolean(row.carry_forward),
+      consentRef: row.consent_ref || '',
+      status: row.status,
+      createdBy: row.created_by || null,
+      confirmedBy: row.confirmed_by || null,
+      createdAt: row.created_at,
+    };
+  }
+
+  function publicExpense(row) {
+    return {
+      id: row.id,
+      workerId: row.worker_id,
+      workerName: row.worker_name || '',
+      siteId: row.site_id,
+      clientId: row.client_id,
+      amount: row.amount,
+      note: row.note || '',
+      receiptPath: row.receipt_path || '',
+      status: row.status,
+      reason: row.reason || '',
+      createdAt: row.created_at,
+      paidAt: row.paid_at || null,
+    };
+  }
+
+  function publicRun(row) {
+    return {
+      id: row.id,
+      period: row.period,
+      runType: row.run_type,
+      status: row.status,
+      preparerId: row.preparer_id,
+      hrBy: row.hr_by,
+      financeBy: row.finance_by,
+      directorBy: row.director_by,
+      lockedBy: row.locked_by,
+      paidAt: row.paid_at,
+      wpsOnTime: row.wps_on_time,
+      notes: row.notes || '',
+      createdAt: row.created_at,
+    };
+  }
+
+  function publicInvoice(row) {
+    return {
+      id: row.id,
+      clientId: row.client_id,
+      clientName: row.client_name || '',
+      number: row.number,
+      status: row.status,
+      subtotal: row.subtotal,
+      vat: row.vat,
+      total: row.total,
+      paidTotal: row.paid_total,
+      balance: moneyText(money(row.total) - money(row.paid_total)),
+      notes: row.notes || '',
+      issuedAt: row.issued_at,
+      createdAt: row.created_at,
+    };
+  }
+
+  async function earnedApproved(workerId) {
+    const lines = await query(
+      `SELECT normal_hours, ot_hours, pay_rate FROM timesheet_lines
+       WHERE worker_id = $1 AND status IN ('approved', 'locked')`,
+      [workerId],
+    );
+    return lines.rows.reduce((sum, row) => {
+      const hours = Number(row.normal_hours || 0) + Number(row.ot_hours || 0);
+      return sum + hours * money(row.pay_rate);
+    }, 0);
+  }
+
+  const legalDeductions = new Set([
+    'advance_recovery', 'loan_recovery', 'accommodation', 'transport', 'damage', 'fine', 'other_legal',
+  ]);
+
+  async function buildWorkerLedger(workerId) {
+    const [advances, deductions, slips] = await Promise.all([
+      query(`SELECT * FROM advances WHERE worker_id = $1 ORDER BY created_at DESC, id DESC`, [workerId]),
+      query(`SELECT * FROM deductions WHERE worker_id = $1 ORDER BY created_at DESC, id DESC`, [workerId]),
+      query(`SELECT * FROM payslips WHERE worker_id = $1 ORDER BY period DESC, id DESC`, [workerId]),
+    ]);
+    const entries = [];
+    let paidOut = 0;
+    let recovered = 0;
+    let outstanding = 0;
+    let pending = 0;
+
+    for (const row of advances.rows) {
+      const amount = money(row.amount);
+      const status = row.status;
+      if (['requested', 'supervisor_ok', 'hr_ok'].includes(status)) pending += amount;
+      if (row.paid_at || status === 'recovering' || status === 'recovered') paidOut += amount;
+      if (status === 'recovering') outstanding += amount;
+      entries.push({
+        id: `adv-${row.id}`,
+        date: row.paid_at || row.created_at,
+        kind: 'advance',
+        label: status === 'refused' ? 'Advance refused' : (row.paid_at ? 'Advance paid out' : 'Advance requested'),
+        amount: moneyText(amount),
+        direction: 'out',
+        status,
+        note: row.note || '',
+      });
+    }
+
+    for (const row of deductions.rows) {
+      const amount = money(row.amount);
+      const isRecovery = String(row.category || '').includes('recovery');
+      if (isRecovery && ['active', 'confirmed', 'pending_confirm'].includes(row.status)) {
+        recovered += amount;
+        outstanding = Math.max(0, outstanding - amount);
+      }
+      entries.push({
+        id: `ded-${row.id}`,
+        date: row.created_at,
+        kind: 'deduction',
+        label: isRecovery ? 'Recovered from salary (deduction)' : `Deduction · ${row.category}`,
+        amount: moneyText(amount),
+        direction: 'in',
+        status: row.status,
+        note: row.note || '',
+      });
+    }
+
+    for (const row of slips.rows) {
+      const recovery = money(row.advance_recovery);
+      if (recovery > 0) {
+        recovered += recovery;
+        outstanding = Math.max(0, outstanding - recovery);
+        entries.push({
+          id: `slip-adv-${row.id}`,
+          date: row.issued_at || row.created_at,
+          kind: 'payslip_recovery',
+          label: `Payslip recovery · ${row.period}`,
+          amount: moneyText(recovery),
+          direction: 'in',
+          status: 'issued',
+          note: '',
+        });
+      }
+      entries.push({
+        id: `slip-${row.id}`,
+        date: row.issued_at || row.created_at,
+        kind: 'payslip',
+        label: `Payslip net · ${row.period}`,
+        amount: moneyText(row.net),
+        direction: 'out',
+        status: 'issued',
+        note: '',
+      });
+    }
+
+    entries.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+    return {
+      summary: {
+        paidOut: moneyText(paidOut),
+        recovered: moneyText(recovered),
+        outstanding: moneyText(outstanding),
+        pending: moneyText(pending),
+      },
+      entries,
+    };
+  }
+
+  app.get('/api/payroll/profile-pay', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot open payroll.');
+    const workers = await visibleWorkerRows(req.user);
+    const rows = workers.map((worker) => {
+      const pay = worker.pay || {};
+      const basic = money(pay.basic);
+      const allowances = money(pay.allowHousing) + money(pay.allowTransport) + money(pay.allowFood) + money(pay.allowOther);
+      const siteRates = Array.isArray(pay.siteRates) ? pay.siteRates : [];
+      return {
+        workerId: worker.id,
+        workerName: worker.name,
+        trade: worker.identity?.trade || '',
+        basic: moneyText(basic),
+        allowHousing: moneyText(pay.allowHousing),
+        allowTransport: moneyText(pay.allowTransport),
+        allowFood: moneyText(pay.allowFood),
+        allowOther: moneyText(pay.allowOther),
+        grossMonthly: moneyText(basic + allowances),
+        payBasis: pay.payBasis || 'monthly',
+        siteRateCount: siteRates.length,
+        siteRates,
+        iban: pay.iban || '',
+        wpsId: pay.wpsId || '',
+        warning: basic <= 0 ? 'Basic salary not set' : '',
+      };
+    }).sort((a, b) => a.workerName.localeCompare(b.workerName));
+    res.json({ workers: rows });
+  });
+
+  app.get('/api/payroll/balances', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot open payroll.');
+    const period = String(req.query.period || '').trim() || new Date().toISOString().slice(0, 7);
+    const { month, from, to, daysInMonth } = monthBounds(period);
+    const settings = await getSettings();
+    const dayHours = Number(settings.standardDayHours || 8) || 8;
+    const workers = await visibleWorkerRows(req.user);
+    const rows = [];
+    for (const worker of workers) {
+      const pay = worker.pay || {};
+      const rate = await resolveWorkerRate(worker, from, to);
+      const ts = await query(
+        `SELECT work_date, normal_hours, ot_hours FROM timesheet_lines
+         WHERE worker_id = $1 AND work_date >= $2 AND work_date <= $3 AND status = 'locked'`,
+        [worker.id, from, to],
+      );
+      const workedDays = new Set(ts.rows.map((line) => line.work_date)).size;
+      const totalHours = ts.rows.reduce((sum, line) => sum + Number(line.normal_hours || 0) + Number(line.ot_hours || 0), 0);
+      let earned = rate.amount;
+      if (rate.basis === 'daily') earned = rate.amount * workedDays;
+      else if (rate.basis === 'hourly') earned = rate.amount * totalHours;
+      earned += money(pay.allowHousing) + money(pay.allowTransport) + money(pay.allowFood) + money(pay.allowOther);
+
+      const paid = await query(
+        `SELECT COALESCE(SUM(net::numeric),0)::float AS paid,
+                COALESCE(SUM(COALESCE(advance_recovery,'0')::numeric),0)::float AS recovered
+         FROM payslips WHERE worker_id = $1 AND period = $2`,
+        [worker.id, month],
+      );
+      const advances = await query(
+        `SELECT COALESCE(SUM(amount::numeric),0)::float AS open
+         FROM advances WHERE worker_id = $1 AND status IN ('recovering','finance_paid','hr_approved','requested')`,
+        [worker.id],
+      );
+      const paidNet = Number(paid.rows[0]?.paid || 0);
+      const recovered = Number(paid.rows[0]?.recovered || 0);
+      const advancesOpen = Number(advances.rows[0]?.open || 0);
+      const stillToPay = Math.max(0, earned - paidNet);
+      rows.push({
+        workerId: worker.id,
+        workerName: worker.name,
+        trade: worker.identity?.trade || '',
+        payBasis: rate.basis,
+        rate: moneyText(rate.amount),
+        siteId: rate.siteId,
+        siteOverride: rate.siteName || '',
+        workedDays,
+        dayHours,
+        daysInMonth,
+        earned: moneyText(earned),
+        paid: moneyText(paidNet),
+        advanceRecovered: moneyText(recovered),
+        advancesOpen: moneyText(advancesOpen),
+        stillToPay: moneyText(stillToPay),
+        paidStatus: paidNet > 0 ? (stillToPay <= 0.009 ? 'paid' : 'partial') : (earned > 0 ? 'unpaid' : 'none'),
+      });
+    }
+    rows.sort((a, b) => a.workerName.localeCompare(b.workerName));
+    res.json({ period: month, workers: rows });
+  });
+
+  app.get('/api/workers/:id/ledger', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot open money ledgers.');
+    }
+    const found = await query('SELECT id, name FROM workers WHERE id = $1', [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That worker was not found.');
+    const ledger = await buildWorkerLedger(found.rows[0].id);
+    res.json({ workerId: found.rows[0].id, workerName: found.rows[0].name, ...ledger });
+  });
+
+  app.get('/api/me/ledger', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const ledger = await buildWorkerLedger(worker.id);
+    res.json({ workerId: worker.id, workerName: worker.name, ...ledger });
+  });
+
+  app.get('/api/settings', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.staffManage && !req.user.caps.workerEditPay && !req.user.caps.clientWrite) {
+      throw new HttpError(403, 'You cannot open settings.');
+    }
+    res.json(await getSettings());
+  });
+
+  app.patch('/api/settings', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.staffManage && !req.user.caps.clientWrite) {
+      throw new HttpError(403, 'You cannot change settings.');
+    }
+    const before = await getSettings();
+    const body = req.body || {};
+    let patch = body;
+    if (!req.user.caps.staffManage) {
+      const allowedKeys = [
+        'companyLegalName', 'companyTradeName', 'companyTagline', 'companyAddress', 'companyTrn',
+        'companyPhone', 'companyEmail', 'bankName', 'bankAccountName', 'bankIban', 'bankAccountNumber', 'bankSwift',
+        'signInByTime', 'signInRuleFrom', 'signInRuleTo',
+      ];
+      patch = {};
+      for (const key of allowedKeys) {
+        if (body[key] !== undefined) patch[key] = body[key];
+      }
+    }
+    const saved = await saveSettings(patch);
+    await writeAudit({
+      actorId: req.user.id, action: 'settings.update', entityType: 'hr_settings', entityId: '1', before, after: saved,
+    });
+    res.json(saved);
+  });
+
+  // --- Advances ---
+  app.get('/api/advances', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot manage advances.');
+    }
+    const result = await query(
+      `SELECT a.*, w.name AS worker_name FROM advances a
+       JOIN workers w ON w.id = a.worker_id ORDER BY a.created_at DESC, a.id DESC`,
+    );
+    res.json({ advances: result.rows.map(publicAdvance) });
+  });
+
+  app.post('/api/me/advances', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const amount = money(req.body.amount);
+    if (amount <= 0) throw new HttpError(400, 'Enter an advance amount.');
+    const settings = await getSettings();
+    const earned = await earnedApproved(worker.id);
+    const wage = money(worker.pay?.basic) || earned;
+    const cap = wage * (Number(settings.deductionCapPercent || 50) / 100);
+    if (amount > earned + 0.001) throw new HttpError(400, 'Advance cannot exceed approved earned wages.');
+    if (amount > cap + 0.001) {
+      await query(
+        `INSERT INTO deductions (worker_id, category, amount, period, note, carry_forward, status, created_by)
+         VALUES ($1,'advance_recovery',$2,'','Over-cap advance request',true,'pending',$3)`,
+        [worker.id, moneyText(amount - cap), req.user.id],
+      );
+      throw new HttpError(400, `Advance cannot exceed ${settings.deductionCapPercent}% of wage. Excess was noted to carry forward.`);
+    }
+    const created = await query(
+      `INSERT INTO advances (worker_id, amount, earned_basis, note, requested_by)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [worker.id, moneyText(amount), moneyText(earned), String(req.body.note || '').trim(), req.user.id],
+    );
+    await notifyOfficeCap('requestManage', {
+      title: 'Advance requested',
+      body: `${worker.name} requested AED ${moneyText(amount)}.`,
+      link: '/hr/advances',
+      kind: 'advance',
+    });
+    res.status(201).json(publicAdvance({ ...created.rows[0], worker_name: worker.name }));
+  });
+
+  app.get('/api/me/advances', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const result = await query(
+      `SELECT a.*, w.name AS worker_name FROM advances a JOIN workers w ON w.id = a.worker_id
+       WHERE a.worker_id = $1 ORDER BY a.created_at DESC`,
+      [worker.id],
+    );
+    res.json({
+      earned: moneyText(await earnedApproved(worker.id)),
+      advances: result.rows.map(publicAdvance),
+    });
+  });
+
+  app.post('/api/advances/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot decide advances.');
+    }
+    const found = await query(
+      `SELECT a.*, w.name AS worker_name FROM advances a JOIN workers w ON w.id = a.worker_id WHERE a.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That advance was not found.');
+    const row = found.rows[0];
+    if (row.requested_by === req.user.id) throw new HttpError(403, 'You cannot approve your own advance.');
+    const action = String(req.body.status || '');
+    let status = row.status;
+    const reason = String(req.body.reason || '').trim();
+    if (action === 'refused') {
+      if (!reason) throw new HttpError(400, 'Enter a reason.');
+      status = 'refused';
+      await query(
+        `UPDATE advances SET status='refused', reason=$2, decided_at=now() WHERE id=$1`,
+        [row.id, reason],
+      );
+    } else if (action === 'supervisor_ok' && row.status === 'requested') {
+      status = 'supervisor_ok';
+      await query(`UPDATE advances SET status='supervisor_ok', supervisor_by=$2 WHERE id=$1`, [row.id, req.user.id]);
+    } else if (action === 'hr_ok' && ['requested', 'supervisor_ok'].includes(row.status)) {
+      status = 'hr_ok';
+      await query(`UPDATE advances SET status='hr_ok', hr_by=$2 WHERE id=$1`, [row.id, req.user.id]);
+    } else if (action === 'finance_paid' && ['hr_ok', 'supervisor_ok', 'requested'].includes(row.status)) {
+      if (!req.user.caps.workerEditPay && !req.user.caps.clientWrite) {
+        throw new HttpError(403, 'Finance or payroll must mark the advance paid.');
+      }
+      status = 'recovering';
+      await query(
+        `UPDATE advances SET status='recovering', finance_by=$2, paid_at=now(), decided_at=now() WHERE id=$1`,
+        [row.id, req.user.id],
+      );
+      await query(
+        `INSERT INTO deductions (worker_id, category, amount, period, note, consent_ref, status, created_by)
+         VALUES ($1,'advance_recovery',$2,'', $3, 'advance:'||$4, 'active', $5)`,
+        [row.worker_id, row.amount, `Recovery of advance #${row.id}`, row.id, req.user.id],
+      );
+    } else {
+      throw new HttpError(400, 'That advance step is not allowed from the current status.');
+    }
+    await notifyWorkerUsers(row.worker_id, {
+      title: status === 'refused' ? 'Advance refused' : 'Advance updated',
+      body: status === 'refused' ? reason : `Your advance is now ${status.replace(/_/g, ' ')}.`,
+      link: '/me/pay',
+      kind: 'advance',
+    });
+    const saved = await query(
+      `SELECT a.*, w.name AS worker_name FROM advances a JOIN workers w ON w.id = a.worker_id WHERE a.id = $1`,
+      [row.id],
+    );
+    res.json(publicAdvance(saved.rows[0]));
+  });
+
+  // --- Deductions ---
+  app.get('/api/deductions', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot manage deductions.');
+    const result = await query(
+      `SELECT d.*, w.name AS worker_name FROM deductions d
+       JOIN workers w ON w.id = d.worker_id ORDER BY d.created_at DESC`,
+    );
+    res.json({ deductions: result.rows.map(publicDeduction), categories: [...legalDeductions] });
+  });
+
+  app.post('/api/deductions', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot create deductions.');
+    const workerId = Number(req.body.workerId);
+    const category = String(req.body.category || '');
+    if (category === 'recruitment_fee') throw new HttpError(400, 'Recruitment fees cannot be deducted from a worker.');
+    if (!legalDeductions.has(category)) throw new HttpError(400, 'Choose a legal deduction category.');
+    const amount = money(req.body.amount);
+    if (!workerId || amount <= 0) throw new HttpError(400, 'Choose a worker and amount.');
+    const worker = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
+    if (!worker.rowCount) throw new HttpError(404, 'That worker was not found.');
+    if (!worker.rows[0].deduction_consent_at && !req.body.consentRef) {
+      throw new HttpError(400, 'Store written consent on the worker before the first deduction.');
+    }
+    if (req.body.consentAt) {
+      await query('UPDATE workers SET deduction_consent_at = now() WHERE id = $1', [workerId]);
+    }
+    const created = await query(
+      `INSERT INTO deductions (worker_id, category, amount, period, note, carry_forward, consent_ref, status, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'pending_confirm',$8) RETURNING *`,
+      [
+        workerId, category, moneyText(amount), String(req.body.period || '').trim(),
+        String(req.body.note || '').trim(), Boolean(req.body.carryForward),
+        String(req.body.consentRef || '').trim(), req.user.id,
+      ],
+    );
+    await writeAudit({
+      actorId: req.user.id, action: 'deduction.create', entityType: 'deduction', entityId: created.rows[0].id,
+      after: created.rows[0],
+    });
+    res.status(201).json(publicDeduction({ ...created.rows[0], worker_name: worker.rows[0].name }));
+  });
+
+  app.post('/api/deductions/:id/confirm', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot confirm deductions.');
+    const found = await query(
+      `SELECT d.*, w.name AS worker_name FROM deductions d
+       JOIN workers w ON w.id = d.worker_id WHERE d.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That deduction was not found.');
+    const row = found.rows[0];
+    if (row.status !== 'pending_confirm') throw new HttpError(400, 'Only pending deductions can be confirmed.');
+    if (row.created_by === req.user.id && req.user.role !== 'administrator') {
+      throw new HttpError(403, 'A second person must confirm this deduction.');
+    }
+    await query(
+      `UPDATE deductions SET status='active', confirmed_by=$2, confirmed_at=now() WHERE id=$1`,
+      [row.id, req.user.id],
+    );
+    await writeAudit({
+      actorId: req.user.id, action: 'deduction.confirm', entityType: 'deduction', entityId: row.id,
+      before: { status: row.status }, after: { status: 'active' },
+    });
+    const saved = await query(
+      `SELECT d.*, w.name AS worker_name FROM deductions d
+       JOIN workers w ON w.id = d.worker_id WHERE d.id = $1`,
+      [row.id],
+    );
+    res.json(publicDeduction(saved.rows[0]));
+  });
+
+  // --- Expenses ---
+  app.get('/api/expenses', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot manage expenses.');
+    }
+    const result = await query(
+      `SELECT e.*, w.name AS worker_name FROM expense_claims e
+       JOIN workers w ON w.id = e.worker_id ORDER BY e.created_at DESC`,
+    );
+    res.json({ expenses: result.rows.map(publicExpense) });
+  });
+
+  app.post('/api/me/expenses', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const amount = money(req.body.amount);
+    if (amount <= 0) throw new HttpError(400, 'Enter an expense amount.');
+    const created = await query(
+      `INSERT INTO expense_claims (worker_id, site_id, client_id, amount, note, receipt_path, requested_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [
+        worker.id,
+        req.body.siteId ? Number(req.body.siteId) : null,
+        req.body.clientId ? Number(req.body.clientId) : null,
+        moneyText(amount),
+        String(req.body.note || '').trim(),
+        String(req.body.receiptPath || '').trim(),
+        req.user.id,
+      ],
+    );
+    await notifyOfficeCap('requestManage', {
+      title: 'Expense claim',
+      body: `${worker.name} claimed AED ${moneyText(amount)}.`,
+      link: '/hr/expenses',
+      kind: 'expense',
+    });
+    res.status(201).json(publicExpense({ ...created.rows[0], worker_name: worker.name }));
+  });
+
+  app.get('/api/me/expenses', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const result = await query(
+      `SELECT e.*, w.name AS worker_name FROM expense_claims e JOIN workers w ON w.id = e.worker_id
+       WHERE e.worker_id = $1 ORDER BY e.created_at DESC`,
+      [worker.id],
+    );
+    res.json({ expenses: result.rows.map(publicExpense) });
+  });
+
+  app.post('/api/expenses/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot decide expenses.');
+    }
+    const found = await query(
+      `SELECT e.*, w.name AS worker_name FROM expense_claims e JOIN workers w ON w.id = e.worker_id WHERE e.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That expense was not found.');
+    const row = found.rows[0];
+    if (row.requested_by === req.user.id) throw new HttpError(403, 'You cannot approve your own expense.');
+    const status = req.body.status === 'paid' ? 'paid' : req.body.status === 'refused' ? 'refused' : '';
+    if (!status) throw new HttpError(400, 'Approve (paid) or refuse this expense.');
+    const reason = String(req.body.reason || '').trim();
+    if (status === 'refused' && !reason) throw new HttpError(400, 'Enter a reason.');
+    await query(
+      `UPDATE expense_claims SET status=$2, reason=$3, decided_by=$4, decided_at=now(),
+         paid_at = CASE WHEN $2 = 'paid' THEN now() ELSE paid_at END
+       WHERE id=$1`,
+      [row.id, status, reason, req.user.id],
+    );
+    await notifyWorkerUsers(row.worker_id, {
+      title: status === 'paid' ? 'Expense paid' : 'Expense refused',
+      body: status === 'paid' ? `Your claim of AED ${row.amount} was paid.` : reason,
+      link: '/me/pay',
+      kind: 'expense',
+    });
+    const saved = await query(
+      `SELECT e.*, w.name AS worker_name FROM expense_claims e JOIN workers w ON w.id = e.worker_id WHERE e.id = $1`,
+      [row.id],
+    );
+    res.json(publicExpense(saved.rows[0]));
+  });
+
+  // --- Payroll runs ---
+  async function resolveWorkerRate(worker, from, to) {
+    const pay = worker.pay || {};
+    let amount = money(pay.basic);
+    let basis = ['daily', 'hourly', 'monthly'].includes(pay.payBasis) ? pay.payBasis : 'monthly';
+    let siteId = null;
+    let siteName = '';
+    const placement = await query(
+      `SELECT p.site_id, s.name AS site_name
+       FROM placements p
+       LEFT JOIN sites s ON s.id = p.site_id
+       WHERE p.worker_id = $1
+         AND p.status IN ('current', 'planned')
+         AND (p.end_date IS NULL OR p.end_date = '' OR p.end_date >= $2)
+         AND (p.start_date IS NULL OR p.start_date = '' OR p.start_date <= $3)
+       ORDER BY CASE WHEN p.status = 'current' THEN 0 ELSE 1 END, p.id DESC
+       LIMIT 1`,
+      [worker.id, from, to],
+    );
+    if (placement.rowCount) {
+      siteId = placement.rows[0].site_id;
+      siteName = placement.rows[0].site_name || '';
+      const override = (Array.isArray(pay.siteRates) ? pay.siteRates : [])
+        .find((row) => Number(row.siteId) === Number(siteId) && money(row.amount) > 0);
+      if (override) {
+        amount = money(override.amount);
+        basis = ['daily', 'hourly', 'monthly'].includes(override.payBasis) ? override.payBasis : basis;
+      }
+    }
+    return { amount, basis, siteId, siteName };
+  }
+
+  async function buildRunLines(period, runType = 'monthly') {
+    const settings = await getSettings();
+    const { month, from, to, daysInMonth } = monthBounds(period);
+    const dayHours = Number(settings.standardDayHours || 8) || 8;
+    // OT multiplier 1.25 for weekday OT on basic hourly.
+    const otMultiplier = 1.25;
+    // Monthly gratuity provision ≈ 21 days' basic / 30 / 12 (first-5-years limited-contract style accrual).
+    const gratuityFactor = (21 / 30) / 12;
+    const workers = await query(`SELECT * FROM workers ORDER BY name`);
+    const lines = [];
+    for (const row of workers.rows) {
+      const worker = mapWorker(row);
+      const pay = worker.pay || {};
+      const contract = worker.contract || {};
+      const rate = await resolveWorkerRate(worker, from, to);
+      const rateAmount = rate.amount;
+      const basis = rate.basis;
+      const allowHousing = money(pay.allowHousing);
+      const allowTransport = money(pay.allowTransport);
+      const allowFood = money(pay.allowFood);
+      const allowOther = money(pay.allowOther);
+
+      if (runType === 'final') {
+        const lastDay = String(contract.contractEnd || contract.lastDay || '').trim();
+        if (!lastDay) continue;
+        const end = new Date(`${lastDay}T12:00:00`);
+        const now = new Date();
+        const daysSince = Math.floor((now - end) / 86400000);
+        // Final settlement only within 14 days of last working day (or last day still upcoming this period).
+        if (Number.isNaN(end.getTime())) continue;
+        if (daysSince > 14 && lastDay < from) continue;
+        if (lastDay > to && daysSince < 0 && lastDay.slice(0, 7) !== month) continue;
+      }
+
+      const ts = await query(
+        `SELECT work_date, normal_hours, ot_hours, status FROM timesheet_lines
+         WHERE worker_id = $1 AND work_date >= $2 AND work_date <= $3 AND status = 'locked'`,
+        [worker.id, from, to],
+      );
+      const workedDays = new Set(ts.rows.map((line) => line.work_date)).size;
+      const totalHours = ts.rows.reduce((sum, line) => sum + Number(line.normal_hours || 0) + Number(line.ot_hours || 0), 0);
+      let basic = rateAmount;
+      if (basis === 'daily') basic = rateAmount * Math.max(workedDays, 0);
+      else if (basis === 'hourly') basic = rateAmount * totalHours;
+      const basicHourly = basis === 'hourly'
+        ? rateAmount
+        : basis === 'daily'
+          ? rateAmount / Math.max(1, dayHours)
+          : rateAmount / Math.max(1, daysInMonth * dayHours);
+      let overtimePay = 0;
+      for (const line of ts.rows) {
+        overtimePay += Number(line.ot_hours || 0) * basicHourly * otMultiplier;
+      }
+      const leave = await query(
+        `SELECT kind, start_date, end_date FROM leave_requests
+         WHERE worker_id = $1 AND status = 'approved' AND start_date <= $3 AND end_date >= $2`,
+        [worker.id, from, to],
+      );
+      let unpaidDays = 0;
+      let paidLeaveDays = 0;
+      for (const item of leave.rows) {
+        const a = item.start_date > from ? item.start_date : from;
+        const b = item.end_date < to ? item.end_date : to;
+        const days = inclusiveDays(a, b);
+        if (item.kind === 'unpaid') unpaidDays += days;
+        else paidLeaveDays += days;
+      }
+      const daily = basis === 'daily'
+        ? rateAmount
+        : basis === 'hourly'
+          ? rateAmount * dayHours
+          : (daysInMonth ? rateAmount / daysInMonth : 0);
+      const unpaidDeduction = daily * unpaidDays;
+      // Leave pay uses basic daily only (not allowances).
+      const leavePay = daily * paidLeaveDays;
+      const deductions = await query(
+        `SELECT amount FROM deductions
+         WHERE worker_id = $1 AND status = 'active'
+           AND (period = '' OR period = $2 OR period IS NULL)`,
+        [worker.id, month],
+      );
+      const otherDeductions = deductions.rows.reduce((sum, d) => sum + money(d.amount), 0);
+      const advances = await query(
+        `SELECT amount FROM advances WHERE worker_id = $1 AND status = 'recovering'`,
+        [worker.id],
+      );
+      const advanceRecovery = advances.rows.reduce((sum, d) => sum + money(d.amount), 0);
+      const gratuityProvision = (basis === 'monthly' ? rateAmount : daily * daysInMonth) * gratuityFactor;
+      const gross = basic + allowHousing + allowTransport + allowFood + allowOther + overtimePay + leavePay;
+      const net = Math.max(0, gross - unpaidDeduction - otherDeductions - advanceRecovery);
+      const wpsOk = Boolean(String(pay.wpsId || '').trim() && String(pay.iban || '').trim());
+      if (runType === 'final') {
+        // Always include leavers with a contract end in/near period even if zero hours.
+      } else if (rateAmount <= 0 && ts.rows.length === 0 && advanceRecovery <= 0 && otherDeductions <= 0) {
+        continue;
+      }
+      lines.push({
+        workerId: worker.id,
+        workerName: worker.name,
+        basic: moneyText(basic),
+        payBasis: basis,
+        rateAmount: moneyText(rateAmount),
+        siteId: rate.siteId,
+        siteName: rate.siteName,
+        workedDays,
+        allowHousing: moneyText(allowHousing),
+        allowTransport: moneyText(allowTransport),
+        allowFood: moneyText(allowFood),
+        allowOther: moneyText(allowOther),
+        overtimePay: moneyText(overtimePay),
+        leavePay: moneyText(leavePay),
+        advanceRecovery: moneyText(advanceRecovery),
+        otherDeductions: moneyText(otherDeductions),
+        unpaidDeduction: moneyText(unpaidDeduction),
+        gratuityProvision: moneyText(gratuityProvision),
+        gross: moneyText(gross),
+        net: moneyText(net),
+        wpsOk,
+        iban: pay.iban || '',
+        wpsId: pay.wpsId || '',
+        routingCode: pay.routingCode || pay.bankRouting || '',
+      });
+    }
+    return { month, lines };
+  }
+
+  app.get('/api/payroll/runs', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot open payroll.');
+    const result = await query(`SELECT * FROM payroll_runs ORDER BY period DESC, id DESC`);
+    res.json({ runs: result.rows.map(publicRun) });
+  });
+
+  app.post('/api/payroll/runs', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot prepare payroll.');
+    const runType = req.body.runType === 'final' ? 'final' : 'monthly';
+    if (runType === 'final') {
+      // Final settlement gate: only workers with contract end within 14 days of today or in period.
+    }
+    const { month, lines } = await buildRunLines(req.body.period, runType);
+    if (runType === 'final' && !lines.length) {
+      throw new HttpError(400, 'No workers due for final settlement (contract end within 14 days / period).');
+    }
+    const created = await query(
+      `INSERT INTO payroll_runs (period, run_type, status, preparer_id, notes)
+       VALUES ($1,$2,'draft',$3,$4)
+       ON CONFLICT (period, run_type) DO UPDATE SET
+         status = 'draft', preparer_id = EXCLUDED.preparer_id, notes = EXCLUDED.notes,
+         hr_by = NULL, finance_by = NULL, director_by = NULL, locked_by = NULL, paid_at = NULL
+       RETURNING *`,
+      [month, runType, req.user.id, String(req.body.notes || '').trim()],
+    );
+    const run = created.rows[0];
+    await query(`DELETE FROM payroll_run_lines WHERE run_id = $1`, [run.id]);
+    for (const line of lines) {
+      await query(
+        `INSERT INTO payroll_run_lines (
+           run_id, worker_id, basic, allow_housing, allow_transport, allow_food, allow_other,
+           overtime_pay, leave_pay, advance_recovery, other_deductions, unpaid_deduction,
+           gratuity_provision, gross, net, wps_ok
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [
+          run.id, line.workerId, line.basic, line.allowHousing, line.allowTransport, line.allowFood,
+          line.allowOther, line.overtimePay, line.leavePay, line.advanceRecovery, line.otherDeductions,
+          line.unpaidDeduction, line.gratuityProvision, line.gross, line.net, line.wpsOk,
+        ],
+      );
+    }
+    await writeAudit({
+      actorId: req.user.id, action: 'payroll.calculate', entityType: 'payroll_run', entityId: run.id, after: { month, count: lines.length },
+    });
+    res.status(201).json({ run: publicRun(run), lines });
+  });
+
+  app.get('/api/payroll/runs/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot open payroll.');
+    const found = await query(`SELECT * FROM payroll_runs WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That pay run was not found.');
+    const lines = await query(
+      `SELECT l.*, w.name AS worker_name FROM payroll_run_lines l
+       JOIN workers w ON w.id = l.worker_id WHERE l.run_id = $1 ORDER BY w.name`,
+      [found.rows[0].id],
+    );
+    const settings = await getSettings();
+    const wpsFail = lines.rows.filter((row) => !row.wps_ok).length;
+    const wpsReady = wpsFail === 0;
+    const run = found.rows[0];
+    const [y, m] = String(run.period).split('-').map(Number);
+    const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+    const prior = await query(
+      `SELECT worker_id, net FROM payslips WHERE period = $1`,
+      [prevMonth],
+    );
+    const priorByWorker = new Map(prior.rows.map((row) => [row.worker_id, row.net]));
+    const paidPrior = await query(
+      `SELECT COUNT(*)::int AS count FROM payroll_runs
+       WHERE period = $1 AND status = 'paid' AND COALESCE(wps_on_time, false) = true`,
+      [prevMonth],
+    );
+    const priorRuns = await query(
+      `SELECT COUNT(*)::int AS count FROM payroll_runs WHERE period = $1 AND status IN ('locked','paid')`,
+      [prevMonth],
+    );
+    const onTimePercent = priorRuns.rows[0].count
+      ? Math.round((paidPrior.rows[0].count / priorRuns.rows[0].count) * 100)
+      : null;
+    res.json({
+      run: publicRun(run),
+      lines: lines.rows.map((row) => ({
+        id: row.id,
+        workerId: row.worker_id,
+        workerName: row.worker_name,
+        basic: row.basic,
+        allowHousing: row.allow_housing,
+        allowTransport: row.allow_transport,
+        allowFood: row.allow_food,
+        allowOther: row.allow_other,
+        overtimePay: row.overtime_pay,
+        leavePay: row.leave_pay,
+        advanceRecovery: row.advance_recovery,
+        otherDeductions: row.other_deductions,
+        unpaidDeduction: row.unpaid_deduction,
+        gratuityProvision: row.gratuity_provision,
+        gross: row.gross,
+        net: row.net,
+        wpsOk: row.wps_ok,
+        priorNet: priorByWorker.has(row.worker_id) ? priorByWorker.get(row.worker_id) : null,
+        netDelta: priorByWorker.has(row.worker_id)
+          ? moneyText(money(row.net) - money(priorByWorker.get(row.worker_id)))
+          : null,
+      })),
+      priorPeriod: prevMonth,
+      wpsOnTimeTarget: settings.wpsOnTimePercent,
+      wpsReady,
+      wpsFailCount: wpsFail,
+      priorOnTimePercent: onTimePercent,
+    });
+  });
+
+  app.post('/api/payroll/runs/:id/advance', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay && req.user.role !== 'administrator') {
+      throw new HttpError(403, 'You cannot advance this pay run.');
+    }
+    const found = await query(`SELECT * FROM payroll_runs WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That pay run was not found.');
+    const run = found.rows[0];
+    const step = String(req.body.step || '');
+    const map = {
+      hr_checked: { from: ['draft'], field: 'hr_by', status: 'hr_checked' },
+      finance_approved: { from: ['hr_checked'], field: 'finance_by', status: 'finance_approved' },
+      director_approved: { from: ['finance_approved'], field: 'director_by', status: 'director_approved' },
+      locked: { from: ['director_approved', 'finance_approved'], field: 'locked_by', status: 'locked' },
+      paid: { from: ['locked'], field: null, status: 'paid' },
+    };
+    const rule = map[step];
+    if (!rule || !rule.from.includes(run.status)) throw new HttpError(400, 'That approval step is not allowed.');
+    if (step === 'locked' || step === 'finance_approved' || step === 'director_approved') {
+      if (run.preparer_id === req.user.id && step !== 'hr_checked') {
+        throw new HttpError(403, 'A second person must approve this pay run.');
+      }
+    }
+    if (step === 'locked') {
+      const bad = await query(
+        `SELECT COUNT(*)::int AS count FROM payroll_run_lines WHERE run_id = $1 AND wps_ok = false`,
+        [run.id],
+      );
+      if (bad.rows[0].count) throw new HttpError(400, 'Cannot lock: workers are missing WPS ID or bank route.');
+    }
+    if (step === 'locked') {
+      const lines = await query(
+        `SELECT l.*, w.name, w.pay FROM payroll_run_lines l JOIN workers w ON w.id = l.worker_id WHERE l.run_id = $1`,
+        [run.id],
+      );
+      for (const line of lines.rows) {
+        const slipLines = [
+          { label: 'Basic salary', amount: line.basic },
+          { label: 'Housing allowance', amount: line.allow_housing },
+          { label: 'Transport allowance', amount: line.allow_transport },
+          { label: 'Food allowance', amount: line.allow_food },
+          { label: 'Other allowance', amount: line.allow_other },
+          { label: 'Overtime', amount: line.overtime_pay },
+          { label: 'Leave pay', amount: line.leave_pay },
+          { label: 'Advance recovery', amount: moneyText(-money(line.advance_recovery)) },
+          { label: 'Other deductions', amount: moneyText(-money(line.other_deductions)) },
+          { label: 'Unpaid leave deduction', amount: moneyText(-money(line.unpaid_deduction)) },
+        ];
+        await query(
+          `INSERT INTO payslips (
+             worker_id, period, basic, allow_housing, allow_transport, allow_food, allow_other,
+             overtime_pay, unpaid_deduction, advance_recovery, other_deductions, gross, net, lines, status, issued_by, issued_at, run_id
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,'issued',$15,now(),$16)
+           ON CONFLICT (worker_id, period) DO UPDATE SET
+             basic = EXCLUDED.basic, allow_housing = EXCLUDED.allow_housing, allow_transport = EXCLUDED.allow_transport,
+             allow_food = EXCLUDED.allow_food, allow_other = EXCLUDED.allow_other, overtime_pay = EXCLUDED.overtime_pay,
+             unpaid_deduction = EXCLUDED.unpaid_deduction, advance_recovery = EXCLUDED.advance_recovery,
+             other_deductions = EXCLUDED.other_deductions, gross = EXCLUDED.gross, net = EXCLUDED.net,
+             lines = EXCLUDED.lines, status = 'issued', issued_by = EXCLUDED.issued_by, issued_at = now(), run_id = EXCLUDED.run_id`,
+          [
+            line.worker_id, run.period, line.basic, line.allow_housing, line.allow_transport, line.allow_food,
+            line.allow_other, line.overtime_pay, line.unpaid_deduction, line.advance_recovery, line.other_deductions,
+            line.gross, line.net, JSON.stringify(slipLines), req.user.id, run.id,
+          ],
+        );
+        await notifyWorkerUsers(line.worker_id, {
+          title: 'Pay receipt ready',
+          body: `Your ${run.period} pay receipt is available. Net ${line.net} AED.`,
+          link: '/me/pay',
+          kind: 'pay',
+        });
+      }
+      await query(
+        `UPDATE advances SET status = 'closed' WHERE status = 'recovering'
+           AND worker_id IN (SELECT worker_id FROM payroll_run_lines WHERE run_id = $1)`,
+        [run.id],
+      );
+      await query(
+        `UPDATE deductions SET status = 'applied' WHERE status = 'active'
+           AND (period = '' OR period = $2)
+           AND worker_id IN (SELECT worker_id FROM payroll_run_lines WHERE run_id = $1)`,
+        [run.id, run.period],
+      );
+    }
+    if (step === 'paid') {
+      await query(`UPDATE payroll_runs SET status='paid', paid_at=now(), wps_on_time=$2 WHERE id=$1`, [
+        run.id,
+        true,
+      ]);
+    } else {
+      await query(
+        `UPDATE payroll_runs SET status=$2, ${rule.field}=$3, wps_on_time=COALESCE(wps_on_time, true) WHERE id=$1`,
+        [run.id, rule.status, req.user.id],
+      );
+    }
+    const saved = await query(`SELECT * FROM payroll_runs WHERE id = $1`, [run.id]);
+    res.json(publicRun(saved.rows[0]));
+  });
+
+  app.get('/api/payroll/runs/:id/wps', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot download WPS.');
+    const found = await query(`SELECT * FROM payroll_runs WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That pay run was not found.');
+    const run = found.rows[0];
+    if (!['locked', 'paid'].includes(run.status)) throw new HttpError(400, 'Lock the pay run before downloading WPS.');
+    const lines = await query(
+      `SELECT l.*, w.name, w.pay FROM payroll_run_lines l JOIN workers w ON w.id = l.worker_id WHERE l.run_id = $1`,
+      [run.id],
+    );
+    const { from, to, daysInMonth } = monthBounds(run.period);
+    // UAE WPS Salary Information File (SIF) style rows for bank/MOL upload validation.
+    const header = [
+      'EmployeeUniqueId',
+      'RoutingCode',
+      'EmployeeAccount',
+      'PayStartDate',
+      'PayEndDate',
+      'DaysInPeriodForFixed',
+      'IncomeFixed',
+      'IncomeVariable',
+      'DaysLeave',
+      'IncomeLeaveEncashment',
+      'DaysPaid',
+      'HousingAllowance',
+      'TransportAllowance',
+      'OtherAllowance',
+      'OvertimeAllowance',
+      'NetSalary',
+      'EmployeeName',
+    ].join(',');
+    const rows = [
+      header,
+      ...lines.rows.map((row) => {
+        const pay = row.pay || {};
+        const fixed = money(row.basic);
+        const variable = money(row.overtime_pay) + money(row.leave_pay);
+        return [
+          pay.wpsId || '',
+          pay.routingCode || pay.bankRouting || '',
+          pay.iban || '',
+          from.replace(/-/g, ''),
+          to.replace(/-/g, ''),
+          daysInMonth,
+          moneyText(fixed),
+          moneyText(variable),
+          '0',
+          '0.00',
+          daysInMonth,
+          row.allow_housing,
+          row.allow_transport,
+          moneyText(money(row.allow_food) + money(row.allow_other)),
+          row.overtime_pay,
+          row.net,
+          `"${String(row.name).replace(/"/g, '')}"`,
+        ].join(',');
+      }),
+    ];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="wps-sif-${run.period}.csv"`);
+    res.send(rows.join('\n'));
+  });
+
+  // Keep simple issue as alias into a draft run publish for one worker
+  app.post('/api/payroll/issue-one', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot issue payslips.');
+    const workerId = Number(req.body.workerId);
+    const period = monthBounds(req.body.period || req.body.month).month;
+    if (!workerId) throw new HttpError(400, 'Choose a worker.');
+    const built = await buildRunLines(period);
+    const line = built.lines.find((item) => item.workerId === workerId);
+    if (!line) throw new HttpError(400, 'No payables for that worker in this period.');
+    const slipLines = [
+      { label: 'Basic salary', amount: line.basic },
+      { label: 'Housing allowance', amount: line.allowHousing },
+      { label: 'Transport allowance', amount: line.allowTransport },
+      { label: 'Food allowance', amount: line.allowFood },
+      { label: 'Other allowance', amount: line.allowOther },
+      { label: 'Overtime', amount: line.overtimePay },
+      { label: 'Leave pay', amount: line.leavePay },
+      { label: 'Advance recovery', amount: moneyText(-money(line.advanceRecovery)) },
+      { label: 'Other deductions', amount: moneyText(-money(line.otherDeductions)) },
+      { label: 'Unpaid leave deduction', amount: moneyText(-money(line.unpaidDeduction)) },
+    ];
+    const saved = await query(
+      `INSERT INTO payslips (
+         worker_id, period, basic, allow_housing, allow_transport, allow_food, allow_other,
+         overtime_pay, unpaid_deduction, advance_recovery, other_deductions, gross, net, lines, status, issued_by, issued_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,'issued',$15,now())
+       ON CONFLICT (worker_id, period) DO UPDATE SET
+         basic = EXCLUDED.basic, allow_housing = EXCLUDED.allow_housing, allow_transport = EXCLUDED.allow_transport,
+         allow_food = EXCLUDED.allow_food, allow_other = EXCLUDED.allow_other, overtime_pay = EXCLUDED.overtime_pay,
+         unpaid_deduction = EXCLUDED.unpaid_deduction, advance_recovery = EXCLUDED.advance_recovery,
+         other_deductions = EXCLUDED.other_deductions, gross = EXCLUDED.gross, net = EXCLUDED.net,
+         lines = EXCLUDED.lines, status = 'issued', issued_by = EXCLUDED.issued_by, issued_at = now()
+       RETURNING *`,
+      [
+        workerId, period, line.basic, line.allowHousing, line.allowTransport, line.allowFood, line.allowOther,
+        line.overtimePay, line.unpaidDeduction, line.advanceRecovery, line.otherDeductions, line.gross, line.net,
+        JSON.stringify(slipLines), req.user.id,
+      ],
+    );
+    await notifyWorkerUsers(workerId, {
+      title: 'Pay receipt ready',
+      body: `Your ${period} pay receipt is available. Net ${line.net} AED.`,
+      link: '/me/pay',
+      kind: 'pay',
+    });
+    res.status(201).json({
+      id: saved.rows[0].id,
+      workerId,
+      period,
+      net: saved.rows[0].net,
+      currency: 'AED',
+      lines: slipLines,
+      status: 'issued',
+      issuedAt: saved.rows[0].issued_at,
+    });
+  });
+
+  // --- Invoices ---
+  async function assertClientBillable(clientRow, extraTotal = 0) {
+    if (!clientRow) throw new HttpError(404, 'That client was not found.');
+    if (clientRow.status === 'credit_stop') {
+      throw new HttpError(400, 'Client is on credit stop — cannot invoice.');
+    }
+    const open = await query(
+      `SELECT COALESCE(SUM(CAST(total AS numeric) - CAST(paid_total AS numeric)),0)::float AS bal
+       FROM invoices WHERE client_id = $1 AND status = 'final'`,
+      [clientRow.id],
+    );
+    const openBal = Number(open.rows[0].bal || 0) + money(extraTotal);
+    const limit = money(clientRow.credit_limit);
+    if (limit > 0 && openBal > limit) {
+      throw new HttpError(400, `Open AR AED ${moneyText(openBal)} exceeds credit limit AED ${moneyText(limit)}.`);
+    }
+  }
+
+  app.get('/api/invoices', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open invoices.');
+    const result = await query(
+      `SELECT i.*, c.legal_name AS client_name FROM invoices i
+       JOIN clients c ON c.id = i.client_id ORDER BY i.created_at DESC`,
+    );
+    res.json({ invoices: result.rows.map(publicInvoice) });
+  });
+
+  app.get('/api/invoices/aged', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open invoices.');
+    const result = await query(
+      `SELECT i.*, c.legal_name AS client_name,
+         GREATEST(0, EXTRACT(DAY FROM (now() - COALESCE(i.issued_at, i.created_at))))::int AS age_days
+       FROM invoices i
+       JOIN clients c ON c.id = i.client_id
+       WHERE i.status = 'final' AND CAST(i.total AS numeric) > CAST(i.paid_total AS numeric)
+       ORDER BY age_days DESC`,
+    );
+    const buckets = { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0 };
+    const rows = result.rows.map((row) => {
+      const balance = money(row.total) - money(row.paid_total);
+      const age = Number(row.age_days || 0);
+      if (age <= 30) buckets.d0_30 += balance;
+      else if (age <= 60) buckets.d31_60 += balance;
+      else if (age <= 90) buckets.d61_90 += balance;
+      else buckets.d90_plus += balance;
+      return { ...publicInvoice(row), ageDays: age, balance: moneyText(balance) };
+    });
+    res.json({
+      buckets: {
+        d0_30: moneyText(buckets.d0_30),
+        d31_60: moneyText(buckets.d31_60),
+        d61_90: moneyText(buckets.d61_90),
+        d90_plus: moneyText(buckets.d90_plus),
+      },
+      invoices: rows,
+    });
+  });
+
+  app.get('/api/reports/margin', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot open margin reports.');
+    }
+    const { from, to, month } = monthBounds(req.query.period);
+    const result = await query(
+      `SELECT c.id AS client_id, c.legal_name AS client_name,
+         t.site_id, s.name AS site_name, t.contract_id,
+         COALESCE(SUM(il.amount::numeric),0)::float AS bill,
+         COALESCE(SUM(il.pay_cost::numeric),0)::float AS pay_cost
+       FROM invoice_lines il
+       JOIN invoices i ON i.id = il.invoice_id
+       JOIN clients c ON c.id = i.client_id
+       LEFT JOIN timesheet_lines t ON t.id = il.timesheet_line_id
+       LEFT JOIN sites s ON s.id = t.site_id
+       WHERE i.status IN ('draft','final')
+         AND COALESCE(i.issued_at, i.created_at) >= $1::date
+         AND COALESCE(i.issued_at, i.created_at) < ($2::date + INTERVAL '1 day')
+       GROUP BY c.id, c.legal_name, t.site_id, s.name, t.contract_id
+       ORDER BY c.legal_name`,
+      [from, to],
+    );
+    res.json({
+      period: month,
+      rows: result.rows.map((row) => ({
+        clientId: row.client_id,
+        clientName: row.client_name,
+        siteId: row.site_id,
+        siteName: row.site_name || '—',
+        contractId: row.contract_id,
+        bill: moneyText(row.bill),
+        payCost: moneyText(row.pay_cost),
+        margin: moneyText(row.bill - row.pay_cost),
+      })),
+    });
+  });
+
+  app.post('/api/invoices', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot create invoices.');
+    }
+    const clientId = Number(req.body.clientId);
+    if (!clientId) throw new HttpError(400, 'Choose a client.');
+    const client = await query(`SELECT * FROM clients WHERE id = $1`, [clientId]);
+    if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
+    await assertClientBillable(client.rows[0], 0);
+    const { from, to } = monthBounds(req.body.period);
+    const lines = await query(
+      `SELECT t.*, w.name AS worker_name, w.identity
+       FROM timesheet_lines t
+       JOIN workers w ON w.id = t.worker_id
+       WHERE t.client_id = $1 AND t.status = 'locked' AND t.work_date >= $2 AND t.work_date <= $3
+         AND NOT EXISTS (SELECT 1 FROM invoice_lines il WHERE il.timesheet_line_id = t.id)`,
+      [clientId, from, to],
+    );
+    const contract = await query(
+      `SELECT * FROM contracts WHERE client_id = $1 ORDER BY id DESC LIMIT 1`,
+      [clientId],
+    );
+    const needsClientApproval = Boolean(contract.rows[0]?.timesheet_approval);
+    const invoiceLines = [];
+    for (const row of lines.rows) {
+      if (!row.bill_rate) continue;
+      if (needsClientApproval && !row.client_approved) continue;
+      const hours = Number(row.normal_hours || 0) + Number(row.ot_hours || 0);
+      const amount = hours * money(row.bill_rate);
+      const payCost = hours * money(row.pay_rate);
+      invoiceLines.push({
+        timesheetLineId: row.id,
+        description: `${row.worker_name} · ${row.work_date}`,
+        hours,
+        billRate: row.bill_rate,
+        amount: moneyText(amount),
+        payCost: moneyText(payCost),
+      });
+    }
+    if (req.body.fixedFee) {
+      invoiceLines.push({
+        timesheetLineId: null,
+        description: String(req.body.fixedDescription || 'Fixed fee'),
+        hours: 0,
+        billRate: moneyText(req.body.fixedFee),
+        amount: moneyText(req.body.fixedFee),
+        payCost: '0.00',
+      });
+    } else if (!invoiceLines.length && contract.rows[0] && ['fixed', 'monthly', 'fm'].includes(String(contract.rows[0].type || '').toLowerCase())) {
+      const fee = money(req.body.contractFee || contract.rows[0].fixed_fee || 0);
+      if (fee > 0) {
+        invoiceLines.push({
+          timesheetLineId: null,
+          description: `Contract ${contract.rows[0].type} fee · ${monthBounds(req.body.period).month}`,
+          hours: 0,
+          billRate: moneyText(fee),
+          amount: moneyText(fee),
+          payCost: '0.00',
+        });
+      }
+    }
+    if (!invoiceLines.length) throw new HttpError(400, 'No unbilled locked hours (or fixed fee) for this client period.');
+    const subtotal = invoiceLines.reduce((sum, line) => sum + money(line.amount), 0);
+    const vat = req.body.vat !== undefined && req.body.vat !== '' ? money(req.body.vat) : 0;
+    const total = subtotal + vat;
+    const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
+    const number = `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
+    const created = await query(
+      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, created_by)
+       VALUES ($1,$2,'draft',$3,$4,$5,'0',$6,$7) RETURNING *`,
+      [clientId, number, moneyText(subtotal), moneyText(vat), moneyText(total), String(req.body.notes || '').trim(), req.user.id],
+    );
+    for (const line of invoiceLines) {
+      await query(
+        `INSERT INTO invoice_lines (invoice_id, timesheet_line_id, description, hours, bill_rate, amount, pay_cost)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [created.rows[0].id, line.timesheetLineId, line.description, line.hours, line.billRate, line.amount, line.payCost],
+      );
+    }
+    res.status(201).json(publicInvoice({ ...created.rows[0], client_name: client.rows[0].legal_name }));
+  });
+
+  app.get('/api/invoices/prefill', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot generate invoices.');
+    }
+    const clientId = Number(req.query.clientId);
+    if (!clientId) throw new HttpError(400, 'Choose a client.');
+    const client = await query(`SELECT * FROM clients WHERE id = $1`, [clientId]);
+    if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
+    const { from, to, month } = monthBounds(req.query.period);
+    const lines = await query(
+      `SELECT t.*, w.name AS worker_name
+       FROM timesheet_lines t
+       JOIN workers w ON w.id = t.worker_id
+       WHERE t.client_id = $1 AND t.status = 'locked' AND t.work_date >= $2 AND t.work_date <= $3
+         AND NOT EXISTS (SELECT 1 FROM invoice_lines il WHERE il.timesheet_line_id = t.id)`,
+      [clientId, from, to],
+    );
+    const invoiceLines = [];
+    for (const row of lines.rows) {
+      if (!row.bill_rate) continue;
+      const hours = Number(row.normal_hours || 0) + Number(row.ot_hours || 0);
+      const amount = hours * money(row.bill_rate);
+      invoiceLines.push({
+        timesheetLineId: row.id,
+        description: `${row.worker_name} · ${row.work_date}`,
+        hours,
+        billRate: moneyText(row.bill_rate),
+        amount: moneyText(amount),
+        payCost: moneyText(hours * money(row.pay_rate)),
+      });
+    }
+    const subtotal = invoiceLines.reduce((sum, line) => sum + money(line.amount), 0);
+    res.json({
+      clientId,
+      clientName: client.rows[0].legal_name,
+      period: month,
+      trn: client.rows[0].trn || '',
+      address: client.rows[0].address || '',
+      paymentTerms: client.rows[0].payment_terms || '',
+      lines: invoiceLines,
+      subtotal: moneyText(subtotal),
+      vat: '0.00',
+      total: moneyText(subtotal),
+    });
+  });
+
+  app.post('/api/invoices/generate', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot generate invoices.');
+    }
+    const clientId = Number(req.body.clientId);
+    if (!clientId) throw new HttpError(400, 'Choose a client.');
+    const client = await query(`SELECT * FROM clients WHERE id = $1`, [clientId]);
+    if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
+    await assertClientBillable(client.rows[0], req.body.total);
+
+    let invoiceLines = Array.isArray(req.body.lines) ? req.body.lines : [];
+    if (!invoiceLines.length) {
+      const { from, to } = monthBounds(req.body.period);
+      const lines = await query(
+        `SELECT t.*, w.name AS worker_name
+         FROM timesheet_lines t
+         JOIN workers w ON w.id = t.worker_id
+         WHERE t.client_id = $1 AND t.status = 'locked' AND t.work_date >= $2 AND t.work_date <= $3
+           AND NOT EXISTS (SELECT 1 FROM invoice_lines il WHERE il.timesheet_line_id = t.id)`,
+        [clientId, from, to],
+      );
+      for (const row of lines.rows) {
+        if (!row.bill_rate) continue;
+        const hours = Number(row.normal_hours || 0) + Number(row.ot_hours || 0);
+        invoiceLines.push({
+          timesheetLineId: row.id,
+          description: `${row.worker_name} · ${row.work_date}`,
+          hours,
+          billRate: row.bill_rate,
+          amount: moneyText(hours * money(row.bill_rate)),
+          payCost: moneyText(hours * money(row.pay_rate)),
+        });
+      }
+    }
+
+    invoiceLines = invoiceLines
+      .map((line) => ({
+        timesheetLineId: line.timesheetLineId || null,
+        description: String(line.description || '').trim() || 'Line',
+        hours: Number(line.hours || 0),
+        billRate: moneyText(line.billRate),
+        amount: moneyText(line.amount !== undefined && line.amount !== ''
+          ? line.amount
+          : Number(line.hours || 0) * money(line.billRate)),
+        payCost: moneyText(line.payCost || 0),
+      }))
+      .filter((line) => money(line.amount) > 0 || line.description);
+
+    if (!invoiceLines.length) throw new HttpError(400, 'Add at least one invoice line.');
+
+    const subtotal = invoiceLines.reduce((sum, line) => sum + money(line.amount), 0);
+    // VAT is never auto-applied — only when explicitly entered.
+    const vat = req.body.vat !== undefined && req.body.vat !== '' ? money(req.body.vat) : 0;
+    const total = subtotal + vat;
+
+    const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
+    const number = String(req.body.number || '').trim()
+      || `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
+
+    const created = await query(
+      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, created_by)
+       VALUES ($1,$2,'draft',$3,$4,$5,'0',$6,$7) RETURNING *`,
+      [
+        clientId, number, moneyText(subtotal), moneyText(vat), moneyText(total),
+        String(req.body.notes || '').trim(), req.user.id,
+      ],
+    );
+
+    for (const line of invoiceLines) {
+      await query(
+        `INSERT INTO invoice_lines (invoice_id, timesheet_line_id, description, hours, bill_rate, amount, pay_cost)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [
+          created.rows[0].id,
+          line.timesheetLineId || null,
+          line.description,
+          line.hours,
+          line.billRate,
+          line.amount,
+          line.payCost,
+        ],
+      );
+    }
+
+    await writeAudit({
+      actorId: req.user.id,
+      action: 'invoice.generate',
+      entityType: 'invoice',
+      entityId: created.rows[0].id,
+      after: { number, total: moneyText(total) },
+    });
+
+    res.status(201).json(publicInvoice({ ...created.rows[0], client_name: client.rows[0].legal_name }));
+  });
+
+  app.get('/api/invoices/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open invoices.');
+    const found = await query(
+      `SELECT i.*, c.legal_name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+    const lines = await query(`SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY id`, [req.params.id]);
+    const payments = await query(`SELECT * FROM invoice_payments WHERE invoice_id = $1 ORDER BY id`, [req.params.id]);
+    const margin = lines.rows.reduce((sum, row) => sum + money(row.amount) - money(row.pay_cost), 0);
+    res.json({
+      ...publicInvoice(found.rows[0]),
+      lines: lines.rows.map((row) => ({
+        id: row.id,
+        timesheetLineId: row.timesheet_line_id,
+        description: row.description,
+        hours: row.hours,
+        billRate: row.bill_rate,
+        amount: row.amount,
+        payCost: row.pay_cost,
+      })),
+      payments: payments.rows.map((row) => ({
+        id: row.id,
+        amount: row.amount,
+        method: row.method,
+        chequeDate: row.cheque_date,
+        note: row.note,
+        paidAt: row.paid_at,
+      })),
+      margin: moneyText(margin),
+    });
+  });
+
+  app.post('/api/invoices/:id/finalise', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && req.user.role !== 'administrator') {
+      throw new HttpError(403, 'Finance must finalise invoices.');
+    }
+    const found = await query(`SELECT * FROM invoices WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+    if (found.rows[0].status !== 'draft') throw new HttpError(400, 'Only drafts can be finalised.');
+    if (found.rows[0].created_by === req.user.id && req.user.role !== 'administrator') {
+      throw new HttpError(403, 'A second person must finalise this invoice.');
+    }
+    const rateEditor = await query(
+      `SELECT COUNT(*)::int AS count FROM rate_cards r
+       JOIN contracts c ON c.id = r.contract_id
+       WHERE c.client_id = $1 AND r.created_by = $2`,
+      [found.rows[0].client_id, req.user.id],
+    );
+    if (rateEditor.rows[0].count > 0 && req.user.role !== 'administrator') {
+      throw new HttpError(403, 'The person who edits rate cards cannot finalise this client’s invoice.');
+    }
+    const client = await query(`SELECT * FROM clients WHERE id = $1`, [found.rows[0].client_id]);
+    if (client.rowCount && client.rows[0].po_required) {
+      const notes = String(found.rows[0].notes || '');
+      if (!/po\s*[:#-]?\s*\w+/i.test(notes) && !String(req.body.poNumber || '').trim()) {
+        throw new HttpError(400, 'This client requires a PO reference in the invoice notes before finalise.');
+      }
+    }
+    if (client.rowCount && client.rows[0].status === 'credit_stop') {
+      throw new HttpError(400, 'Client is on credit stop — cannot finalise.');
+    }
+    await query(
+      `UPDATE invoices SET status='final', issued_at=now(), finalized_by=$2 WHERE id=$1`,
+      [req.params.id, req.user.id],
+    );
+    const full = await query(
+      `SELECT i.*, c.legal_name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1`,
+      [req.params.id],
+    );
+    res.json(publicInvoice(full.rows[0]));
+  });
+
+  app.post('/api/invoices/:id/payments', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot record payments.');
+    }
+    const found = await query(`SELECT * FROM invoices WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+    if (found.rows[0].status !== 'final') throw new HttpError(400, 'Finalise the invoice before recording payment.');
+    const amount = money(req.body.amount);
+    if (amount <= 0) throw new HttpError(400, 'Enter a payment amount.');
+    await query(
+      `INSERT INTO invoice_payments (invoice_id, amount, method, cheque_date, note, recorded_by)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [
+        req.params.id, moneyText(amount),
+        ['transfer', 'cheque', 'cash'].includes(req.body.method) ? req.body.method : 'transfer',
+        String(req.body.chequeDate || '').trim(),
+        String(req.body.note || '').trim(),
+        req.user.id,
+      ],
+    );
+    const paid = money(found.rows[0].paid_total) + amount;
+    await query(`UPDATE invoices SET paid_total = $2 WHERE id = $1`, [req.params.id, moneyText(paid)]);
+    const full = await query(
+      `SELECT i.*, c.legal_name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1`,
+      [req.params.id],
+    );
+    res.status(201).json(publicInvoice(full.rows[0]));
+  });
+
+  // --- Branded PDF payslips & invoices ---
+  function workerPayMeta(workerRow) {
+    const pay = workerRow.pay || {};
+    return {
+      name: workerRow.name,
+      wpsId: pay.wpsId || '',
+      iban: pay.iban || '',
+      employeeId: pay.wpsId || String(workerRow.id),
+    };
+  }
+
+  async function loadPayslipForPdf(id, user) {
+    const found = await query(
+      `SELECT p.*, w.name AS worker_name, w.pay
+       FROM payslips p JOIN workers w ON w.id = p.worker_id
+       WHERE p.id = $1`,
+      [id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That payslip was not found.');
+    const row = found.rows[0];
+    if (user.portal === 'me') {
+      const worker = await ownWorker(user);
+      if (worker.id !== row.worker_id) throw new HttpError(403, 'That payslip is not yours.');
+    } else {
+      requirePortal(user);
+      if (!user.caps.workerEditPay && !user.caps.workerRead) {
+        throw new HttpError(403, 'You cannot open payslips.');
+      }
+    }
+    return row;
+  }
+
+  async function loadInvoiceForPdf(id, user) {
+    const found = await query(
+      `SELECT i.*, c.legal_name AS client_name, c.trn, c.address, c.payment_terms
+       FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1`,
+      [id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+    const row = found.rows[0];
+    if (user.portal === 'client') {
+      if (!user.clientId || user.clientId !== row.client_id) {
+        throw new HttpError(403, 'That invoice is not yours.');
+      }
+    } else {
+      requirePortal(user);
+      if (!user.caps.clientRead) throw new HttpError(403, 'You cannot open invoices.');
+    }
+    const lines = await query(`SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY id`, [id]);
+    return { invoice: row, lines: lines.rows };
+  }
+
+  app.get('/api/payslips/prefill', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot generate payslips.');
+    const workerId = Number(req.query.workerId);
+    const period = monthBounds(req.query.period).month;
+    if (!workerId) throw new HttpError(400, 'Choose a worker.');
+    const workerFound = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
+    if (!workerFound.rowCount) throw new HttpError(404, 'That worker was not found.');
+    const worker = mapWorker(workerFound.rows[0]);
+    const built = await buildRunLines(period);
+    const line = built.lines.find((item) => item.workerId === workerId);
+    const pay = worker.pay || {};
+    const draft = line || {
+      workerId,
+      basic: moneyText(pay.basic),
+      allowHousing: moneyText(pay.allowHousing),
+      allowTransport: moneyText(pay.allowTransport),
+      allowFood: moneyText(pay.allowFood),
+      allowOther: moneyText(pay.allowOther),
+      overtimePay: '0.00',
+      leavePay: '0.00',
+      advanceRecovery: '0.00',
+      otherDeductions: '0.00',
+      unpaidDeduction: '0.00',
+      gross: moneyText(
+        money(pay.basic) + money(pay.allowHousing) + money(pay.allowTransport)
+        + money(pay.allowFood) + money(pay.allowOther),
+      ),
+      net: moneyText(
+        money(pay.basic) + money(pay.allowHousing) + money(pay.allowTransport)
+        + money(pay.allowFood) + money(pay.allowOther),
+      ),
+    };
+    res.json({
+      workerId,
+      workerName: worker.name,
+      period,
+      wpsId: pay.wpsId || '',
+      basic: draft.basic,
+      allowHousing: draft.allowHousing,
+      allowTransport: draft.allowTransport,
+      allowFood: draft.allowFood,
+      allowOther: draft.allowOther,
+      overtimePay: draft.overtimePay,
+      leavePay: draft.leavePay || '0.00',
+      advanceRecovery: draft.advanceRecovery,
+      otherDeductions: draft.otherDeductions,
+      unpaidDeduction: draft.unpaidDeduction,
+      gross: draft.gross,
+      net: draft.net,
+    });
+  });
+
+  app.post('/api/payslips/generate', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot generate payslips.');
+    const workerId = Number(req.body.workerId);
+    const period = monthBounds(req.body.period).month;
+    if (!workerId) throw new HttpError(400, 'Choose a worker.');
+    const workerFound = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
+    if (!workerFound.rowCount) throw new HttpError(404, 'That worker was not found.');
+    const worker = mapWorker(workerFound.rows[0]);
+
+    const basic = money(req.body.basic);
+    const allowHousing = money(req.body.allowHousing);
+    const allowTransport = money(req.body.allowTransport);
+    const allowFood = money(req.body.allowFood);
+    const allowOther = money(req.body.allowOther);
+    const overtimePay = money(req.body.overtimePay);
+    const leavePay = money(req.body.leavePay);
+    const advanceRecovery = money(req.body.advanceRecovery);
+    const otherDeductions = money(req.body.otherDeductions);
+    const unpaidDeduction = money(req.body.unpaidDeduction);
+    const gross = basic + allowHousing + allowTransport + allowFood + allowOther + overtimePay + leavePay;
+    const net = Math.max(0, gross - advanceRecovery - otherDeductions - unpaidDeduction);
+    const issue = req.body.issue !== false;
+    const status = issue ? 'issued' : 'draft';
+    const slipLines = Array.isArray(req.body.lines) && req.body.lines.length
+      ? req.body.lines.map((line) => ({ label: String(line.label || ''), amount: moneyText(line.amount) }))
+      : [
+        { label: 'Basic salary', amount: moneyText(basic) },
+        { label: 'Housing allowance', amount: moneyText(allowHousing) },
+        { label: 'Transport allowance', amount: moneyText(allowTransport) },
+        { label: 'Food allowance', amount: moneyText(allowFood) },
+        { label: 'Other allowance', amount: moneyText(allowOther) },
+        { label: 'Overtime', amount: moneyText(overtimePay) },
+        { label: 'Leave pay', amount: moneyText(leavePay) },
+        { label: 'Advance recovery', amount: moneyText(-advanceRecovery) },
+        { label: 'Other deductions', amount: moneyText(-otherDeductions) },
+        { label: 'Unpaid leave deduction', amount: moneyText(-unpaidDeduction) },
+      ];
+
+    const saved = await query(
+      `INSERT INTO payslips (
+         worker_id, period, basic, allow_housing, allow_transport, allow_food, allow_other,
+         overtime_pay, unpaid_deduction, advance_recovery, other_deductions, gross, net, lines, status, issued_by, issued_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,now())
+       ON CONFLICT (worker_id, period) DO UPDATE SET
+         basic = EXCLUDED.basic, allow_housing = EXCLUDED.allow_housing, allow_transport = EXCLUDED.allow_transport,
+         allow_food = EXCLUDED.allow_food, allow_other = EXCLUDED.allow_other, overtime_pay = EXCLUDED.overtime_pay,
+         unpaid_deduction = EXCLUDED.unpaid_deduction, advance_recovery = EXCLUDED.advance_recovery,
+         other_deductions = EXCLUDED.other_deductions, gross = EXCLUDED.gross, net = EXCLUDED.net,
+         lines = EXCLUDED.lines, status = EXCLUDED.status, issued_by = EXCLUDED.issued_by, issued_at = now()
+       RETURNING *`,
+      [
+        workerId, period,
+        moneyText(basic), moneyText(allowHousing), moneyText(allowTransport), moneyText(allowFood), moneyText(allowOther),
+        moneyText(overtimePay), moneyText(unpaidDeduction), moneyText(advanceRecovery), moneyText(otherDeductions),
+        moneyText(gross), moneyText(net), JSON.stringify(slipLines), status, req.user.id,
+      ],
+    );
+
+    if (issue) {
+      await notifyWorkerUsers(workerId, {
+        title: 'Pay receipt ready',
+        body: `Your ${period} pay receipt is available. Net ${moneyText(net)} AED.`,
+        link: '/me/pay',
+        kind: 'pay',
+      });
+    }
+
+    await writeAudit({
+      actorId: req.user.id,
+      action: 'payslip.generate',
+      entityType: 'payslip',
+      entityId: saved.rows[0].id,
+      after: { period, net: moneyText(net), status },
+    });
+
+    res.status(201).json({
+      id: saved.rows[0].id,
+      workerId,
+      workerName: worker.name,
+      period,
+      basic: moneyText(basic),
+      allowHousing: moneyText(allowHousing),
+      allowTransport: moneyText(allowTransport),
+      allowFood: moneyText(allowFood),
+      allowOther: moneyText(allowOther),
+      overtimePay: moneyText(overtimePay),
+      leavePay: moneyText(leavePay),
+      advanceRecovery: moneyText(advanceRecovery),
+      otherDeductions: moneyText(otherDeductions),
+      unpaidDeduction: moneyText(unpaidDeduction),
+      gross: moneyText(gross),
+      net: moneyText(net),
+      currency: 'AED',
+      lines: slipLines,
+      status,
+      issuedAt: saved.rows[0].issued_at,
+    });
+  });
+
+  app.get('/api/payslips/:id/pdf', async (req, res) => {
+    if (!req.user) throw new HttpError(401, 'Sign in required.');
+    const row = await loadPayslipForPdf(req.params.id, req.user);
+    const buffer = await buildPayslipPdf({
+      worker: workerPayMeta({ name: row.worker_name, id: row.worker_id, pay: row.pay || {} }),
+      payslip: row,
+    });
+    const download = String(req.query.download || '') === '1' || String(req.query.disposition || '') === 'attachment';
+    sendPdf(res, buffer, { filename: `payslip-${row.period}-${row.id}.pdf`, download });
+  });
+
+  app.get('/api/invoices/:id/pdf', async (req, res) => {
+    if (!req.user) throw new HttpError(401, 'Sign in required.');
+    const { invoice, lines } = await loadInvoiceForPdf(req.params.id, req.user);
+    const settings = await getSettings();
+    const buffer = await buildInvoicePdf({
+      invoice,
+      client: {
+        legalName: invoice.client_name,
+        trn: invoice.trn,
+        address: invoice.address,
+        paymentTerms: invoice.payment_terms,
+      },
+      company: companyFromSettings(settings),
+      lines,
+    });
+    const download = String(req.query.download || '') === '1' || String(req.query.disposition || '') === 'attachment';
+    sendPdf(res, buffer, { filename: `${invoice.number || `invoice-${invoice.id}`}.pdf`, download });
+  });
+
+  // --- Operational money / supply trails (not a GL) ---
+  app.get('/api/accounts/summary', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot open accounts.');
+    }
+    const clients = await query(
+      `SELECT c.id, c.legal_name,
+         (SELECT COUNT(*)::int FROM placements p WHERE p.client_id = c.id AND p.status = 'current') AS headcount,
+         (SELECT COALESCE(SUM(t.normal_hours + t.ot_hours),0)::float FROM timesheet_lines t
+           WHERE t.client_id = c.id AND t.status = 'locked') AS locked_hours,
+         (SELECT COALESCE(SUM(i.total::numeric),0)::float FROM invoices i
+           WHERE i.client_id = c.id AND i.status = 'final') AS billed,
+         (SELECT COALESCE(SUM(i.paid_total::numeric),0)::float FROM invoices i
+           WHERE i.client_id = c.id AND i.status = 'final') AS paid,
+         (SELECT COALESCE(SUM(i.total::numeric - i.paid_total::numeric),0)::float FROM invoices i
+           WHERE i.client_id = c.id AND i.status = 'final') AS open_ar
+       FROM clients c
+       WHERE c.status <> 'prospect'
+       ORDER BY c.legal_name`,
+    );
+    const workers = await query(
+      `SELECT w.id, w.name, w.identity->>'relationship' AS relationship,
+         (SELECT COALESCE(SUM(p.net::numeric),0)::float FROM payslips p WHERE p.worker_id = w.id) AS paid_net,
+         (SELECT COALESCE(SUM(a.amount::numeric),0)::float FROM advances a
+           WHERE a.worker_id = w.id AND a.status IN ('recovering','finance_paid')) AS advances_open,
+         (SELECT COALESCE(SUM(d.amount::numeric),0)::float FROM deductions d
+           WHERE d.worker_id = w.id AND d.status = 'active') AS deductions_active,
+         (SELECT COUNT(*)::int FROM placements pl WHERE pl.worker_id = w.id AND pl.status = 'current') AS current_placements
+       FROM workers w
+       ORDER BY w.name
+       LIMIT 500`,
+    );
+    const billedTotal = clients.rows.reduce((sum, row) => sum + Number(row.billed || 0), 0);
+    const paidTotal = clients.rows.reduce((sum, row) => sum + Number(row.paid || 0), 0);
+    const openArTotal = clients.rows.reduce((sum, row) => sum + Number(row.open_ar || 0), 0);
+    const advancesTotal = workers.rows.reduce((sum, row) => sum + Number(row.advances_open || 0), 0);
+    const payOutTotal = workers.rows.reduce((sum, row) => sum + Number(row.paid_net || 0), 0);
+
+    const seriesResult = await query(
+      `WITH months AS (
+         SELECT to_char(date_trunc('month', CURRENT_DATE) - (n || ' months')::interval, 'YYYY-MM') AS period
+         FROM generate_series(11, 0, -1) AS n
+       )
+       SELECT m.period,
+         COALESCE((
+           SELECT SUM(i.total::numeric) FROM invoices i
+           WHERE i.status = 'final' AND to_char(i.created_at, 'YYYY-MM') = m.period
+         ), 0)::float AS billed,
+         COALESCE((
+           SELECT SUM(i.paid_total::numeric) FROM invoices i
+           WHERE i.status = 'final' AND to_char(i.created_at, 'YYYY-MM') = m.period
+         ), 0)::float AS received,
+         COALESCE((
+           SELECT SUM(p.net::numeric) FROM payslips p
+           WHERE p.period = m.period
+         ), 0)::float AS pay_cost
+       FROM months m
+       ORDER BY m.period`,
+    );
+
+    const pendingMoney = await query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM advances WHERE status IN ('requested','hr_approved')) AS pending_advances,
+         (SELECT COUNT(*)::int FROM expense_claims WHERE status IN ('requested','submitted','manager_approved')) AS pending_expenses`,
+    );
+
+    res.json({
+      totals: {
+        billed: moneyText(billedTotal),
+        received: moneyText(paidTotal),
+        openAr: moneyText(openArTotal),
+        advancesOpen: moneyText(advancesTotal),
+        payOut: moneyText(payOutTotal),
+        pendingAdvances: pendingMoney.rows[0]?.pending_advances || 0,
+        pendingExpenses: pendingMoney.rows[0]?.pending_expenses || 0,
+      },
+      series: seriesResult.rows.map((row) => ({
+        period: row.period,
+        billed: Number(row.billed || 0),
+        received: Number(row.received || 0),
+        payCost: Number(row.pay_cost || 0),
+      })),
+      clients: clients.rows.map((row) => ({
+        id: row.id,
+        legalName: row.legal_name,
+        suppliedHeadcount: row.headcount,
+        lockedHours: Number(Number(row.locked_hours || 0).toFixed(2)),
+        billed: moneyText(row.billed),
+        paid: moneyText(row.paid),
+        openAr: moneyText(row.open_ar),
+      })),
+      workers: workers.rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        relationship: row.relationship || '',
+        paidNet: moneyText(row.paid_net),
+        advancesOpen: moneyText(row.advances_open),
+        deductionsActive: moneyText(row.deductions_active),
+        currentPlacements: row.current_placements,
+      })),
+    });
+  });
+
+  app.get('/api/accounts/clients/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open accounts.');
+    const client = await query(`SELECT * FROM clients WHERE id = $1`, [req.params.id]);
+    if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
+    const placements = await query(
+      `SELECT p.*, w.name AS worker_name, s.name AS site_name
+       FROM placements p
+       JOIN workers w ON w.id = p.worker_id
+       LEFT JOIN sites s ON s.id = p.site_id
+       WHERE p.client_id = $1
+       ORDER BY p.status, w.name`,
+      [req.params.id],
+    );
+    const invoices = await query(
+      `SELECT * FROM invoices WHERE client_id = $1 ORDER BY created_at DESC`,
+      [req.params.id],
+    );
+    res.json({
+      client: { id: client.rows[0].id, legalName: client.rows[0].legal_name },
+      placements: placements.rows.map((row) => ({
+        id: row.id,
+        workerName: row.worker_name,
+        siteName: row.site_name || '',
+        status: row.status,
+        start: row.start || row.start_date || '',
+        end: row.end || row.end_date || '',
+      })),
+      invoices: invoices.rows.map(publicInvoice),
+    });
+  });
+
+  app.get('/api/accounts/workers/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay && !req.user.caps.workerRead) {
+      throw new HttpError(403, 'You cannot open worker accounts.');
+    }
+    const worker = await query(`SELECT id, name FROM workers WHERE id = $1`, [req.params.id]);
+    if (!worker.rowCount) throw new HttpError(404, 'That worker was not found.');
+    const slips = await query(
+      `SELECT * FROM payslips WHERE worker_id = $1 ORDER BY period DESC`,
+      [req.params.id],
+    );
+    const advances = await query(
+      `SELECT * FROM advances WHERE worker_id = $1 ORDER BY created_at DESC`,
+      [req.params.id],
+    );
+    const deductions = await query(
+      `SELECT * FROM deductions WHERE worker_id = $1 ORDER BY created_at DESC`,
+      [req.params.id],
+    );
+    const placements = await query(
+      `SELECT p.*, c.legal_name AS client_name, s.name AS site_name
+       FROM placements p
+       LEFT JOIN clients c ON c.id = p.client_id
+       LEFT JOIN sites s ON s.id = p.site_id
+       WHERE p.worker_id = $1
+       ORDER BY p.id DESC`,
+      [req.params.id],
+    );
+    res.json({
+      worker: { id: worker.rows[0].id, name: worker.rows[0].name },
+      payslips: slips.rows.map((row) => ({
+        id: row.id, period: row.period, net: row.net, gross: row.gross, status: row.status,
+      })),
+      advances: advances.rows.map(publicAdvance),
+      deductions: deductions.rows.map(publicDeduction),
+      placements: placements.rows.map((row) => ({
+        id: row.id,
+        clientName: row.client_name || row.client || '',
+        siteName: row.site_name || row.site || '',
+        status: row.status,
+      })),
+    });
+  });
+
+  // --- Job orders ---
+  function publicJobOrder(row) {
+    return {
+      id: row.id,
+      ref: `JO-${String(row.id).padStart(5, '0')}`,
+      clientId: row.client_id,
+      clientName: row.client_name || '',
+      contractId: row.contract_id,
+      siteId: row.site_id,
+      siteName: row.site_name || '',
+      trade: row.trade,
+      headcount: row.headcount,
+      startDate: row.start_date,
+      status: row.status,
+      requestRef: row.request_ref,
+      clientRequestRef: row.client_request_ref || row.request_ref || '',
+      notes: row.notes || '',
+      createdAt: row.created_at,
+    };
+  }
+
+  app.get('/api/job-orders', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open job orders.');
+    const result = await query(
+      `SELECT j.*, c.legal_name AS client_name, s.name AS site_name
+       FROM job_orders j
+       JOIN clients c ON c.id = j.client_id
+       LEFT JOIN sites s ON s.id = j.site_id
+       ORDER BY j.created_at DESC`,
+    );
+    res.json({ orders: result.rows.map(publicJobOrder) });
+  });
+
+  app.get('/api/job-orders/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open job orders.');
+    const found = await query(
+      `SELECT j.*, c.legal_name AS client_name, s.name AS site_name
+       FROM job_orders j
+       JOIN clients c ON c.id = j.client_id
+       LEFT JOIN sites s ON s.id = j.site_id
+       WHERE j.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That job order was not found.');
+    const order = found.rows[0];
+    const crew = order.site_id
+      ? await query(
+        `SELECT DISTINCT ON (w.id) w.id, w.name, w.identity, p.status AS placement_status
+         FROM placements p
+         JOIN workers w ON w.id = p.worker_id
+         WHERE p.site_id = $1 AND p.status IN ('current', 'planned')
+         ORDER BY w.id, p.id DESC`,
+        [order.site_id],
+      )
+      : { rows: [] };
+    const shifts = order.site_id && order.start_date
+      ? await query(
+        `SELECT rs.id, rs.work_date, rs.start_time, rs.end_time, rs.worker_id, w.name AS worker_name
+         FROM roster_shifts rs
+         LEFT JOIN workers w ON w.id = rs.worker_id
+         WHERE rs.site_id = $1 AND rs.work_date = $2
+         ORDER BY rs.start_time`,
+        [order.site_id, order.start_date],
+      )
+      : { rows: [] };
+    res.json({
+      order: publicJobOrder(order),
+      crew: crew.rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        trade: row.identity?.trade || '',
+        status: row.placement_status,
+      })),
+      shifts: shifts.rows.map((row) => ({
+        id: row.id,
+        workDate: row.work_date,
+        startTime: row.start_time,
+        endTime: row.end_time,
+        workerId: row.worker_id,
+        workerName: row.worker_name || '',
+      })),
+    });
+  });
+
+  app.patch('/api/job-orders/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && !req.user.caps.roster) {
+      throw new HttpError(403, 'You cannot edit job orders.');
+    }
+    const found = await query(
+      `SELECT j.*, c.legal_name AS client_name, s.name AS site_name
+       FROM job_orders j
+       JOIN clients c ON c.id = j.client_id
+       LEFT JOIN sites s ON s.id = j.site_id
+       WHERE j.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That job order was not found.');
+    const row = found.rows[0];
+    const status = req.body.status !== undefined
+      ? (['open', 'rostered', 'active', 'closed', 'cancelled'].includes(String(req.body.status))
+        ? String(req.body.status)
+        : row.status)
+      : row.status;
+    const updated = await query(
+      `UPDATE job_orders SET
+         trade = $2, headcount = $3, start_date = $4, site_id = $5, notes = $6, status = $7,
+         client_request_ref = $8, request_ref = $8
+       WHERE id = $1
+       RETURNING *`,
+      [
+        row.id,
+        req.body.trade !== undefined ? String(req.body.trade || '').trim() : row.trade,
+        req.body.headcount !== undefined ? Math.max(1, Number(req.body.headcount || 1)) : row.headcount,
+        req.body.startDate !== undefined ? String(req.body.startDate || '').trim() : row.start_date,
+        req.body.siteId !== undefined ? (req.body.siteId ? Number(req.body.siteId) : null) : row.site_id,
+        req.body.notes !== undefined ? String(req.body.notes || '').trim() : (row.notes || ''),
+        status,
+        req.body.clientRequestRef !== undefined || req.body.requestRef !== undefined
+          ? String(req.body.clientRequestRef || req.body.requestRef || '').trim()
+          : (row.client_request_ref || row.request_ref || ''),
+      ],
+    );
+    const joined = await query(
+      `SELECT j.*, c.legal_name AS client_name, s.name AS site_name
+       FROM job_orders j
+       JOIN clients c ON c.id = j.client_id
+       LEFT JOIN sites s ON s.id = j.site_id
+       WHERE j.id = $1`,
+      [updated.rows[0].id],
+    );
+    res.json({ order: publicJobOrder(joined.rows[0]) });
+  });
+
+  app.post('/api/job-orders', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && !req.user.caps.roster) {
+      throw new HttpError(403, 'You cannot create job orders.');
+    }
+    const clientId = Number(req.body.clientId);
+    if (!clientId) throw new HttpError(400, 'Choose a client.');
+    const requestRef = String(req.body.requestRef || req.body.clientRequestRef || '').trim();
+    const created = await query(
+      `INSERT INTO job_orders (
+         client_id, contract_id, site_id, trade, headcount, start_date, status,
+         request_ref, client_request_ref, notes, created_by
+       ) VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$7,$8,$9) RETURNING *`,
+      [
+        clientId,
+        req.body.contractId ? Number(req.body.contractId) : null,
+        req.body.siteId ? Number(req.body.siteId) : null,
+        String(req.body.trade || '').trim(),
+        Math.max(1, Number(req.body.headcount || 1)),
+        String(req.body.startDate || '').trim(),
+        requestRef,
+        String(req.body.notes || '').trim(),
+        req.user.id,
+      ],
+    );
+    res.status(201).json({
+      id: created.rows[0].id,
+      clientId: created.rows[0].client_id,
+      requestRef: created.rows[0].request_ref,
+      clientRequestRef: created.rows[0].client_request_ref,
+      status: created.rows[0].status,
+    });
+  });
+
+  app.post('/api/job-orders/:id/roster', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.roster) throw new HttpError(403, 'You cannot roster from a job order.');
+    const found = await query(`SELECT * FROM job_orders WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That job order was not found.');
+    const order = found.rows[0];
+    if (!order.site_id || !order.start_date) throw new HttpError(400, 'Job order needs a site and start date.');
+    const ready = (await visibleWorkerRows(req.user)).filter((worker) => {
+      if (order.trade && worker.identity?.trade && worker.identity.trade.toLowerCase() !== order.trade.toLowerCase()) {
+        return false;
+      }
+      return true;
+    }).slice(0, order.headcount);
+    const created = [];
+    for (const worker of ready) {
+      const shift = await query(
+        `INSERT INTO roster_shifts (site_id, work_date, start_time, end_time, worker_id, notes, created_by)
+         VALUES ($1,$2,'08:00','17:00',$3,$4,$5) RETURNING id`,
+        [order.site_id, order.start_date, worker.id, `Job order #${order.id}`, req.user.id],
+      );
+      created.push({ workerId: worker.id, name: worker.name, shiftId: shift.rows[0].id });
+      await notifyWorkerUsers(worker.id, {
+        title: 'Shift assigned',
+        body: `Rostered for job order #${order.id} on ${order.start_date}.`,
+        link: '/me/timesheets',
+        kind: 'roster',
+      });
+    }
+    await query(`UPDATE job_orders SET status = 'rostered' WHERE id = $1`, [order.id]);
+    res.json({ assigned: created });
+  });
+
+  // --- Client portal ---
+  app.get('/api/client/home', async (req, res) => {
+    if (!req.user || req.user.portal !== 'client') throw new HttpError(401, 'Client sign-in required.');
+    const clientId = req.user.clientId;
+    if (!clientId) throw new HttpError(403, 'No company is linked to this login.');
+    const invoices = await query(
+      `SELECT i.*, c.legal_name AS client_name FROM invoices i
+       JOIN clients c ON c.id = i.client_id WHERE i.client_id = $1 ORDER BY i.created_at DESC`,
+      [clientId],
+    );
+    const timesheets = await query(
+      `SELECT COUNT(*)::int AS count FROM timesheet_lines
+       WHERE client_id = $1 AND status = 'locked'`,
+      [clientId],
+    );
+    res.json({
+      clientId,
+      invoiceCount: invoices.rowCount,
+      lockedTimesheets: timesheets.rows[0].count,
+      openBalance: moneyText(invoices.rows.reduce((sum, row) => sum + money(row.total) - money(row.paid_total), 0)),
+    });
+  });
+
+  app.get('/api/client/invoices', async (req, res) => {
+    if (!req.user || req.user.portal !== 'client') throw new HttpError(401, 'Client sign-in required.');
+    const clientId = req.user.clientId;
+    const result = await query(
+      `SELECT i.*, c.legal_name AS client_name FROM invoices i
+       JOIN clients c ON c.id = i.client_id
+       WHERE i.client_id = $1 AND i.status IN ('final','draft')
+       ORDER BY i.created_at DESC`,
+      [clientId],
+    );
+    res.json({ invoices: result.rows.map(publicInvoice) });
+  });
+
+  app.get('/api/client/timesheets', async (req, res) => {
+    if (!req.user || req.user.portal !== 'client') throw new HttpError(401, 'Client sign-in required.');
+    const clientId = req.user.clientId;
+    const result = await query(
+      `SELECT t.*, w.name AS worker_name, s.name AS site_name
+       FROM timesheet_lines t
+       JOIN workers w ON w.id = t.worker_id
+       JOIN sites s ON s.id = t.site_id
+       WHERE t.client_id = $1 AND t.status IN ('approved','locked')
+       ORDER BY t.work_date DESC LIMIT 200`,
+      [clientId],
+    );
+    res.json({
+      timesheets: result.rows.map((row) => ({
+        id: row.id,
+        workerName: row.worker_name,
+        siteName: row.site_name,
+        workDate: row.work_date,
+        normalHours: row.normal_hours,
+        otHours: row.ot_hours,
+        billRate: row.bill_rate,
+        status: row.status,
+        clientApproved: Boolean(row.client_approved),
+      })),
+    });
+  });
+
+  app.post('/api/client/timesheets/:id/approve', async (req, res) => {
+    if (!req.user || req.user.portal !== 'client') throw new HttpError(401, 'Client sign-in required.');
+    const found = await query(`SELECT * FROM timesheet_lines WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount || found.rows[0].client_id !== req.user.clientId) {
+      throw new HttpError(404, 'That timesheet was not found.');
+    }
+    await query(`UPDATE timesheet_lines SET client_approved = true WHERE id = $1`, [req.params.id]);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/audit', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.staffManage && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot open the audit log.');
+    }
+    const result = await query(
+      `SELECT a.*, u.name AS actor_name FROM audit_log a
+       LEFT JOIN users u ON u.id = a.actor_id
+       ORDER BY a.created_at DESC LIMIT 200`,
+    );
+    res.json({
+      entries: result.rows.map((row) => ({
+        id: row.id,
+        actorId: row.actor_id,
+        actorName: row.actor_name || '',
+        action: row.action,
+        entityType: row.entity_type,
+        entityId: row.entity_id,
+        before: row.before_data,
+        after: row.after_data,
+        createdAt: row.created_at,
+      })),
+    });
+  });
+
+  // silence unused if needed
+  void isScoped;
+  void siteAllowed;
+  void requireWorker;
+}

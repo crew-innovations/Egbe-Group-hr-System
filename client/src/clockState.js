@@ -57,13 +57,15 @@ export function readLocation() {
 export async function quickSignOut(api, clock) {
   const open = signedInPunch(clock.punches || []);
   if (!open) throw new Error('You are not signed in.');
-  const site = (clock.sites || []).find((row) => Number(row.siteId) === Number(open.siteId))
+  // Prefer the site from the open punch — roster/placement may be empty even after a valid sign-in.
+  const fromList = (clock.sites || []).find((row) => Number(row.siteId) === Number(open.siteId))
     || (clock.sites || [])[0];
-  if (!site) throw new Error('No site available to sign out.');
+  const siteId = Number(open.siteId || fromList?.siteId);
+  if (!siteId) throw new Error('Your sign-in site is missing. Ask HR to check the punch, then try again.');
   const location = await readLocation();
   return api.clockPunch({
-    siteId: site.siteId,
-    shiftId: site.shiftId || null,
+    siteId,
+    shiftId: fromList?.shiftId || open.rosterShiftId || null,
     kind: 'out',
     quickOut: true,
     ...location,

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { IconButton } from '../icons';
+import { PageSkeleton } from './Skeleton';
 
 export function WorkerAccount() {
   const { id } = useParams();
@@ -25,7 +26,7 @@ export function WorkerAccount() {
   useEffect(() => { load(); }, [id]);
 
   if (error && !worker) return <p className="page banner banner-bad">{error}</p>;
-  if (!worker) return <p className="page">Opening the account…</p>;
+  if (!worker) return <PageSkeleton />;
   if (!user.caps.workerLogin) {
     return (
       <section className="page">

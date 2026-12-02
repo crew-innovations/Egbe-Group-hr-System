@@ -118,6 +118,9 @@ CREATE TABLE IF NOT EXISTS letter_requests (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   decided_at TIMESTAMPTZ
 );
+ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS file_stored TEXT NOT NULL DEFAULT '';
+ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS file_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS document_id TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS clients (
   id SERIAL PRIMARY KEY,
   legal_name TEXT NOT NULL,
@@ -135,6 +138,24 @@ CREATE TABLE IF NOT EXISTS clients (
   internal BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS owner_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS owner_id_ref TEXT NOT NULL DEFAULT '';
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS contact_person TEXT NOT NULL DEFAULT '';
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS contact_phone TEXT NOT NULL DEFAULT '';
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS registered_address TEXT NOT NULL DEFAULT '';
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS billing_address TEXT NOT NULL DEFAULT '';
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS compliance_status TEXT NOT NULL DEFAULT 'docs_pending';
+CREATE TABLE IF NOT EXISTS client_documents (
+  id SERIAL PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  type TEXT NOT NULL DEFAULT 'other',
+  number TEXT NOT NULL DEFAULT '',
+  expiry TEXT NOT NULL DEFAULT '',
+  file_name TEXT NOT NULL DEFAULT '',
+  uploaded_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS client_documents_client ON client_documents (client_id);
 CREATE TABLE IF NOT EXISTS sites (
   id SERIAL PRIMARY KEY,
   client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -157,6 +178,18 @@ CREATE TABLE IF NOT EXISTS contracts (
   timesheet_approval BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS reference TEXT NOT NULL DEFAULT '';
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'draft';
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS headcount INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS primary_site_id INTEGER;
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS work_location_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS monthly_value TEXT NOT NULL DEFAULT '';
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'AED';
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS payment_terms_override TEXT NOT NULL DEFAULT '';
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS client_signatory TEXT NOT NULL DEFAULT '';
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS egbe_signatory TEXT NOT NULL DEFAULT '';
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS renewal_notice_days INTEGER NOT NULL DEFAULT 90;
 CREATE TABLE IF NOT EXISTS rate_cards (
   id SERIAL PRIMARY KEY,
   contract_id INTEGER NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
@@ -171,8 +204,10 @@ CREATE TABLE IF NOT EXISTS rate_cards (
   pay_ot TEXT NOT NULL DEFAULT '',
   pay_night TEXT NOT NULL DEFAULT '',
   pay_holiday TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE rate_cards ADD COLUMN IF NOT EXISTS created_by INTEGER;
 ALTER TABLE placements ADD COLUMN IF NOT EXISTS client_id INTEGER;
 ALTER TABLE placements ADD COLUMN IF NOT EXISTS site_id INTEGER;
 CREATE TABLE IF NOT EXISTS roster_shifts (
@@ -213,6 +248,8 @@ CREATE TABLE IF NOT EXISTS punches (
   work_date TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE punches ADD COLUMN IF NOT EXISTS review_flag TEXT NOT NULL DEFAULT '';
+ALTER TABLE punches ADD COLUMN IF NOT EXISTS device_fingerprint TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS timesheet_lines (
   id SERIAL PRIMARY KEY,
   worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
@@ -278,6 +315,175 @@ CREATE TABLE IF NOT EXISTS payslips (
   issued_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (worker_id, period)
 );
+CREATE TABLE IF NOT EXISTS hr_settings (
+  id INTEGER PRIMARY KEY,
+  data JSONB NOT NULL DEFAULT '{}',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE timesheet_lines ADD COLUMN IF NOT EXISTS hour_type TEXT NOT NULL DEFAULT 'normal';
+ALTER TABLE timesheet_lines ADD COLUMN IF NOT EXISTS client_approved BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE timesheet_lines ADD COLUMN IF NOT EXISTS adjustment_of INTEGER;
+ALTER TABLE timesheet_lines ADD COLUMN IF NOT EXISTS adjustment_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS registered_device TEXT NOT NULL DEFAULT '';
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS deduction_consent_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS client_id INTEGER;
+CREATE TABLE IF NOT EXISTS advances (
+  id SERIAL PRIMARY KEY,
+  worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  amount TEXT NOT NULL,
+  earned_basis TEXT NOT NULL DEFAULT '0',
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'requested',
+  reason TEXT NOT NULL DEFAULT '',
+  requested_by INTEGER,
+  supervisor_by INTEGER,
+  hr_by INTEGER,
+  finance_by INTEGER,
+  paid_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS deductions (
+  id SERIAL PRIMARY KEY,
+  worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  period TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  carry_forward BOOLEAN NOT NULL DEFAULT false,
+  consent_ref TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE deductions ADD COLUMN IF NOT EXISTS confirmed_by INTEGER;
+ALTER TABLE deductions ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS expense_claims (
+  id SERIAL PRIMARY KEY,
+  worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  site_id INTEGER,
+  client_id INTEGER,
+  amount TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  receipt_path TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'requested',
+  reason TEXT NOT NULL DEFAULT '',
+  requested_by INTEGER,
+  decided_by INTEGER,
+  paid_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS payroll_runs (
+  id SERIAL PRIMARY KEY,
+  period TEXT NOT NULL,
+  run_type TEXT NOT NULL DEFAULT 'monthly',
+  status TEXT NOT NULL DEFAULT 'draft',
+  preparer_id INTEGER,
+  hr_by INTEGER,
+  finance_by INTEGER,
+  director_by INTEGER,
+  locked_by INTEGER,
+  paid_at TIMESTAMPTZ,
+  wps_on_time BOOLEAN,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (period, run_type)
+);
+CREATE TABLE IF NOT EXISTS payroll_run_lines (
+  id SERIAL PRIMARY KEY,
+  run_id INTEGER NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+  worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  basic TEXT NOT NULL DEFAULT '0',
+  allow_housing TEXT NOT NULL DEFAULT '0',
+  allow_transport TEXT NOT NULL DEFAULT '0',
+  allow_food TEXT NOT NULL DEFAULT '0',
+  allow_other TEXT NOT NULL DEFAULT '0',
+  overtime_pay TEXT NOT NULL DEFAULT '0',
+  leave_pay TEXT NOT NULL DEFAULT '0',
+  advance_recovery TEXT NOT NULL DEFAULT '0',
+  other_deductions TEXT NOT NULL DEFAULT '0',
+  unpaid_deduction TEXT NOT NULL DEFAULT '0',
+  gratuity_provision TEXT NOT NULL DEFAULT '0',
+  gross TEXT NOT NULL DEFAULT '0',
+  net TEXT NOT NULL DEFAULT '0',
+  wps_ok BOOLEAN NOT NULL DEFAULT false,
+  UNIQUE (run_id, worker_id)
+);
+ALTER TABLE payslips ADD COLUMN IF NOT EXISTS run_id INTEGER;
+ALTER TABLE payslips ADD COLUMN IF NOT EXISTS advance_recovery TEXT NOT NULL DEFAULT '0';
+ALTER TABLE payslips ADD COLUMN IF NOT EXISTS other_deductions TEXT NOT NULL DEFAULT '0';
+CREATE TABLE IF NOT EXISTS invoices (
+  id SERIAL PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  number TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'draft',
+  subtotal TEXT NOT NULL DEFAULT '0',
+  vat TEXT NOT NULL DEFAULT '0',
+  total TEXT NOT NULL DEFAULT '0',
+  paid_total TEXT NOT NULL DEFAULT '0',
+  notes TEXT NOT NULL DEFAULT '',
+  issued_at TIMESTAMPTZ,
+  finalized_by INTEGER,
+  created_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS invoice_lines (
+  id SERIAL PRIMARY KEY,
+  invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  timesheet_line_id INTEGER UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  hours DOUBLE PRECISION NOT NULL DEFAULT 0,
+  bill_rate TEXT NOT NULL DEFAULT '0',
+  amount TEXT NOT NULL DEFAULT '0',
+  pay_cost TEXT NOT NULL DEFAULT '0'
+);
+CREATE TABLE IF NOT EXISTS invoice_payments (
+  id SERIAL PRIMARY KEY,
+  invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  amount TEXT NOT NULL,
+  method TEXT NOT NULL DEFAULT 'transfer',
+  cheque_date TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  paid_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  recorded_by INTEGER
+);
+CREATE TABLE IF NOT EXISTS job_orders (
+  id SERIAL PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  contract_id INTEGER,
+  site_id INTEGER,
+  trade TEXT NOT NULL DEFAULT '',
+  headcount INTEGER NOT NULL DEFAULT 1,
+  start_date TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  request_ref TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE job_orders ADD COLUMN IF NOT EXISTS client_request_ref TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS audit_log (
+  id SERIAL PRIMARY KEY,
+  actor_id INTEGER,
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL DEFAULT '',
+  before_data JSONB,
+  after_data JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS audit_log_created ON audit_log (created_at DESC);
+CREATE TABLE IF NOT EXISTS announcements (
+  id SERIAL PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  audience TEXT NOT NULL DEFAULT 'all',
+  created_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS announcements_created ON announcements (created_at DESC);
 `;
 
 export async function migrate() {

@@ -68,9 +68,13 @@ export function Leave() {
 
   return (
     <section className="page">
-      <p className="eyebrow">Workers</p>
-      <h1>Leave</h1>
-      <p className="lede">Approve worker leave requests or record paid/unpaid leave yourself. Paid allowance is set on the worker pay profile.</p>
+      <div className="page-head">
+        <div>
+          <p className="eyebrow">Workers</p>
+          <h1>Leave</h1>
+          <p className="lede">Approve worker leave requests or record paid/unpaid leave yourself. Paid allowance is set on the worker pay profile.</p>
+        </div>
+      </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
 

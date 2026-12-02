@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,10 +10,17 @@ import {
   onboardingState, readinessOf, readyAllowed, siteAllowed, stepLabel, isoDays,
 } from './rules.js';
 import {
-  dubaiDate, evaluatePunch, mapPunch, mapTimesheet, rebuildTimesheetLine,
+  activeSignInDeadline, autoCloseStaleSignIns, dubaiDate, evaluatePunch, isLateSignIn, mapPunch, mapTimesheet, rebuildTimesheetLine,
 } from './attendance.js';
-import { mapNotification, notifyOfficeCap, notifyWorkerUsers } from './notify.js';
-import { publishVacancy, pullWebsiteCandidates, removeWebsiteVacancy } from './website.js';
+import { mapNotification, notifyAllWorkers, notifyOfficeCap, notifyWorkerUsers } from './notify.js';
+import {
+  publishVacancy, pullWebsiteCandidates, pushCandidateStatus, removeWebsiteVacancy,
+  upsertWebsiteCandidate, websiteSyncKey,
+} from './website.js';
+import { registerMoneyRoutes } from './moneyRoutes.js';
+import { buildContractPdf, sendPdf } from './pdfDocs.js';
+import { companyFromSettings, getSettings, isSummerMidday, shiftHours } from './settings.js';
+import { writeAudit } from './audit.js';
 
 const uploadDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
@@ -157,6 +164,7 @@ function mapUser(row) {
     caps: capsForRole(row.role) || row.caps,
     sites: row.sites || [],
     workerId: row.worker_id,
+    clientId: row.client_id || null,
   };
 }
 
@@ -169,6 +177,8 @@ function publicUser(user, portal) {
     roleLabel: user.roleLabel,
     portal,
     caps: user.caps,
+    clientId: user.clientId || null,
+    workerId: user.workerId || null,
   };
 }
 
@@ -177,6 +187,7 @@ function blankPay() {
     basic: '', allowHousing: '', allowTransport: '', allowFood: '', allowOther: '',
     paidLeavePerMonth: '2',
     payBasis: 'monthly', overtime: false, iban: '', wpsId: '', gratuity: 'basic', emirati: false,
+    siteRates: [],
   };
 }
 
@@ -230,13 +241,21 @@ async function placementsOf(workerId) {
 }
 
 function mapClient(row) {
+  const registered = row.registered_address || row.address || '';
+  const billing = row.billing_address || registered;
   return {
     id: row.id,
     legalName: row.legal_name,
     tradeLicence: row.trade_licence || '',
     tradeLicenceExpiry: row.trade_licence_expiry || '',
     trn: row.trn || '',
-    address: row.address || '',
+    address: row.address || registered,
+    registeredAddress: registered,
+    billingAddress: billing,
+    ownerName: row.owner_name || '',
+    ownerIdRef: row.owner_id_ref || '',
+    contactPerson: row.contact_person || '',
+    contactPhone: row.contact_phone || '',
     sector: row.sector || '',
     accountManager: row.account_manager || '',
     paymentTerms: row.payment_terms || '',
@@ -244,8 +263,87 @@ function mapClient(row) {
     invoiceEmail: row.invoice_email || '',
     poRequired: Boolean(row.po_required),
     status: row.status,
+    complianceStatus: row.compliance_status || 'docs_pending',
     internal: Boolean(row.internal),
   };
+}
+
+function mapClientDocument(row) {
+  return {
+    id: row.id,
+    clientId: row.client_id,
+    type: row.type || 'other',
+    number: row.number || '',
+    expiry: row.expiry || '',
+    fileName: row.file_name || '',
+    uploadedBy: row.uploaded_by || null,
+    createdAt: row.created_at || null,
+  };
+}
+
+const CLIENT_DOC_TYPES = new Set(['trade_licence', 'trn_certificate', 'trade_name', 'mou', 'other']);
+const COMPLIANCE_STATUSES = new Set(['docs_pending', 'under_review', 'verified', 'expired']);
+
+function clientRequiredFieldsOk(row) {
+  const registered = String(row.registered_address || row.address || '').trim();
+  return Boolean(
+    String(row.owner_name || '').trim()
+    && String(row.trade_licence || '').trim()
+    && String(row.trn || '').trim()
+    && registered,
+  );
+}
+
+function clientHasRequiredDocs(docs) {
+  const types = new Set((docs || []).map((doc) => doc.type));
+  return types.has('trade_licence') && types.has('trn_certificate');
+}
+
+function clientComplianceExpired(row, docs) {
+  const today = isoDays(0);
+  if (row.trade_licence_expiry && String(row.trade_licence_expiry) < today) return true;
+  return (docs || []).some((doc) => {
+    if (doc.type !== 'trade_licence' && doc.type !== 'trn_certificate') return false;
+    return doc.expiry && String(doc.expiry) < today;
+  });
+}
+
+function computeComplianceStatus(row, docs, preferred) {
+  if (clientComplianceExpired(row, docs)) return 'expired';
+  if (!clientRequiredFieldsOk(row) || !clientHasRequiredDocs(docs)) return 'docs_pending';
+  if (preferred === 'verified') return 'verified';
+  if (preferred === 'under_review') return 'under_review';
+  if (row.compliance_status === 'verified') return 'verified';
+  return 'under_review';
+}
+
+async function loadClientDocuments(clientId) {
+  const result = await query(
+    `SELECT * FROM client_documents WHERE client_id = $1 ORDER BY created_at DESC, id DESC`,
+    [clientId],
+  );
+  return result.rows;
+}
+
+function assertClientActivation(row, docs) {
+  if (!String(row.owner_name || '').trim()) throw new HttpError(400, 'Owner / authorised signatory is required to activate a client.');
+  if (!String(row.trade_licence || '').trim()) throw new HttpError(400, 'Trade licence is required to activate a client.');
+  if (!String(row.trn || '').trim()) throw new HttpError(400, 'TRN is required to activate a client.');
+  if (!String(row.registered_address || row.address || '').trim()) {
+    throw new HttpError(400, 'Registered address is required to activate a client.');
+  }
+  if (!clientHasRequiredDocs(docs)) {
+    throw new HttpError(400, 'Trade licence and TRN certificate documents are required to activate a client.');
+  }
+}
+
+function assertClientContractReady(row, { adminOverride = false } = {}) {
+  if (row.status === 'credit_stop' && !adminOverride) {
+    throw new HttpError(400, 'Client is on credit stop — contracts are blocked.');
+  }
+  if ((row.compliance_status || 'docs_pending') !== 'verified' && !adminOverride) {
+    throw new HttpError(400, 'Client must be compliance-verified before active contracts. An administrator can override.');
+  }
 }
 
 function mapSite(row) {
@@ -271,11 +369,67 @@ function mapContract(row) {
     id: row.id,
     clientId: row.client_id,
     clientName: row.legal_name || '',
+    clientComplianceStatus: row.client_compliance_status || '',
+    reference: row.reference || '',
+    status: row.status || 'draft',
     type: row.type,
     startDate: row.start_date || '',
     endDate: row.end_date || '',
+    durationDays: Number(row.duration_days || 0),
+    headcount: Number(row.headcount || 0),
+    primarySiteId: row.primary_site_id || null,
+    primarySiteName: row.primary_site_name || '',
+    workLocationNote: row.work_location_note || '',
+    monthlyValue: row.monthly_value || '',
+    currency: row.currency || 'AED',
+    paymentTermsOverride: row.payment_terms_override || '',
+    clientSignatory: row.client_signatory || '',
+    egbeSignatory: row.egbe_signatory || '',
+    renewalNoticeDays: Number(row.renewal_notice_days || 90),
     timesheetApproval: Boolean(row.timesheet_approval),
   };
+}
+
+function addDaysIso(start, days) {
+  if (!start || !days) return '';
+  const date = new Date(`${start}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return '';
+  date.setUTCDate(date.getUTCDate() + Number(days));
+  return date.toISOString().slice(0, 10);
+}
+
+function daysBetweenIso(start, end) {
+  if (!start || !end) return 0;
+  const a = new Date(`${start}T00:00:00Z`);
+  const b = new Date(`${end}T00:00:00Z`);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return 0;
+  return Math.max(0, Math.round((b - a) / 86400000));
+}
+
+async function nextContractReference() {
+  const year = new Date().getFullYear();
+  const prefix = `CTR-${year}-`;
+  const found = await query(
+    `SELECT reference FROM contracts WHERE reference LIKE $1 ORDER BY reference DESC LIMIT 1`,
+    [`${prefix}%`],
+  );
+  let seq = 1;
+  if (found.rowCount) {
+    const tail = String(found.rows[0].reference || '').slice(prefix.length);
+    const n = Number(tail);
+    if (Number.isFinite(n)) seq = n + 1;
+  }
+  return `${prefix}${String(seq).padStart(4, '0')}`;
+}
+
+function resolveContractDates({ startDate, endDate, durationDays }) {
+  let start = String(startDate || '').trim();
+  let end = String(endDate || '').trim();
+  let days = Number(durationDays || 0);
+  if (start && days > 0 && !end) end = addDaysIso(start, days);
+  else if (start && end && !days) days = daysBetweenIso(start, end);
+  else if (start && days > 0 && endDate === undefined) end = addDaysIso(start, days);
+  return { startDate: start, endDate: end, durationDays: days || 0 };
 }
 
 function mapRate(row) {
@@ -403,7 +557,8 @@ async function project(worker, user) {
     identity: worker.identity,
     immigration: worker.immigration,
     contract: worker.contract,
-    pay: user.caps.workerEditPay ? worker.pay : null,
+    // Always expose pay for office readers; edit stays behind can.pay.
+    pay: { ...(worker.pay || blankPay()) },
   };
 }
 
@@ -422,7 +577,42 @@ function mapWorker(row) {
     faceDescriptor: row.face_descriptor || null,
     clockPinHash: row.clock_pin_hash || '',
     privacyAcceptedAt: row.privacy_accepted_at || null,
+    registeredDevice: row.registered_device || '',
   };
+}
+
+/** Columns for list/stats paths — skips heavy face blobs. */
+const WORKER_LIGHT_SQL = `id, name, identity, immigration, contract, pay, candidate_id, hire_type,
+  CASE WHEN COALESCE(face_photo, '') <> '' THEN '1' ELSE '' END AS face_photo,
+  NULL::jsonb AS face_descriptor,
+  CASE WHEN COALESCE(clock_pin_hash, '') <> '' THEN '1' ELSE '' END AS clock_pin_hash,
+  privacy_accepted_at, registered_device`;
+
+async function placementsByWorkerIds(workerIds) {
+  const map = new Map();
+  if (!workerIds.length) return map;
+  const result = await query(
+    `SELECT id, worker_id, status, client, site, start_date AS start, end_date AS "end",
+            client_id AS "clientId", site_id AS "siteId"
+     FROM placements WHERE worker_id = ANY($1::int[])
+     ORDER BY sort_order, id`,
+    [workerIds],
+  );
+  for (const row of result.rows) {
+    const list = map.get(row.worker_id) || [];
+    list.push({
+      id: row.id,
+      status: row.status,
+      client: row.client,
+      site: row.site,
+      start: row.start,
+      end: row.end,
+      clientId: row.clientId,
+      siteId: row.siteId,
+    });
+    map.set(row.worker_id, list);
+  }
+  return map;
 }
 
 async function attachSteps(workers) {
@@ -495,9 +685,13 @@ async function loginIds() {
   return new Set(result.rows.map((row) => row.worker_id));
 }
 
-async function visibleWorkerRows(user) {
-  const result = await query('SELECT * FROM workers ORDER BY name, id');
-  let rows = await attachSteps(result.rows.map(mapWorker));
+async function visibleWorkerRows(user, { light = false, withSteps = true } = {}) {
+  const sql = light
+    ? `SELECT ${WORKER_LIGHT_SQL} FROM workers ORDER BY name, id`
+    : 'SELECT * FROM workers ORDER BY name, id';
+  const result = await query(sql);
+  let rows = result.rows.map(mapWorker);
+  if (withSteps) rows = await attachSteps(rows);
   if (!isScoped(user)) return rows;
   if (!user.sites?.length) return [];
   const current = await query(`SELECT worker_id, site FROM placements WHERE status = 'current'`);
@@ -511,10 +705,20 @@ async function findWorker(user, id) {
   const result = await query('SELECT * FROM workers WHERE id = $1', [id]);
   if (!result.rowCount) throw new HttpError(404, 'That worker was not found.');
   const [worker] = await attachSteps([mapWorker(result.rows[0])]);
-  const visible = await visibleWorkerRows(user);
-  if (!visible.some((item) => item.id === worker.id)) throw new HttpError(404, 'That worker was not found.');
+  if (isScoped(user)) {
+    if (!user.sites?.length) throw new HttpError(404, 'That worker was not found.');
+    const current = await query(
+      `SELECT site FROM placements WHERE worker_id = $1 AND status = 'current'`,
+      [worker.id],
+    );
+    const ok = current.rows.some((row) => siteAllowed(row.site, user.sites));
+    if (!ok) throw new HttpError(404, 'That worker was not found.');
+  }
   return worker;
 }
+
+const statsCache = new Map();
+const STATS_TTL_MS = 20000;
 
 function normal(value) {
   return String(value || '').replace(/\s+/g, '').toUpperCase();
@@ -643,6 +847,21 @@ function publicLetter(row) {
     status: row.status,
     reason: row.reason || '',
     createdAt: row.created_at,
+    hasFile: Boolean(row.file_stored || row.file_name),
+    fileName: row.file_name || '',
+    documentId: row.document_id || '',
+  };
+}
+
+function publicAnnouncement(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    body: row.body || '',
+    audience: row.audience || 'all',
+    createdBy: row.created_by || null,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at || '',
   };
 }
 
@@ -896,7 +1115,10 @@ export function registerRoutes(app) {
     const user = mapUser(row);
     if (req.body.portal === 'me' && !user.caps.me) throw new HttpError(403, 'This sign-in is for workers.');
     if (req.body.portal === 'hr' && !user.caps.portal) throw new HttpError(403, 'This sign-in is for office staff.');
-    const portal = req.body.portal === 'me' ? 'me' : 'hr';
+    if (req.body.portal === 'client') {
+      if (user.role !== 'client' || !user.clientId) throw new HttpError(403, 'This sign-in is for client users.');
+    }
+    const portal = req.body.portal === 'me' ? 'me' : req.body.portal === 'client' ? 'client' : 'hr';
     const token = await openSession(user.id, portal);
     res.cookie('egbe_session', token, { httpOnly: true, sameSite: 'lax', path: '/' });
     res.json(publicUser(user, portal));
@@ -924,14 +1146,23 @@ export function registerRoutes(app) {
 
   app.get('/api/stats', async (req, res) => {
     requirePortal(req.user);
-    const workers = await visibleWorkerRows(req.user);
-    const logins = await loginIds();
+    const cacheKey = `${req.user.id}:${req.user.role}:${(req.user.sites || []).join(',')}`;
+    const cached = statsCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < STATS_TTL_MS) {
+      return res.json(cached.payload);
+    }
+
+    const [workers, logins] = await Promise.all([
+      visibleWorkerRows(req.user, { light: true, withSteps: true }),
+      loginIds(),
+    ]);
     let own = 0;
     let supplied = 0;
     let ready = 0;
     let blocked = 0;
     let expiring = 0;
     let noLogin = 0;
+    let openOnboarding = 0;
     for (const worker of workers) {
       if (worker.identity.relationship === 'own') own += 1;
       if (worker.identity.relationship === 'supplied') supplied += 1;
@@ -939,84 +1170,108 @@ export function registerRoutes(app) {
       else ready += 1;
       if (isExpiring(worker)) expiring += 1;
       if (!logins.has(worker.id)) noLogin += 1;
+      if (req.user.caps.workerRead && onboardingState(worker).open) openOnboarding += 1;
     }
     const ids = workers.map((worker) => worker.id);
-    const placed = ids.length
-      ? await query(
-        `SELECT COUNT(*)::int AS count FROM placements WHERE status = 'current' AND worker_id = ANY($1::int[])`,
-        [ids],
-      )
-      : { rows: [{ count: 0 }] };
-    let openVacancies = 0;
-    let newCandidates = 0;
+
+    const weekDatesList = (() => {
+      const date = new Date();
+      date.setHours(12, 0, 0, 0);
+      const day = date.getDay();
+      date.setDate(date.getDate() + (day === 0 ? -6 : 1 - day));
+      const dates = [];
+      for (let i = 0; i < 7; i += 1) {
+        const d = new Date(date);
+        d.setDate(date.getDate() + i);
+        dates.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+      }
+      return dates;
+    })();
+
+    const tasks = [
+      ids.length
+        ? query(
+          `SELECT COUNT(*)::int AS count FROM placements WHERE status = 'current' AND worker_id = ANY($1::int[])`,
+          [ids],
+        )
+        : Promise.resolve({ rows: [{ count: 0 }] }),
+    ];
+    const idx = { placed: 0 };
     if (req.user.caps.candidateRead) {
-      const vacancies = await query(`SELECT COUNT(*)::int AS count FROM vacancies WHERE status = 'open'`);
-      const candidates = await query(`SELECT COUNT(*)::int AS count FROM candidates WHERE status = 'new'`);
-      openVacancies = vacancies.rows[0].count;
-      newCandidates = candidates.rows[0].count;
+      idx.vacancies = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM vacancies WHERE status = 'open'`));
+      idx.candidates = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM candidates WHERE status = 'new'`));
     }
-    let pendingRequests = 0;
-    let pendingLetters = 0;
-    let pendingLeave = 0;
     if (req.user.caps.requestManage) {
-      const requests = await query(`SELECT COUNT(*)::int AS count FROM profile_requests WHERE status = 'pending'`);
-      const letters = await query(`SELECT COUNT(*)::int AS count FROM letter_requests WHERE status = 'pending'`);
-      const leave = await query(`SELECT COUNT(*)::int AS count FROM leave_requests WHERE status = 'pending'`);
-      pendingRequests = requests.rows[0].count;
-      pendingLetters = letters.rows[0].count;
-      pendingLeave = leave.rows[0].count;
+      idx.requests = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM profile_requests WHERE status = 'pending'`));
+      idx.letters = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM letter_requests WHERE status = 'pending'`));
+      idx.leave = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM leave_requests WHERE status = 'pending'`));
     }
-    const openOnboarding = req.user.caps.workerRead
-      ? workers.filter((worker) => onboardingState(worker).open).length
-      : 0;
-    let clients = 0;
-    let sites = 0;
-    let weekShifts = 0;
-    let unassignedShifts = 0;
     if (req.user.caps.clientRead) {
-      clients = (await query(`SELECT COUNT(*)::int AS count FROM clients`)).rows[0].count;
-      sites = (await query(`SELECT COUNT(*)::int AS count FROM sites`)).rows[0].count;
+      idx.clients = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM clients`));
+      idx.sites = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM sites`));
+      idx.unbilled = tasks.length;
+      tasks.push(query(
+        `SELECT COALESCE(SUM(normal_hours + ot_hours),0)::float AS hours FROM timesheet_lines t
+         WHERE t.status = 'locked'
+           AND NOT EXISTS (SELECT 1 FROM invoice_lines il WHERE il.timesheet_line_id = t.id)`,
+      ));
+      idx.aged = tasks.length;
+      tasks.push(query(
+        `SELECT COALESCE(SUM(CAST(total AS numeric) - CAST(paid_total AS numeric)),0)::float AS bal
+         FROM invoices WHERE status = 'final'`,
+      ));
+      idx.agedRows = tasks.length;
+      tasks.push(query(
+        `SELECT CAST(total AS numeric) - CAST(paid_total AS numeric) AS bal,
+           GREATEST(0, EXTRACT(DAY FROM (now() - COALESCE(issued_at, created_at))))::int AS age_days
+         FROM invoices
+         WHERE status = 'final' AND CAST(total AS numeric) > CAST(paid_total AS numeric)`,
+      ));
     }
     if (req.user.caps.roster) {
-      const week = (() => {
-        const date = new Date();
-        date.setHours(12, 0, 0, 0);
-        const day = date.getDay();
-        date.setDate(date.getDate() + (day === 0 ? -6 : 1 - day));
-        const month = String(date.getMonth() + 1).padStart(2, '0');
-        const d = String(date.getDate()).padStart(2, '0');
-        return `${date.getFullYear()}-${month}-${d}`;
-      })();
-      const dates = [];
-      const start = new Date(`${week}T12:00:00`);
-      for (let i = 0; i < 7; i += 1) {
-        const date = new Date(start);
-        date.setDate(start.getDate() + i);
-        const month = String(date.getMonth() + 1).padStart(2, '0');
-        const d = String(date.getDate()).padStart(2, '0');
-        dates.push(`${date.getFullYear()}-${month}-${d}`);
-      }
-      const shifts = await query(
+      idx.shifts = tasks.length;
+      tasks.push(query(
         `SELECT COUNT(*)::int AS count, COUNT(*) FILTER (WHERE worker_id IS NULL)::int AS open
          FROM roster_shifts WHERE work_date = ANY($1::text[])`,
-        [dates],
-      );
-      weekShifts = shifts.rows[0].count;
-      unassignedShifts = shifts.rows[0].open;
+        [weekDatesList],
+      ));
     }
-    let openExceptions = 0;
-    let draftTimesheets = 0;
     if (req.user.caps.attendance) {
-      openExceptions = (await query(
-        `SELECT COUNT(*)::int AS count FROM punches WHERE exception = true AND status = 'pending'`,
-      )).rows[0].count;
+      idx.exceptions = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM punches WHERE exception = true AND status = 'pending'`));
     }
     if (req.user.caps.timesheetApprove || req.user.caps.timesheetLock) {
-      draftTimesheets = (await query(
-        `SELECT COUNT(*)::int AS count FROM timesheet_lines WHERE status = 'draft'`,
-      )).rows[0].count;
+      idx.drafts = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM timesheet_lines WHERE status = 'draft'`));
     }
-    res.json({
+    if (req.user.caps.requestManage || req.user.caps.workerEditPay) {
+      idx.advances = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM advances WHERE status IN ('requested','supervisor_ok','hr_ok')`));
+      idx.expenses = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM expense_claims WHERE status = 'requested'`));
+    }
+
+    const results = await Promise.all(tasks);
+    const countAt = (key) => (idx[key] != null ? results[idx[key]].rows[0].count : 0);
+    const agedBuckets = { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0 };
+    if (idx.agedRows != null) {
+      for (const row of results[idx.agedRows].rows) {
+        const bal = Number(row.bal || 0);
+        const age = Number(row.age_days || 0);
+        if (age <= 30) agedBuckets.d0_30 += bal;
+        else if (age <= 60) agedBuckets.d31_60 += bal;
+        else if (age <= 90) agedBuckets.d61_90 += bal;
+        else agedBuckets.d90_plus += bal;
+      }
+    }
+    const payload = {
       workers: workers.length,
       own,
       supplied,
@@ -1024,20 +1279,32 @@ export function registerRoutes(app) {
       blocked,
       expiring,
       noLogin,
-      placements: placed.rows[0].count,
-      openVacancies,
-      newCandidates,
-      pendingRequests,
-      pendingLetters,
-      pendingLeave,
+      placements: results[idx.placed].rows[0].count,
+      openVacancies: countAt('vacancies'),
+      newCandidates: countAt('candidates'),
+      pendingRequests: countAt('requests'),
+      pendingLetters: countAt('letters'),
+      pendingLeave: countAt('leave'),
       openOnboarding,
-      clients,
-      sites,
-      weekShifts,
-      unassignedShifts,
-      openExceptions,
-      draftTimesheets,
-    });
+      clients: countAt('clients'),
+      sites: countAt('sites'),
+      weekShifts: idx.shifts != null ? results[idx.shifts].rows[0].count : 0,
+      unassignedShifts: idx.shifts != null ? results[idx.shifts].rows[0].open : 0,
+      openExceptions: countAt('exceptions'),
+      draftTimesheets: countAt('drafts'),
+      pendingAdvances: countAt('advances'),
+      pendingExpenses: countAt('expenses'),
+      unbilledHours: Number(Number(idx.unbilled != null ? results[idx.unbilled].rows[0].hours : 0).toFixed(2)),
+      agedDebt: Number(Number(idx.aged != null ? results[idx.aged].rows[0].bal : 0).toFixed(2)),
+      agedBuckets: {
+        d0_30: Number(agedBuckets.d0_30.toFixed(2)),
+        d31_60: Number(agedBuckets.d31_60.toFixed(2)),
+        d61_90: Number(agedBuckets.d61_90.toFixed(2)),
+        d90_plus: Number(agedBuckets.d90_plus.toFixed(2)),
+      },
+    };
+    statsCache.set(cacheKey, { at: Date.now(), payload });
+    res.json(payload);
   });
 
   app.get('/api/staff', async (req, res) => {
@@ -1124,20 +1391,23 @@ export function registerRoutes(app) {
     const login = String(req.query.login || '');
     const expiringOnly = req.query.expiring === '1';
     const placement = String(req.query.placement || '');
-    const logins = await loginIds();
-    const current = await query(`SELECT worker_id FROM placements WHERE status = 'current'`);
-    const currentIds = new Set(current.rows.map((row) => row.worker_id));
+    const [logins, visible] = await Promise.all([
+      loginIds(),
+      visibleWorkerRows(req.user, { light: true, withSteps: true }),
+    ]);
+    const placementMap = await placementsByWorkerIds(visible.map((worker) => worker.id));
     const workers = [];
-    for (const worker of await visibleWorkerRows(req.user)) {
+    for (const worker of visible) {
       if (relationship && worker.identity.relationship !== relationship) continue;
       const ready = readinessOf(worker);
       if (readiness && ready.status !== readiness) continue;
       if (login === 'missing' && logins.has(worker.id)) continue;
       if (expiringOnly && !isExpiring(worker)) continue;
-      if (placement === 'current' && !currentIds.has(worker.id)) continue;
+      const placements = placementMap.get(worker.id) || [];
+      if (placement === 'current' && !placements.some((row) => row.status === 'current')) continue;
       const hay = `${worker.name} ${worker.identity.trade} ${worker.identity.phone} ${worker.identity.nationality}`.toLowerCase();
       if (search && !hay.includes(search)) continue;
-      workers.push(summary(worker, await placementsOf(worker.id), logins.has(worker.id)));
+      workers.push(summary(worker, placements, logins.has(worker.id)));
     }
     res.json({ workers });
   });
@@ -1352,13 +1622,90 @@ export function registerRoutes(app) {
         await assertUnique(worker.id, 'passportNo', req.body.immigration.passportNo, 'passport number');
         await assertUnique(worker.id, 'eidNo', req.body.immigration.eidNo, 'Emirates ID');
       }
-      worker[section] = { ...worker[section], ...req.body[section] };
+      const beforePay = section === 'pay' ? { ...(worker.pay || {}) } : null;
+      const incoming = { ...req.body[section] };
+      if (section === 'pay' && beforePay) {
+        const nextIban = incoming.iban !== undefined ? normal(incoming.iban || '') : beforePay.iban;
+        const nextWps = incoming.wpsId !== undefined ? String(incoming.wpsId || '').trim() : beforePay.wpsId;
+        const bankChanged = nextIban !== (beforePay.iban || '') || nextWps !== (beforePay.wpsId || '');
+        if (bankChanged) {
+          incoming.pendingBank = {
+            iban: nextIban,
+            wpsId: nextWps,
+            requestedBy: req.user.id,
+            requestedAt: new Date().toISOString(),
+          };
+          // Keep live bank details until a second person confirms.
+          incoming.iban = beforePay.iban || '';
+          incoming.wpsId = beforePay.wpsId || '';
+          await writeAudit({
+            actorId: req.user.id,
+            action: 'worker.bank_change_request',
+            entityType: 'worker',
+            entityId: worker.id,
+            before: { iban: beforePay.iban, wpsId: beforePay.wpsId },
+            after: { iban: nextIban, wpsId: nextWps },
+          });
+        }
+      }
+      worker[section] = { ...worker[section], ...incoming };
       if (section === 'pay' && worker.pay.iban) worker.pay.iban = normal(worker.pay.iban);
+    }
+    const settings = await getSettings();
+    const warnings = [];
+    if (worker.contract?.contractStart && worker.contract?.contractEnd) {
+      const years = (new Date(`${worker.contract.contractEnd}T12:00:00`) - new Date(`${worker.contract.contractStart}T12:00:00`)) / (365.25 * 86400000);
+      if (years > Number(settings.maxContractYears || 3)) warnings.push('Contract length exceeds 3 years.');
+    }
+    if (worker.contract?.contractStart && worker.contract?.probationEnd) {
+      const months = (new Date(`${worker.contract.probationEnd}T12:00:00`) - new Date(`${worker.contract.contractStart}T12:00:00`)) / (30.44 * 86400000);
+      if (months > Number(settings.maxProbationMonths || 6)) warnings.push('Probation exceeds 6 months.');
+    }
+    if (String(worker.contract?.workModel || '').includes('part') && Number(worker.contract?.hoursWeek || 0) > 0
+      && Number(worker.contract.hoursWeek) < Number(settings.partTimeMinHours || 20)) {
+      warnings.push(`Part-time should be at least ${settings.partTimeMinHours} hours a week.`);
+    }
+    if (worker.pay?.emirati && Number(String(worker.pay.basic || '').replace(/[^\d.]/g, '')) > 0
+      && Number(String(worker.pay.basic || '').replace(/[^\d.]/g, '')) < Number(settings.emiratiMinBasic || 6000)) {
+      warnings.push(`Emirati basic should be at least AED ${settings.emiratiMinBasic}.`);
     }
     const saved = await query(
       `UPDATE workers SET name = $2, identity = $3, immigration = $4, contract = $5, pay = $6 WHERE id = $1 RETURNING *`,
       [worker.id, worker.name, worker.identity, worker.immigration, worker.contract, worker.pay],
     );
+    const projected = await project(mapWorker(saved.rows[0]), req.user);
+    res.json({ ...projected, warnings });
+  });
+
+  app.post('/api/workers/:id/pay-bank/confirm', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot confirm bank details.');
+    const worker = await findWorker(req.user, req.params.id);
+    const pending = worker.pay?.pendingBank;
+    if (!pending) throw new HttpError(400, 'There is no pending bank change to confirm.');
+    if (Number(pending.requestedBy) === req.user.id && req.user.role !== 'administrator') {
+      throw new HttpError(403, 'A second person must confirm bank details.');
+    }
+    const before = { iban: worker.pay.iban, wpsId: worker.pay.wpsId };
+    worker.pay = {
+      ...worker.pay,
+      iban: normal(pending.iban || ''),
+      wpsId: String(pending.wpsId || '').trim(),
+      pendingBank: null,
+    };
+    await assertUnique(worker.id, 'iban', worker.pay.iban, 'IBAN');
+    const saved = await query(
+      `UPDATE workers SET pay = $2 WHERE id = $1 RETURNING *`,
+      [worker.id, worker.pay],
+    );
+    await writeAudit({
+      actorId: req.user.id,
+      action: 'worker.bank_change_confirm',
+      entityType: 'worker',
+      entityId: worker.id,
+      before,
+      after: { iban: worker.pay.iban, wpsId: worker.pay.wpsId },
+    });
     res.json(await project(mapWorker(saved.rows[0]), req.user));
   });
 
@@ -1442,6 +1789,15 @@ export function registerRoutes(app) {
     res.json(await project(worker, req.user));
   });
 
+  function storeDocFile(fileName, dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.includes('base64,')) return fileName || '';
+    const ext = path.extname(fileName || '') || '.bin';
+    const stored = `${randomBytes(12).toString('hex')}${ext.toLowerCase()}`;
+    const buffer = Buffer.from(dataUrl.split('base64,').pop(), 'base64');
+    fs.writeFileSync(path.join(uploadDir, stored), buffer);
+    return stored;
+  }
+
   app.post('/api/workers/:id/documents', async (req, res) => {
     requirePortal(req.user);
     if (!req.user.caps.workerEditIdentity && !req.user.caps.workerEditImmigration) {
@@ -1449,24 +1805,35 @@ export function registerRoutes(app) {
     }
     const worker = await findWorker(req.user, req.params.id);
     const fields = req.body || {};
+    const storedName = storeDocFile(fields.fileName, fields.fileData);
     if (fields.docId) {
       const existing = await query('SELECT * FROM documents WHERE id = $1 AND worker_id = $2', [fields.docId, worker.id]);
       if (!existing.rowCount) throw new HttpError(404, 'That document was not found.');
       const doc = existing.rows[0];
-      const versions = doc.versions || [];
-      if (fields.fileName) versions.push({ name: doc.file_name, replacedAt: isoDays(0) });
+      const versions = Array.isArray(doc.versions) ? [...doc.versions] : [];
+      if (storedName && doc.file_name) versions.push({ name: doc.file_name, replacedAt: isoDays(0) });
       await query(
         `UPDATE documents SET type = $2, number = $3, expiry = $4, file_name = $5, versions = $6 WHERE id = $1`,
-        [doc.id, fields.type || doc.type, fields.number || '', fields.expiry || '', fields.fileName || doc.file_name, JSON.stringify(versions)],
+        [doc.id, fields.type || doc.type, fields.number || '', fields.expiry || '', storedName || fields.fileName || doc.file_name, JSON.stringify(versions)],
       );
     } else {
       const id = `d${randomBytes(6).toString('hex')}`;
       await query(
         `INSERT INTO documents (id, worker_id, type, number, expiry, file_name, versions) VALUES ($1, $2, $3, $4, $5, $6, '[]')`,
-        [id, worker.id, fields.type || '', fields.number || '', fields.expiry || '', fields.fileName || ''],
+        [id, worker.id, fields.type || '', fields.number || '', fields.expiry || '', storedName || fields.fileName || ''],
       );
     }
     res.json(await project(worker, req.user));
+  });
+
+  app.get('/api/workers/:id/documents/:docId/file', async (req, res) => {
+    requirePortal(req.user);
+    const worker = await findWorker(req.user, req.params.id);
+    const found = await query('SELECT * FROM documents WHERE id = $1 AND worker_id = $2', [req.params.docId, worker.id]);
+    if (!found.rowCount || !found.rows[0].file_name) throw new HttpError(404, 'That file was not found.');
+    const file = path.resolve(uploadDir, path.basename(found.rows[0].file_name));
+    if (!file.startsWith(`${uploadDir}${path.sep}`) || !fs.existsSync(file)) throw new HttpError(404, 'That file was not found.');
+    res.download(file, found.rows[0].file_name);
   });
 
   app.delete('/api/workers/:id/documents/:docId', async (req, res) => {
@@ -1475,8 +1842,13 @@ export function registerRoutes(app) {
       throw new HttpError(403, 'You do not have access to this screen.');
     }
     const worker = await findWorker(req.user, req.params.id);
-    const removed = await query('DELETE FROM documents WHERE id = $1 AND worker_id = $2', [req.params.docId, worker.id]);
-    if (!removed.rowCount) throw new HttpError(404, 'That document was not found.');
+    const found = await query('SELECT * FROM documents WHERE id = $1 AND worker_id = $2', [req.params.docId, worker.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That document was not found.');
+    if (found.rows[0].file_name) {
+      const file = path.resolve(uploadDir, path.basename(found.rows[0].file_name));
+      if (file.startsWith(`${uploadDir}${path.sep}`) && fs.existsSync(file)) fs.unlinkSync(file);
+    }
+    await query('DELETE FROM documents WHERE id = $1 AND worker_id = $2', [req.params.docId, worker.id]);
     res.json(await project(worker, req.user));
   });
 
@@ -1576,6 +1948,20 @@ export function registerRoutes(app) {
     res.json({ ok: true });
   });
 
+  app.post('/api/integrations/website/candidates', async (req, res) => {
+    const expected = websiteSyncKey();
+    if (!expected) throw new HttpError(503, 'WEBSITE_SYNC_KEY is not configured on the HR server.');
+    const given = String(req.get('x-egbe-sync-key') || '').trim();
+    const a = Buffer.from(given);
+    const b = Buffer.from(expected);
+    if (!given || a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new HttpError(401, 'Invalid sync key.');
+    }
+    if (!req.body?.id) throw new HttpError(400, 'Candidate payload requires id.');
+    const result = await upsertWebsiteCandidate(req.body);
+    res.json(result);
+  });
+
   app.post('/api/candidates/sync', async (req, res) => {
     requireCandidateWrite(req.user);
     const result = await pullWebsiteCandidates();
@@ -1590,12 +1976,6 @@ export function registerRoutes(app) {
       status ? [status] : [],
     );
     res.json({ candidates: result.rows.map(publicCandidate) });
-  });
-
-  app.post('/api/candidates/sync', async (req, res) => {
-    requireCandidateWrite(req.user);
-    const result = await pullWebsiteCandidates();
-    res.json(result);
   });
 
   app.get('/api/candidates/:id/cv', async (req, res) => {
@@ -1646,7 +2026,11 @@ export function registerRoutes(app) {
       ],
     );
     const result = await query(`${candidateSql} WHERE c.id = $1`, [row.id]);
-    res.json(publicCandidate(result.rows[0]));
+    const updated = result.rows[0];
+    if (updated.wp_id && req.body.status !== undefined) {
+      try { await pushCandidateStatus(updated); } catch (error) { /* website optional */ }
+    }
+    res.json(publicCandidate(updated));
   });
 
   app.delete('/api/candidates/:id', async (req, res) => {
@@ -1701,6 +2085,10 @@ export function registerRoutes(app) {
     } finally {
       client.release();
     }
+    const placed = await query('SELECT * FROM candidates WHERE id = $1', [candidate.id]);
+    if (placed.rows[0]?.wp_id) {
+      try { await pushCandidateStatus(placed.rows[0]); } catch (error) { /* website optional */ }
+    }
     res.status(201).json({ workerId });
   });
 
@@ -1719,6 +2107,13 @@ export function registerRoutes(app) {
       [worker.id],
     );
     const pay = worker.pay || {};
+    const today = dubaiDate();
+    const announcements = await query(
+      `SELECT * FROM announcements
+       WHERE (expires_at = '' OR expires_at >= $1)
+       ORDER BY created_at DESC, id DESC LIMIT 5`,
+      [today],
+    );
     res.json({
       name: worker.name,
       readiness: ready.status,
@@ -1742,6 +2137,7 @@ export function registerRoutes(app) {
       },
       payslip: payslip.rowCount ? publicPayslip(payslip.rows[0]) : null,
       latestPayslip: latestPayslip.rowCount ? publicPayslip(latestPayslip.rows[0]) : null,
+      announcements: announcements.rows.map(publicAnnouncement),
     });
   });
 
@@ -1827,7 +2223,95 @@ export function registerRoutes(app) {
 
   app.get('/api/me/documents', async (req, res) => {
     const worker = await ownWorker(req.user);
-    res.json({ documents: documentVault(worker, await documentsOf(worker.id)) });
+    const stored = await documentsOf(worker.id);
+    res.json({
+      documents: documentVault(worker, stored),
+      files: stored.map((doc) => ({
+        id: doc.id,
+        type: doc.type,
+        number: doc.number,
+        expiry: doc.expiry,
+        fileName: doc.fileName,
+        hasFile: Boolean(doc.fileName),
+      })),
+    });
+  });
+
+  app.post('/api/me/documents', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const fields = req.body || {};
+    const type = String(fields.type || '').trim();
+    if (!type) throw new HttpError(400, 'Enter a document type.');
+    const storedName = storeDocFile(fields.fileName, fields.fileData);
+    if (fields.docId) {
+      const existing = await query('SELECT * FROM documents WHERE id = $1 AND worker_id = $2', [fields.docId, worker.id]);
+      if (!existing.rowCount) throw new HttpError(404, 'That document was not found.');
+      const doc = existing.rows[0];
+      const versions = Array.isArray(doc.versions) ? [...doc.versions] : [];
+      if (storedName && doc.file_name) versions.push({ name: doc.file_name, replacedAt: isoDays(0) });
+      await query(
+        `UPDATE documents SET type = $2, number = $3, expiry = $4, file_name = $5, versions = $6 WHERE id = $1`,
+        [
+          doc.id,
+          type,
+          String(fields.number || '').trim(),
+          String(fields.expiry || '').trim(),
+          storedName || fields.fileName || doc.file_name,
+          JSON.stringify(versions),
+        ],
+      );
+    } else {
+      const id = `d${randomBytes(6).toString('hex')}`;
+      await query(
+        `INSERT INTO documents (id, worker_id, type, number, expiry, file_name, versions) VALUES ($1,$2,$3,$4,$5,$6,'[]')`,
+        [id, worker.id, type, String(fields.number || '').trim(), String(fields.expiry || '').trim(), storedName || String(fields.fileName || '').trim()],
+      );
+    }
+    const stored = await documentsOf(worker.id);
+    res.status(fields.docId ? 200 : 201).json({
+      documents: documentVault(worker, stored),
+      files: stored.map((doc) => ({
+        id: doc.id,
+        type: doc.type,
+        number: doc.number,
+        expiry: doc.expiry,
+        fileName: doc.fileName,
+        hasFile: Boolean(doc.fileName),
+      })),
+    });
+  });
+
+  app.delete('/api/me/documents/:docId', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query('SELECT * FROM documents WHERE id = $1 AND worker_id = $2', [req.params.docId, worker.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That document was not found.');
+    if (found.rows[0].file_name) {
+      const file = path.resolve(uploadDir, path.basename(found.rows[0].file_name));
+      if (file.startsWith(`${uploadDir}${path.sep}`) && fs.existsSync(file)) fs.unlinkSync(file);
+    }
+    await query('DELETE FROM documents WHERE id = $1 AND worker_id = $2', [req.params.docId, worker.id]);
+    const stored = await documentsOf(worker.id);
+    res.json({
+      ok: true,
+      documents: documentVault(worker, stored),
+      files: stored.map((doc) => ({
+        id: doc.id,
+        type: doc.type,
+        number: doc.number,
+        expiry: doc.expiry,
+        fileName: doc.fileName,
+        hasFile: Boolean(doc.fileName),
+      })),
+    });
+  });
+
+  app.get('/api/me/documents/:docId/file', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query('SELECT * FROM documents WHERE id = $1 AND worker_id = $2', [req.params.docId, worker.id]);
+    if (!found.rowCount || !found.rows[0].file_name) throw new HttpError(404, 'That file was not found.');
+    const file = path.resolve(uploadDir, path.basename(found.rows[0].file_name));
+    if (!file.startsWith(`${uploadDir}${path.sep}`) || !fs.existsSync(file)) throw new HttpError(404, 'That file was not found.');
+    res.download(file, found.rows[0].file_name);
   });
 
   app.get('/api/me/letters', async (req, res) => {
@@ -1955,6 +2439,73 @@ export function registerRoutes(app) {
     res.json(letter);
   });
 
+  async function syncLetterDocument(letterRow, stored, originalName) {
+    const docType = letterTypes[letterRow.type] || letterRow.type || 'Letter';
+    let documentId = String(letterRow.document_id || '').trim();
+    if (documentId) {
+      const existing = await query('SELECT * FROM documents WHERE id = $1 AND worker_id = $2', [documentId, letterRow.worker_id]);
+      if (existing.rowCount) {
+        const versions = Array.isArray(existing.rows[0].versions) ? [...existing.rows[0].versions] : [];
+        if (existing.rows[0].file_name) versions.push({ name: existing.rows[0].file_name, replacedAt: isoDays(0) });
+        await query(
+          `UPDATE documents SET type = $2, file_name = $3, versions = $4 WHERE id = $1`,
+          [documentId, docType, stored, JSON.stringify(versions)],
+        );
+        return documentId;
+      }
+    }
+    documentId = `d${randomBytes(6).toString('hex')}`;
+    await query(
+      `INSERT INTO documents (id, worker_id, type, number, expiry, file_name, versions)
+       VALUES ($1, $2, $3, $4, '', $5, '[]')`,
+      [documentId, letterRow.worker_id, docType, originalName || '', stored],
+    );
+    return documentId;
+  }
+
+  app.post('/api/letters/:id/file', async (req, res) => {
+    requireRequestManage(req.user);
+    const found = await query(
+      `SELECT r.*, w.name AS worker_name FROM letter_requests r JOIN workers w ON w.id = r.worker_id WHERE r.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That letter was not found.');
+    const row = found.rows[0];
+    if (row.status === 'refused') throw new HttpError(409, 'This letter was refused — reopen is not available; ask the worker to request again.');
+    const originalName = String(req.body.fileName || '').trim() || 'letter.pdf';
+    const stored = storeDocFile(originalName, req.body.fileData);
+    if (!stored) throw new HttpError(400, 'Attach the letter file (PDF or image).');
+    if (row.file_stored) {
+      const old = path.resolve(uploadDir, path.basename(row.file_stored));
+      if (old.startsWith(`${uploadDir}${path.sep}`) && fs.existsSync(old)) fs.unlinkSync(old);
+    }
+    const documentId = await syncLetterDocument(row, stored, originalName);
+    const saved = await query(
+      `UPDATE letter_requests
+       SET file_stored = $2, file_name = $3, document_id = $4
+       WHERE id = $1 RETURNING *`,
+      [row.id, stored, originalName, documentId],
+    );
+    res.json(publicLetter({ ...saved.rows[0], worker_name: row.worker_name }));
+  });
+
+  app.get('/api/letters/:id/file', async (req, res) => {
+    if (!req.user) throw new HttpError(401, 'Sign in required.');
+    const found = await query(
+      `SELECT r.*, w.name AS worker_name FROM letter_requests r JOIN workers w ON w.id = r.worker_id WHERE r.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That letter was not found.');
+    const row = found.rows[0];
+    const own = req.user.caps.me && Number(req.user.workerId) === Number(row.worker_id);
+    if (!own && !req.user.caps.requestManage) throw new HttpError(404, 'That letter was not found.');
+    if (own && row.status !== 'approved') throw new HttpError(403, 'This letter is not ready yet.');
+    if (!row.file_stored) throw new HttpError(404, 'No file has been uploaded for this letter yet.');
+    const file = path.resolve(uploadDir, path.basename(row.file_stored));
+    if (!file.startsWith(`${uploadDir}${path.sep}`) || !fs.existsSync(file)) throw new HttpError(404, 'That file was not found.');
+    res.download(file, row.file_name || 'letter.pdf');
+  });
+
   app.post('/api/letters/:id', async (req, res) => {
     requireRequestManage(req.user);
     const status = req.body.status === 'approved' ? 'approved' : req.body.status === 'refused' ? 'refused' : '';
@@ -1967,6 +2518,9 @@ export function registerRoutes(app) {
     );
     if (!found.rowCount) throw new HttpError(404, 'That letter was not found.');
     if (found.rows[0].status !== 'pending') throw new HttpError(409, 'This letter has already been decided.');
+    if (status === 'approved' && !found.rows[0].file_stored) {
+      throw new HttpError(400, 'Upload the letter document before marking it ready.');
+    }
     const saved = await query(
       `UPDATE letter_requests
        SET status = $2, reason = $3, decided_by = $4, decided_at = now()
@@ -1976,7 +2530,7 @@ export function registerRoutes(app) {
     await notifyWorkerUsers(found.rows[0].worker_id, {
       title: status === 'approved' ? 'Letter ready' : 'Letter refused',
       body: status === 'approved'
-        ? `Your ${letterTypes[found.rows[0].type] || 'letter'} is ready.`
+        ? `Your ${letterTypes[found.rows[0].type] || 'letter'} is ready to download.`
         : (reason || 'HR refused your letter request.'),
       link: status === 'approved' ? `/me/letters/${saved.rows[0].id}` : '/me/letters',
       kind: 'letter',
@@ -2003,26 +2557,60 @@ export function registerRoutes(app) {
     if (!req.user.caps.clientWrite) throw new HttpError(403, 'You cannot create a client.');
     const name = String(req.body.legalName || '').trim();
     if (!name) throw new HttpError(400, 'Enter the legal name.');
-    const status = ['prospect', 'active', 'on_hold', 'credit_stop'].includes(req.body.status) ? req.body.status : 'active';
+    const status = ['prospect', 'active', 'on_hold', 'credit_stop'].includes(req.body.status) ? req.body.status : 'prospect';
+    const registered = String(req.body.registeredAddress || req.body.address || '').trim();
+    const billing = String(req.body.billingAddress || '').trim() || registered;
+    const draft = {
+      owner_name: String(req.body.ownerName || '').trim(),
+      owner_id_ref: String(req.body.ownerIdRef || '').trim(),
+      contact_person: String(req.body.contactPerson || '').trim(),
+      contact_phone: String(req.body.contactPhone || '').trim(),
+      trade_licence: String(req.body.tradeLicence || '').trim(),
+      trade_licence_expiry: String(req.body.tradeLicenceExpiry || '').trim(),
+      trn: String(req.body.trn || '').trim(),
+      address: registered,
+      registered_address: registered,
+      billing_address: billing,
+      sector: String(req.body.sector || '').trim(),
+      account_manager: String(req.body.accountManager || '').trim(),
+      payment_terms: String(req.body.paymentTerms || '').trim(),
+      credit_limit: String(req.body.creditLimit || '').trim(),
+      invoice_email: String(req.body.invoiceEmail || '').trim(),
+      po_required: Boolean(req.body.poRequired),
+      status,
+      internal: Boolean(req.body.internal),
+      compliance_status: 'docs_pending',
+    };
+    if (status === 'active') assertClientActivation(draft, []);
+    const preferred = COMPLIANCE_STATUSES.has(req.body.complianceStatus) ? req.body.complianceStatus : 'docs_pending';
+    draft.compliance_status = computeComplianceStatus(draft, [], preferred);
     const created = await query(
       `INSERT INTO clients (
-         legal_name, trade_licence, trade_licence_expiry, trn, address, sector, account_manager,
-         payment_terms, credit_limit, invoice_email, po_required, status, internal
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+         legal_name, trade_licence, trade_licence_expiry, trn, address, registered_address, billing_address,
+         owner_name, owner_id_ref, contact_person, contact_phone,
+         sector, account_manager, payment_terms, credit_limit, invoice_email, po_required, status, internal, compliance_status
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
       [
         name,
-        String(req.body.tradeLicence || '').trim(),
-        String(req.body.tradeLicenceExpiry || '').trim(),
-        String(req.body.trn || '').trim(),
-        String(req.body.address || '').trim(),
-        String(req.body.sector || '').trim(),
-        String(req.body.accountManager || '').trim(),
-        String(req.body.paymentTerms || '').trim(),
-        String(req.body.creditLimit || '').trim(),
-        String(req.body.invoiceEmail || '').trim(),
-        Boolean(req.body.poRequired),
-        status,
-        Boolean(req.body.internal),
+        draft.trade_licence,
+        draft.trade_licence_expiry,
+        draft.trn,
+        draft.address,
+        draft.registered_address,
+        draft.billing_address,
+        draft.owner_name,
+        draft.owner_id_ref,
+        draft.contact_person,
+        draft.contact_phone,
+        draft.sector,
+        draft.account_manager,
+        draft.payment_terms,
+        draft.credit_limit,
+        draft.invoice_email,
+        draft.po_required,
+        draft.status,
+        draft.internal,
+        draft.compliance_status,
       ],
     );
     res.status(201).json(mapClient(created.rows[0]));
@@ -2034,11 +2622,20 @@ export function registerRoutes(app) {
     const found = await query('SELECT * FROM clients WHERE id = $1', [req.params.id]);
     if (!found.rowCount) throw new HttpError(404, 'That client was not found.');
     const sites = await query('SELECT s.*, c.legal_name FROM sites s JOIN clients c ON c.id = s.client_id WHERE s.client_id = $1 ORDER BY s.name', [req.params.id]);
-    const contracts = await query('SELECT ct.*, c.legal_name FROM contracts ct JOIN clients c ON c.id = ct.client_id WHERE ct.client_id = $1 ORDER BY ct.id DESC', [req.params.id]);
+    const contracts = await query(
+      `SELECT ct.*, c.legal_name, c.compliance_status AS client_compliance_status, s.name AS primary_site_name
+       FROM contracts ct
+       JOIN clients c ON c.id = ct.client_id
+       LEFT JOIN sites s ON s.id = ct.primary_site_id
+       WHERE ct.client_id = $1 ORDER BY ct.id DESC`,
+      [req.params.id],
+    );
+    const docs = await loadClientDocuments(req.params.id);
     res.json({
       ...mapClient(found.rows[0]),
       sites: sites.rows.map(mapSite),
       contracts: contracts.rows.map(mapContract),
+      documents: docs.map(mapClientDocument),
     });
   });
 
@@ -2053,29 +2650,140 @@ export function registerRoutes(app) {
     const status = req.body.status !== undefined
       ? (['prospect', 'active', 'on_hold', 'credit_stop'].includes(req.body.status) ? req.body.status : row.status)
       : row.status;
+    const registered = req.body.registeredAddress !== undefined
+      ? String(req.body.registeredAddress).trim()
+      : (req.body.address !== undefined ? String(req.body.address).trim() : (row.registered_address || row.address || ''));
+    const billingRaw = req.body.billingAddress !== undefined ? String(req.body.billingAddress).trim() : (row.billing_address || '');
+    const next = {
+      ...row,
+      legal_name: name,
+      trade_licence: req.body.tradeLicence !== undefined ? String(req.body.tradeLicence).trim() : row.trade_licence,
+      trade_licence_expiry: req.body.tradeLicenceExpiry !== undefined ? String(req.body.tradeLicenceExpiry).trim() : row.trade_licence_expiry,
+      trn: req.body.trn !== undefined ? String(req.body.trn).trim() : row.trn,
+      address: registered,
+      registered_address: registered,
+      billing_address: billingRaw || registered,
+      owner_name: req.body.ownerName !== undefined ? String(req.body.ownerName).trim() : row.owner_name,
+      owner_id_ref: req.body.ownerIdRef !== undefined ? String(req.body.ownerIdRef).trim() : row.owner_id_ref,
+      contact_person: req.body.contactPerson !== undefined ? String(req.body.contactPerson).trim() : row.contact_person,
+      contact_phone: req.body.contactPhone !== undefined ? String(req.body.contactPhone).trim() : row.contact_phone,
+      sector: req.body.sector !== undefined ? String(req.body.sector).trim() : row.sector,
+      account_manager: req.body.accountManager !== undefined ? String(req.body.accountManager).trim() : row.account_manager,
+      payment_terms: req.body.paymentTerms !== undefined ? String(req.body.paymentTerms).trim() : row.payment_terms,
+      credit_limit: req.body.creditLimit !== undefined ? String(req.body.creditLimit).trim() : row.credit_limit,
+      invoice_email: req.body.invoiceEmail !== undefined ? String(req.body.invoiceEmail).trim() : row.invoice_email,
+      po_required: req.body.poRequired !== undefined ? Boolean(req.body.poRequired) : row.po_required,
+      status,
+      internal: req.body.internal !== undefined ? Boolean(req.body.internal) : row.internal,
+      compliance_status: row.compliance_status,
+    };
+    const docs = await loadClientDocuments(row.id);
+    if (status === 'active' && row.status !== 'active') assertClientActivation(next, docs);
+    const preferred = req.body.complianceStatus !== undefined && COMPLIANCE_STATUSES.has(req.body.complianceStatus)
+      ? req.body.complianceStatus
+      : row.compliance_status;
+    next.compliance_status = computeComplianceStatus(next, docs, preferred);
     const saved = await query(
       `UPDATE clients SET
-         legal_name=$2, trade_licence=$3, trade_licence_expiry=$4, trn=$5, address=$6, sector=$7, account_manager=$8,
-         payment_terms=$9, credit_limit=$10, invoice_email=$11, po_required=$12, status=$13, internal=$14
+         legal_name=$2, trade_licence=$3, trade_licence_expiry=$4, trn=$5, address=$6, registered_address=$7, billing_address=$8,
+         owner_name=$9, owner_id_ref=$10, contact_person=$11, contact_phone=$12,
+         sector=$13, account_manager=$14, payment_terms=$15, credit_limit=$16, invoice_email=$17, po_required=$18,
+         status=$19, internal=$20, compliance_status=$21
        WHERE id=$1 RETURNING *`,
       [
         row.id,
-        name,
-        req.body.tradeLicence !== undefined ? String(req.body.tradeLicence).trim() : row.trade_licence,
-        req.body.tradeLicenceExpiry !== undefined ? String(req.body.tradeLicenceExpiry).trim() : row.trade_licence_expiry,
-        req.body.trn !== undefined ? String(req.body.trn).trim() : row.trn,
-        req.body.address !== undefined ? String(req.body.address).trim() : row.address,
-        req.body.sector !== undefined ? String(req.body.sector).trim() : row.sector,
-        req.body.accountManager !== undefined ? String(req.body.accountManager).trim() : row.account_manager,
-        req.body.paymentTerms !== undefined ? String(req.body.paymentTerms).trim() : row.payment_terms,
-        req.body.creditLimit !== undefined ? String(req.body.creditLimit).trim() : row.credit_limit,
-        req.body.invoiceEmail !== undefined ? String(req.body.invoiceEmail).trim() : row.invoice_email,
-        req.body.poRequired !== undefined ? Boolean(req.body.poRequired) : row.po_required,
-        status,
-        req.body.internal !== undefined ? Boolean(req.body.internal) : row.internal,
+        next.legal_name,
+        next.trade_licence,
+        next.trade_licence_expiry,
+        next.trn,
+        next.address,
+        next.registered_address,
+        next.billing_address,
+        next.owner_name,
+        next.owner_id_ref,
+        next.contact_person,
+        next.contact_phone,
+        next.sector,
+        next.account_manager,
+        next.payment_terms,
+        next.credit_limit,
+        next.invoice_email,
+        next.po_required,
+        next.status,
+        next.internal,
+        next.compliance_status,
       ],
     );
     res.json(mapClient(saved.rows[0]));
+  });
+
+  app.get('/api/clients/:id/documents', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You do not have access to this screen.');
+    const found = await query('SELECT id FROM clients WHERE id = $1', [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That client was not found.');
+    const docs = await loadClientDocuments(req.params.id);
+    res.json({ documents: docs.map(mapClientDocument) });
+  });
+
+  app.post('/api/clients/:id/documents', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite) throw new HttpError(403, 'You cannot upload client documents.');
+    const found = await query('SELECT * FROM clients WHERE id = $1', [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That client was not found.');
+    const type = CLIENT_DOC_TYPES.has(req.body.type) ? req.body.type : 'other';
+    const storedName = storeDocFile(req.body.fileName, req.body.fileData);
+    if (!storedName && !req.body.fileName) throw new HttpError(400, 'Attach a document file.');
+    const created = await query(
+      `INSERT INTO client_documents (client_id, type, number, expiry, file_name, uploaded_by)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [
+        req.params.id,
+        type,
+        String(req.body.number || '').trim(),
+        String(req.body.expiry || '').trim(),
+        storedName || String(req.body.fileName || '').trim(),
+        req.user.id || null,
+      ],
+    );
+    const docs = await loadClientDocuments(req.params.id);
+    const preferred = found.rows[0].compliance_status === 'verified' ? 'verified' : 'under_review';
+    const compliance = computeComplianceStatus(found.rows[0], docs, preferred);
+    await query('UPDATE clients SET compliance_status = $2 WHERE id = $1', [req.params.id, compliance]);
+    res.status(201).json({ document: mapClientDocument(created.rows[0]), complianceStatus: compliance, documents: docs.map(mapClientDocument) });
+  });
+
+  app.get('/api/clients/:id/documents/:docId/file', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You do not have access to this screen.');
+    const found = await query(
+      'SELECT * FROM client_documents WHERE id = $1 AND client_id = $2',
+      [req.params.docId, req.params.id],
+    );
+    if (!found.rowCount || !found.rows[0].file_name) throw new HttpError(404, 'That file was not found.');
+    const file = path.resolve(uploadDir, path.basename(found.rows[0].file_name));
+    if (!file.startsWith(`${uploadDir}${path.sep}`) || !fs.existsSync(file)) throw new HttpError(404, 'That file was not found.');
+    res.download(file, found.rows[0].file_name);
+  });
+
+  app.delete('/api/clients/:id/documents/:docId', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite) throw new HttpError(403, 'You cannot delete client documents.');
+    const found = await query(
+      'SELECT * FROM client_documents WHERE id = $1 AND client_id = $2',
+      [req.params.docId, req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That document was not found.');
+    if (found.rows[0].file_name) {
+      const file = path.resolve(uploadDir, path.basename(found.rows[0].file_name));
+      if (file.startsWith(`${uploadDir}${path.sep}`) && fs.existsSync(file)) fs.unlinkSync(file);
+    }
+    await query('DELETE FROM client_documents WHERE id = $1 AND client_id = $2', [req.params.docId, req.params.id]);
+    const client = await query('SELECT * FROM clients WHERE id = $1', [req.params.id]);
+    const docs = await loadClientDocuments(req.params.id);
+    const compliance = computeComplianceStatus(client.rows[0], docs, 'under_review');
+    await query('UPDATE clients SET compliance_status = $2 WHERE id = $1', [req.params.id, compliance]);
+    res.json({ ok: true, complianceStatus: compliance, documents: docs.map(mapClientDocument) });
   });
 
   app.delete('/api/clients/:id', async (req, res) => {
@@ -2156,7 +2864,54 @@ export function registerRoutes(app) {
     if (isScoped(req.user) && !siteAllowed(found.rows[0].name, req.user.sites)) {
       throw new HttpError(404, 'That site was not found.');
     }
-    res.json(mapSite(found.rows[0]));
+    const site = mapSite(found.rows[0]);
+    const today = dubaiDate();
+    const placements = await query(
+      `SELECT p.*, w.name AS worker_name, w.identity
+       FROM placements p JOIN workers w ON w.id = p.worker_id
+       WHERE p.site_id = $1 AND p.status = 'current'
+       ORDER BY w.name, p.id`,
+      [site.id],
+    );
+    const todayShifts = await query(
+      `SELECT r.*, w.name AS worker_name
+       FROM roster_shifts r
+       LEFT JOIN workers w ON w.id = r.worker_id
+       WHERE r.site_id = $1 AND r.work_date = $2
+       ORDER BY r.start_time, r.id`,
+      [site.id, today],
+    );
+    const crewMap = new Map();
+    for (const row of placements.rows) {
+      crewMap.set(row.worker_id, {
+        workerId: row.worker_id,
+        workerName: row.worker_name,
+        trade: row.identity?.trade || '',
+        source: 'placement',
+        placementId: row.id,
+      });
+    }
+    for (const row of todayShifts.rows) {
+      if (!row.worker_id) continue;
+      const existing = crewMap.get(row.worker_id);
+      if (existing) {
+        existing.source = existing.source === 'placement' ? 'placement+roster' : 'roster';
+        existing.shift = `${row.start_time}–${row.end_time}`;
+      } else {
+        crewMap.set(row.worker_id, {
+          workerId: row.worker_id,
+          workerName: row.worker_name || 'Worker',
+          trade: '',
+          source: 'roster',
+          shift: `${row.start_time}–${row.end_time}`,
+        });
+      }
+    }
+    res.json({
+      ...site,
+      crew: [...crewMap.values()],
+      openShiftsToday: todayShifts.rows.filter((row) => !row.worker_id).length,
+    });
   });
 
   app.patch('/api/sites/:id', async (req, res) => {
@@ -2218,7 +2973,11 @@ export function registerRoutes(app) {
     requirePortal(req.user);
     if (!req.user.caps.clientRead) throw new HttpError(403, 'You do not have access to this screen.');
     const result = await query(
-      `SELECT ct.*, c.legal_name FROM contracts ct JOIN clients c ON c.id = ct.client_id ORDER BY c.legal_name, ct.id DESC`,
+      `SELECT ct.*, c.legal_name, c.compliance_status AS client_compliance_status, s.name AS primary_site_name
+       FROM contracts ct
+       JOIN clients c ON c.id = ct.client_id
+       LEFT JOIN sites s ON s.id = ct.primary_site_id
+       ORDER BY c.legal_name, ct.id DESC`,
     );
     res.json({ contracts: result.rows.map(mapContract) });
   });
@@ -2228,14 +2987,55 @@ export function registerRoutes(app) {
     if (!req.user.caps.contractWrite) throw new HttpError(403, 'You cannot create a contract.');
     const clientId = Number(req.body.clientId);
     if (!clientId) throw new HttpError(400, 'Choose a client.');
+    const client = await query('SELECT * FROM clients WHERE id = $1', [clientId]);
+    if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
     const type = ['hourly', 'fixed_monthly', 'project', 'recruitment', 'pro_fee'].includes(req.body.type) ? req.body.type : 'hourly';
+    const status = ['draft', 'active', 'expired', 'terminated'].includes(req.body.status) ? req.body.status : 'draft';
+    const adminOverride = Boolean(req.body.complianceOverride) && req.user.role === 'administrator';
+    if (status === 'active') assertClientContractReady(client.rows[0], { adminOverride });
+    const dates = resolveContractDates({
+      startDate: req.body.startDate,
+      endDate: req.body.endDate,
+      durationDays: req.body.durationDays,
+    });
+    const reference = String(req.body.reference || '').trim() || await nextContractReference();
+    const primarySiteId = req.body.primarySiteId ? Number(req.body.primarySiteId) : null;
+    if (primarySiteId) {
+      const site = await query('SELECT id FROM sites WHERE id = $1 AND client_id = $2', [primarySiteId, clientId]);
+      if (!site.rowCount) throw new HttpError(400, 'Primary site must belong to this client.');
+    }
     const created = await query(
-      `INSERT INTO contracts (client_id, type, start_date, end_date, timesheet_approval)
-       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [clientId, type, String(req.body.startDate || '').trim(), String(req.body.endDate || '').trim(), Boolean(req.body.timesheetApproval)],
+      `INSERT INTO contracts (
+         client_id, type, start_date, end_date, timesheet_approval, reference, status, headcount, duration_days,
+         primary_site_id, work_location_note, monthly_value, currency, payment_terms_override,
+         client_signatory, egbe_signatory, renewal_notice_days
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
+      [
+        clientId,
+        type,
+        dates.startDate,
+        dates.endDate,
+        Boolean(req.body.timesheetApproval),
+        reference,
+        status,
+        Number(req.body.headcount || 0),
+        dates.durationDays,
+        primarySiteId,
+        String(req.body.workLocationNote || '').trim(),
+        String(req.body.monthlyValue || '').trim(),
+        String(req.body.currency || 'AED').trim() || 'AED',
+        String(req.body.paymentTermsOverride || '').trim(),
+        String(req.body.clientSignatory || '').trim() || String(client.rows[0].owner_name || '').trim(),
+        String(req.body.egbeSignatory || '').trim(),
+        Number(req.body.renewalNoticeDays || 90) || 90,
+      ],
     );
     const full = await query(
-      `SELECT ct.*, c.legal_name FROM contracts ct JOIN clients c ON c.id = ct.client_id WHERE ct.id = $1`,
+      `SELECT ct.*, c.legal_name, c.compliance_status AS client_compliance_status, s.name AS primary_site_name
+       FROM contracts ct
+       JOIN clients c ON c.id = ct.client_id
+       LEFT JOIN sites s ON s.id = ct.primary_site_id
+       WHERE ct.id = $1`,
       [created.rows[0].id],
     );
     res.status(201).json(mapContract(full.rows[0]));
@@ -2245,12 +3045,32 @@ export function registerRoutes(app) {
     requirePortal(req.user);
     if (!req.user.caps.clientRead) throw new HttpError(403, 'You do not have access to this screen.');
     const found = await query(
-      `SELECT ct.*, c.legal_name FROM contracts ct JOIN clients c ON c.id = ct.client_id WHERE ct.id = $1`,
+      `SELECT ct.*, c.legal_name, c.compliance_status AS client_compliance_status, s.name AS primary_site_name
+       FROM contracts ct
+       JOIN clients c ON c.id = ct.client_id
+       LEFT JOIN sites s ON s.id = ct.primary_site_id
+       WHERE ct.id = $1`,
       [req.params.id],
     );
     if (!found.rowCount) throw new HttpError(404, 'That contract was not found.');
     const rates = await query('SELECT * FROM rate_cards WHERE contract_id = $1 ORDER BY effective_from DESC, id DESC', [req.params.id]);
-    res.json({ ...mapContract(found.rows[0]), rates: rates.rows.map(mapRate) });
+    const supply = await query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM job_orders jo WHERE jo.client_id = $1 AND jo.status = 'open') AS open_job_orders,
+         (SELECT COUNT(*)::int FROM placements p WHERE p.client_id = $1 AND p.status = 'current') AS current_placements`,
+      [found.rows[0].client_id],
+    );
+    const sites = await query(
+      'SELECT id, name FROM sites WHERE client_id = $1 ORDER BY name',
+      [found.rows[0].client_id],
+    );
+    res.json({
+      ...mapContract(found.rows[0]),
+      rates: rates.rows.map(mapRate),
+      openJobOrders: supply.rows[0].open_job_orders,
+      currentPlacements: supply.rows[0].current_placements,
+      sites: sites.rows,
+    });
   });
 
   app.patch('/api/contracts/:id', async (req, res) => {
@@ -2259,21 +3079,67 @@ export function registerRoutes(app) {
     const found = await query('SELECT * FROM contracts WHERE id = $1', [req.params.id]);
     if (!found.rowCount) throw new HttpError(404, 'That contract was not found.');
     const row = found.rows[0];
+    const client = await query('SELECT * FROM clients WHERE id = $1', [row.client_id]);
     const type = req.body.type !== undefined
       ? (['hourly', 'fixed_monthly', 'project', 'recruitment', 'pro_fee'].includes(req.body.type) ? req.body.type : row.type)
       : row.type;
+    const status = req.body.status !== undefined
+      ? (['draft', 'active', 'expired', 'terminated'].includes(req.body.status) ? req.body.status : row.status)
+      : (row.status || 'draft');
+    const adminOverride = Boolean(req.body.complianceOverride) && req.user.role === 'administrator';
+    if (status === 'active' && (row.status || 'draft') !== 'active') {
+      assertClientContractReady(client.rows[0], { adminOverride });
+    }
+    const startDate = req.body.startDate !== undefined ? String(req.body.startDate).trim() : row.start_date;
+    const durationInput = req.body.durationDays !== undefined ? Number(req.body.durationDays || 0) : Number(row.duration_days || 0);
+    let endInput;
+    if (req.body.endDate !== undefined) endInput = String(req.body.endDate).trim();
+    else if (req.body.durationDays !== undefined || (req.body.startDate !== undefined && durationInput > 0)) endInput = '';
+    else endInput = row.end_date;
+    const dates = resolveContractDates({
+      startDate,
+      endDate: endInput,
+      durationDays: durationInput,
+    });
+    let primarySiteId = req.body.primarySiteId !== undefined
+      ? (req.body.primarySiteId ? Number(req.body.primarySiteId) : null)
+      : row.primary_site_id;
+    if (primarySiteId) {
+      const site = await query('SELECT id FROM sites WHERE id = $1 AND client_id = $2', [primarySiteId, row.client_id]);
+      if (!site.rowCount) throw new HttpError(400, 'Primary site must belong to this client.');
+    }
     await query(
-      `UPDATE contracts SET type=$2, start_date=$3, end_date=$4, timesheet_approval=$5 WHERE id=$1`,
+      `UPDATE contracts SET
+         type=$2, start_date=$3, end_date=$4, timesheet_approval=$5, reference=$6, status=$7, headcount=$8, duration_days=$9,
+         primary_site_id=$10, work_location_note=$11, monthly_value=$12, currency=$13, payment_terms_override=$14,
+         client_signatory=$15, egbe_signatory=$16, renewal_notice_days=$17
+       WHERE id=$1`,
       [
         row.id,
         type,
-        req.body.startDate !== undefined ? String(req.body.startDate).trim() : row.start_date,
-        req.body.endDate !== undefined ? String(req.body.endDate).trim() : row.end_date,
+        dates.startDate,
+        dates.endDate,
         req.body.timesheetApproval !== undefined ? Boolean(req.body.timesheetApproval) : row.timesheet_approval,
+        req.body.reference !== undefined ? String(req.body.reference).trim() : (row.reference || ''),
+        status,
+        req.body.headcount !== undefined ? Number(req.body.headcount || 0) : Number(row.headcount || 0),
+        dates.durationDays,
+        primarySiteId,
+        req.body.workLocationNote !== undefined ? String(req.body.workLocationNote).trim() : (row.work_location_note || ''),
+        req.body.monthlyValue !== undefined ? String(req.body.monthlyValue).trim() : (row.monthly_value || ''),
+        req.body.currency !== undefined ? (String(req.body.currency).trim() || 'AED') : (row.currency || 'AED'),
+        req.body.paymentTermsOverride !== undefined ? String(req.body.paymentTermsOverride).trim() : (row.payment_terms_override || ''),
+        req.body.clientSignatory !== undefined ? String(req.body.clientSignatory).trim() : (row.client_signatory || ''),
+        req.body.egbeSignatory !== undefined ? String(req.body.egbeSignatory).trim() : (row.egbe_signatory || ''),
+        req.body.renewalNoticeDays !== undefined ? (Number(req.body.renewalNoticeDays) || 90) : (Number(row.renewal_notice_days || 90) || 90),
       ],
     );
     const full = await query(
-      `SELECT ct.*, c.legal_name FROM contracts ct JOIN clients c ON c.id = ct.client_id WHERE ct.id = $1`,
+      `SELECT ct.*, c.legal_name, c.compliance_status AS client_compliance_status, s.name AS primary_site_name
+       FROM contracts ct
+       JOIN clients c ON c.id = ct.client_id
+       LEFT JOIN sites s ON s.id = ct.primary_site_id
+       WHERE ct.id = $1`,
       [row.id],
     );
     res.json(mapContract(full.rows[0]));
@@ -2285,6 +3151,41 @@ export function registerRoutes(app) {
     const removed = await query('DELETE FROM contracts WHERE id = $1', [req.params.id]);
     if (!removed.rowCount) throw new HttpError(404, 'That contract was not found.');
     res.json({ ok: true });
+  });
+
+  app.get('/api/contracts/:id/pdf', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You do not have access to this screen.');
+    const found = await query(
+      `SELECT ct.*, c.legal_name, c.trn, c.trade_licence, c.trade_licence_expiry, c.address, c.registered_address,
+              c.billing_address, c.owner_name, c.payment_terms, c.compliance_status AS client_compliance_status,
+              s.name AS primary_site_name
+       FROM contracts ct
+       JOIN clients c ON c.id = ct.client_id
+       LEFT JOIN sites s ON s.id = ct.primary_site_id
+       WHERE ct.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That contract was not found.');
+    const rates = await query(
+      'SELECT * FROM rate_cards WHERE contract_id = $1 ORDER BY effective_from DESC, id DESC',
+      [req.params.id],
+    );
+    const row = found.rows[0];
+    const settings = await getSettings();
+    const buffer = await buildContractPdf({
+      contract: mapContract(row),
+      client: mapClient({
+        ...row,
+        id: row.client_id,
+        compliance_status: row.client_compliance_status,
+      }),
+      company: companyFromSettings(settings),
+      rates: rates.rows.map(mapRate),
+    });
+    const download = String(req.query.download || '') === '1' || String(req.query.disposition || '') === 'attachment';
+    const filename = `${row.reference || `contract-${row.id}`}.pdf`.replace(/[^\w.-]+/g, '_');
+    sendPdf(res, buffer, { filename, download });
   });
 
   app.post('/api/contracts/:id/rates', async (req, res) => {
@@ -2299,8 +3200,8 @@ export function registerRoutes(app) {
       `INSERT INTO rate_cards (
          contract_id, trade, effective_from, effective_to,
          bill_normal, bill_ot, bill_night, bill_holiday,
-         pay_normal, pay_ot, pay_night, pay_holiday
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+         pay_normal, pay_ot, pay_night, pay_holiday, created_by
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
       [
         req.params.id,
         trade,
@@ -2314,6 +3215,7 @@ export function registerRoutes(app) {
         String(req.body.payOt || '').trim(),
         String(req.body.payNight || '').trim(),
         String(req.body.payHoliday || '').trim(),
+        req.user.id,
       ],
     );
     res.status(201).json(mapRate(created.rows[0]));
@@ -2350,30 +3252,58 @@ export function registerRoutes(app) {
     return dates;
   }
 
-  async function assertRosterAssign(req, site, workerId, workDate) {
+  async function assertRosterAssign(req, site, workerId, workDate, startTime = '08:00', endTime = '17:00') {
     if (!workerId) return { warnings: [] };
     const found = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
     if (!found.rowCount) throw new HttpError(400, 'That worker was not found.');
     const [worker] = await attachSteps([mapWorker(found.rows[0])]);
+    const warnings = [];
     const ready = readinessOf(worker);
-    if (ready.status === 'blocked') throw new HttpError(400, ready.reasons[0] || 'This worker is blocked.');
+    if (ready.status === 'blocked') {
+      warnings.push(...(ready.reasons.length ? ready.reasons : ['Worker has incomplete onboarding or documents.']));
+    }
     const skip = new Set(hireTypes[worker.hireType]?.skipExpiry || []);
     const imm = worker.immigration || {};
-    if (!skip.has('visa') && imm.visaExpiry && imm.visaExpiry < workDate) throw new HttpError(400, 'Visa does not cover this shift date.');
-    if (!skip.has('eid') && imm.eidExpiry && imm.eidExpiry < workDate) throw new HttpError(400, 'Emirates ID does not cover this shift date.');
-    if (!skip.has('permit') && imm.permitExpiry && imm.permitExpiry < workDate) throw new HttpError(400, 'Work permit does not cover this shift date.');
+    if (!skip.has('visa') && imm.visaExpiry && imm.visaExpiry < workDate) warnings.push('Visa does not cover this shift date.');
+    if (!skip.has('eid') && imm.eidExpiry && imm.eidExpiry < workDate) warnings.push('Emirates ID does not cover this shift date.');
+    if (!skip.has('permit') && imm.permitExpiry && imm.permitExpiry < workDate) warnings.push('Work permit does not cover this shift date.');
     if (worker.identity.relationship === 'supplied' && site.internal) {
       throw new HttpError(400, 'A supplied worker is rostered to a client site.');
     }
     if (site.clientStatus === 'credit_stop' && req.user.role !== 'administrator') {
       throw new HttpError(400, 'This client is on credit stop.');
     }
-    const warnings = [];
-    const sameDay = await query(
-      `SELECT COUNT(*)::int AS count FROM roster_shifts WHERE worker_id = $1 AND work_date = $2`,
+    const settings = await getSettings();
+    if ((site.indoorOutdoor || site.indoor_outdoor) === 'outdoor' && isSummerMidday(workDate, startTime, endTime, settings)) {
+      throw new HttpError(400, 'Outdoor shifts are blocked in the summer midday window.');
+    }
+    const leaveHit = await query(
+      `SELECT id FROM leave_requests
+       WHERE worker_id = $1 AND status = 'approved' AND start_date <= $2 AND end_date >= $2`,
       [workerId, workDate],
     );
-    if (sameDay.rows[0].count) warnings.push('This worker already has a shift on that day.');
+    if (leaveHit.rowCount) throw new HttpError(400, 'This worker has approved leave on that date.');
+    const sameDay = await query(
+      `SELECT start_time, end_time FROM roster_shifts WHERE worker_id = $1 AND work_date = $2`,
+      [workerId, workDate],
+    );
+    if (sameDay.rowCount) warnings.push('This worker already has a shift on that day.');
+    const dayHours = sameDay.rows.reduce((sum, row) => sum + shiftHours(row.start_time, row.end_time), 0) + shiftHours(startTime, endTime);
+    if (dayHours > Number(settings.dayFlagHours || 10)) warnings.push('Day would exceed 10 hours.');
+    const ot = Math.max(0, dayHours - Number(settings.standardDayHours || 8));
+    if (ot > Number(settings.otFlagHours || 2)) warnings.push('Day would exceed 2 overtime hours.');
+    if (String(worker.contract?.workModel || '').includes('part') && Number(worker.contract?.hoursWeek || 0) > 0) {
+      const weekStart = mondayOf(workDate);
+      const dates = weekDates(weekStart);
+      const weekShifts = await query(
+        `SELECT start_time, end_time FROM roster_shifts WHERE worker_id = $1 AND work_date = ANY($2::text[])`,
+        [workerId, dates],
+      );
+      const weekHours = weekShifts.rows.reduce((sum, row) => sum + shiftHours(row.start_time, row.end_time), 0) + shiftHours(startTime, endTime);
+      if (weekHours > Number(worker.contract.hoursWeek)) {
+        warnings.push('Part-time contracted weekly hours would be exceeded.');
+      }
+    }
     return { worker, warnings };
   }
 
@@ -2439,9 +3369,9 @@ export function registerRoutes(app) {
     const site = { ...mapSite(siteFound.rows[0]), internal: Boolean(siteFound.rows[0].internal) };
     if (isScoped(req.user) && !siteAllowed(site.name, req.user.sites)) throw new HttpError(403, 'You cannot roster this site.');
     const workerId = req.body.workerId ? Number(req.body.workerId) : null;
-    const check = await assertRosterAssign(req, site, workerId, workDate);
     const startTime = String(req.body.startTime || '08:00');
     const endTime = String(req.body.endTime || '17:00');
+    const check = await assertRosterAssign(req, site, workerId, workDate, startTime, endTime);
     const created = await query(
       `INSERT INTO roster_shifts (site_id, work_date, start_time, end_time, worker_id, notes, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
@@ -2493,9 +3423,9 @@ export function registerRoutes(app) {
     const workerId = req.body.workerId !== undefined
       ? (req.body.workerId ? Number(req.body.workerId) : null)
       : row.worker_id;
-    const check = await assertRosterAssign(req, site, workerId, workDate);
     const startTime = req.body.startTime !== undefined ? String(req.body.startTime) : row.start_time;
     const endTime = req.body.endTime !== undefined ? String(req.body.endTime) : row.end_time;
+    const check = await assertRosterAssign(req, site, workerId, workDate, startTime, endTime);
     await query(
       `UPDATE roster_shifts SET work_date=$2, start_time=$3, end_time=$4, worker_id=$5, notes=$6 WHERE id=$1`,
       [
@@ -2638,6 +3568,7 @@ export function registerRoutes(app) {
   app.get('/api/attendance', async (req, res) => {
     requirePortal(req.user);
     if (!req.user.caps.attendance) throw new HttpError(403, 'You do not have access to this screen.');
+    await autoCloseStaleSignIns();
     const date = String(req.query.date || dubaiDate());
     const params = [date];
     let where = 'WHERE p.work_date = $1';
@@ -2659,6 +3590,123 @@ export function registerRoutes(app) {
       punches: rows,
       sites: isScoped(req.user) ? sites.filter((site) => siteAllowed(site.name, req.user.sites)) : sites,
       exceptions: rows.filter((row) => row.exception && row.status === 'pending').length,
+    });
+  });
+
+  app.get('/api/attendance/calendar', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.attendance) throw new HttpError(403, 'You do not have access to this screen.');
+    await autoCloseStaleSignIns();
+    const raw = String(req.query.month || '').trim();
+    const now = new Date();
+    const month = /^\d{4}-\d{2}$/.test(raw)
+      ? raw
+      : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [year, mon] = month.split('-').map(Number);
+    const daysInMonth = new Date(year, mon, 0).getDate();
+    const from = `${month}-01`;
+    const to = `${month}-${String(daysInMonth).padStart(2, '0')}`;
+    const siteId = req.query.siteId ? Number(req.query.siteId) : null;
+
+    const workersResult = await query(
+      `SELECT id, name, identity->>'relationship' AS relationship FROM workers ORDER BY name`,
+    );
+    let workers = workersResult.rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      relationship: row.relationship || '',
+    }));
+
+    const punchParams = [from, to];
+    let punchSite = '';
+    if (siteId) {
+      punchParams.push(siteId);
+      punchSite = ` AND site_id = $${punchParams.length}`;
+    }
+    const punches = await query(
+      `SELECT worker_id, work_date FROM punches
+       WHERE work_date >= $1 AND work_date <= $2
+         AND kind = 'in' AND status = 'accepted'${punchSite}`,
+      punchParams,
+    );
+    const lineParams = [from, to];
+    let lineSite = '';
+    if (siteId) {
+      lineParams.push(siteId);
+      lineSite = ` AND site_id = $${lineParams.length}`;
+    }
+    const lines = await query(
+      `SELECT worker_id, work_date FROM timesheet_lines
+       WHERE work_date >= $1 AND work_date <= $2
+         AND status IN ('approved', 'locked', 'draft')${lineSite}`,
+      lineParams,
+    );
+    const rosterParams = [from, to];
+    let rosterSite = '';
+    if (siteId) {
+      rosterParams.push(siteId);
+      rosterSite = ` AND site_id = $${rosterParams.length}`;
+    }
+    const roster = await query(
+      `SELECT worker_id, work_date FROM roster_shifts
+       WHERE work_date >= $1 AND work_date <= $2
+         AND worker_id IS NOT NULL${rosterSite}`,
+      rosterParams,
+    );
+
+    const presentByWorker = new Map();
+    const rosteredByWorker = new Map();
+    function addMark(map, workerId, date) {
+      if (!map.has(workerId)) map.set(workerId, new Set());
+      map.get(workerId).add(date);
+    }
+    for (const row of punches.rows) addMark(presentByWorker, row.worker_id, row.work_date);
+    for (const row of lines.rows) addMark(presentByWorker, row.worker_id, row.work_date);
+    for (const row of roster.rows) addMark(rosteredByWorker, row.worker_id, row.work_date);
+
+    const dates = [];
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      dates.push(`${month}-${String(day).padStart(2, '0')}`);
+    }
+
+    const sites = (await query(
+      `SELECT s.*, c.legal_name FROM sites s JOIN clients c ON c.id = s.client_id ORDER BY c.legal_name, s.name`,
+    )).rows.map(mapSite);
+
+    const filteredSites = isScoped(req.user)
+      ? sites.filter((site) => siteAllowed(site.name, req.user.sites))
+      : sites;
+
+    workers = workers.map((worker) => {
+      const present = presentByWorker.get(worker.id) || new Set();
+      const rostered = rosteredByWorker.get(worker.id) || new Set();
+      const marks = {};
+      let presentCount = 0;
+      let absentCount = 0;
+      for (const date of dates) {
+        let mark = '';
+        if (present.has(date)) {
+          mark = 'P';
+          presentCount += 1;
+        } else if (rostered.has(date)) {
+          mark = 'A';
+          absentCount += 1;
+        }
+        marks[date] = mark;
+      }
+      return { ...worker, marks, presentCount, absentCount };
+    });
+
+    res.json({
+      month,
+      dates,
+      workers,
+      sites: filteredSites,
+      summary: {
+        workers: workers.length,
+        presentDays: workers.reduce((sum, w) => sum + w.presentCount, 0),
+        absentDays: workers.reduce((sum, w) => sum + w.absentCount, 0),
+      },
     });
   });
 
@@ -2770,9 +3818,6 @@ export function registerRoutes(app) {
     if (isScoped(req.user) && !siteAllowed(row.site_name, req.user.sites)) throw new HttpError(403, 'You cannot approve this timesheet.');
     if (row.status !== 'draft') throw new HttpError(400, 'Only draft lines can be approved.');
     if (!row.pay_rate || !row.bill_rate) throw new HttpError(400, 'Add a rate card before approving.');
-    const workerFound = await query('SELECT * FROM workers WHERE id = $1', [row.worker_id]);
-    const [worker] = await attachSteps([mapWorker(workerFound.rows[0])]);
-    if (readinessOf(worker).status === 'blocked') throw new HttpError(400, 'A blocked worker cannot be approved.');
     await query(`UPDATE timesheet_lines SET status = 'approved' WHERE id = $1`, [row.id]);
     const full = await query(`${timesheetSql('WHERE t.id = $1')}`, [row.id]);
     res.json(mapTimesheet(full.rows[0]));
@@ -2786,8 +3831,36 @@ export function registerRoutes(app) {
     const row = found.rows[0];
     if (row.status !== 'approved') throw new HttpError(400, 'Approve the line before locking it.');
     await query(`UPDATE timesheet_lines SET status = 'locked' WHERE id = $1`, [row.id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'timesheet.lock', entityType: 'timesheet_line', entityId: row.id, after: { status: 'locked' },
+    });
     const full = await query(`${timesheetSql('WHERE t.id = $1')}`, [row.id]);
     res.json(mapTimesheet(full.rows[0]));
+  });
+
+  app.post('/api/timesheets/:id/adjust', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.timesheetLock) throw new HttpError(403, 'You cannot adjust locked timesheets.');
+    const found = await query(`${timesheetSql('WHERE t.id = $1')}`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That timesheet was not found.');
+    const row = found.rows[0];
+    if (row.status !== 'locked') throw new HttpError(400, 'Only locked lines get an adjustment in the next period.');
+    const reason = String(req.body.reason || '').trim();
+    if (!reason) throw new HttpError(400, 'Enter an adjustment reason.');
+    const created = await query(
+      `INSERT INTO timesheet_lines (
+         worker_id, site_id, client_id, contract_id, work_date, normal_hours, ot_hours,
+         pay_rate, bill_rate, status, warnings, hour_type, adjustment_of, adjustment_reason
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft','[]'::jsonb,$10,$11,$12) RETURNING id`,
+      [
+        row.worker_id, row.site_id, row.client_id, row.contract_id,
+        String(req.body.workDate || dubaiDate()).trim(),
+        Number(req.body.normalHours || 0), Number(req.body.otHours || 0),
+        row.pay_rate, row.bill_rate, row.hour_type || 'normal', row.id, reason,
+      ],
+    );
+    const full = await query(`${timesheetSql('WHERE t.id = $1')}`, [created.rows[0].id]);
+    res.status(201).json(mapTimesheet(full.rows[0]));
   });
 
   app.get('/api/me/timesheets', async (req, res) => {
@@ -2854,6 +3927,10 @@ export function registerRoutes(app) {
 
   app.get('/api/me/clock', async (req, res) => {
     const worker = await ownWorker(req.user);
+    // Skip auto-close on every home/dashboard poll — only when actively punching or explicitly requested.
+    if (String(req.query.closeStale || '') === '1') {
+      await autoCloseStaleSignIns(worker.id);
+    }
     const today = dubaiDate();
     const shifts = await query(
       `SELECT r.*, s.name AS site_name, s.lat, s.lng, s.radius_m, s.outside_fence, c.legal_name AS client_name
@@ -2907,7 +3984,30 @@ export function registerRoutes(app) {
       [worker.id, today],
     );
     const mapped = punches.rows.map(mapPunch);
-    const signedInOnceToday = mapped.some((row) => row.kind === 'in' && row.status === 'accepted');
+    // If already signed in but roster/placement list is empty, still expose the punch site for sign-out.
+    if (!sites.length) {
+      const openIn = mapped.find((row) => row.kind === 'in' && row.status === 'accepted'
+        && !mapped.some((out) => out.kind === 'out' && out.status === 'accepted'
+          && new Date(out.punchedAt) > new Date(row.punchedAt)));
+      if (openIn?.siteId) {
+        sites = [{
+          siteId: openIn.siteId,
+          siteName: openIn.siteName || 'Signed-in site',
+          clientName: openIn.clientName || '',
+          shiftId: openIn.rosterShiftId || null,
+          startTime: '',
+          endTime: '',
+          lat: null,
+          lng: null,
+          radiusM: 150,
+          outsideFence: 'flag',
+        }];
+      }
+    }
+    const signedInOnceToday = mapped.some((row) => row.kind === 'in' && (row.status === 'accepted' || row.status === 'pending'));
+    const pendingSignIn = mapped.find((row) => row.kind === 'in' && row.status === 'pending') || null;
+    const settings = await getSettings();
+    const signInByTime = activeSignInDeadline(settings, today);
     res.json({
       today,
       privacyAccepted: Boolean(worker.privacyAcceptedAt),
@@ -2915,6 +4015,10 @@ export function registerRoutes(app) {
       hasClockPin: Boolean(worker.clockPinHash),
       signedInOnceToday,
       canSignIn: !signedInOnceToday,
+      pendingSignIn,
+      signInByTime: signInByTime || '',
+      signInRuleFrom: settings.signInRuleFrom || '',
+      signInRuleTo: settings.signInRuleTo || '',
       sites,
       punches: mapped,
     });
@@ -2953,10 +4057,12 @@ export function registerRoutes(app) {
 
   app.post('/api/me/clock', async (req, res) => {
     const worker = await ownWorker(req.user);
+    await autoCloseStaleSignIns(worker.id);
     if (!worker.privacyAcceptedAt) throw new HttpError(400, 'Accept the privacy notice before clocking.');
     const siteId = Number(req.body.siteId);
     const kind = req.body.kind === 'out' ? 'out' : 'in';
-    const source = req.body.source === 'pin' ? 'pin' : 'phone';
+    const rawSource = String(req.body.source || 'phone');
+    const source = rawSource === 'pin' || rawSource === 'tablet' ? rawSource : 'phone';
     const quickOut = Boolean(req.body.quickOut) && kind === 'out';
     if (!siteId) throw new HttpError(400, 'Choose a site.');
     const site = await loadSiteRow(siteId);
@@ -2969,8 +4075,9 @@ export function registerRoutes(app) {
     if (lat == null || lng == null || Number.isNaN(lat) || Number.isNaN(lng)) {
       throw new HttpError(400, 'Location is required to clock in or out.');
     }
+    const deviceFingerprint = String(req.body.deviceFingerprint || '').trim().slice(0, 120);
     let pinOk = false;
-    if (source === 'pin') {
+    if (source === 'pin' || (source === 'tablet' && req.body.pin)) {
       if (!worker.clockPinHash) throw new HttpError(400, 'No clock PIN is set. Ask HR.');
       pinOk = await checkPassword(String(req.body.pin || ''), worker.clockPinHash);
     }
@@ -2978,7 +4085,7 @@ export function registerRoutes(app) {
     if (kind === 'in') {
       const alreadyIn = await query(
         `SELECT id FROM punches
-         WHERE worker_id = $1 AND work_date = $2 AND kind = 'in' AND status = 'accepted'
+         WHERE worker_id = $1 AND work_date = $2 AND kind = 'in' AND status IN ('accepted', 'pending')
          LIMIT 1`,
         [worker.id, workDate],
       );
@@ -3000,6 +4107,7 @@ export function registerRoutes(app) {
       );
       if (!open.rowCount) throw new HttpError(400, 'You are not signed in yet.');
     }
+    const evalSource = quickOut ? 'phone' : (source === 'tablet' && pinOk ? 'pin' : source === 'tablet' ? 'phone' : source);
     const verdict = evaluatePunch({
       site,
       lat,
@@ -3007,27 +4115,88 @@ export function registerRoutes(app) {
       accuracyM,
       faceDescriptor: Array.isArray(req.body.descriptor) ? req.body.descriptor.map(Number) : null,
       storedDescriptor: Array.isArray(worker.faceDescriptor) ? worker.faceDescriptor : null,
-      source: quickOut ? 'phone' : source,
+      source: evalSource,
       pinOk,
       quickOut,
     });
     if (verdict.refuse) throw new HttpError(400, verdict.message);
+
+    const flags = [];
+    if (accuracyM != null && accuracyM > 80 && accuracyM <= 300) flags.push('weak_gps');
+    if (accuracyM != null && accuracyM < 3) flags.push('gps_too_precise');
+    const registered = String(worker.registeredDevice || '').trim();
+    if (registered && deviceFingerprint && registered !== deviceFingerprint) {
+      flags.push('device_mismatch');
+    }
+    if (!registered && deviceFingerprint && source !== 'tablet') {
+      // First phone punch can register quietly for future checks.
+      await query('UPDATE workers SET registered_device = $2 WHERE id = $1 AND registered_device = \'\'', [
+        worker.id, deviceFingerprint,
+      ]);
+    }
+    let exception = verdict.exception;
+    let exceptionReason = verdict.exceptionReason || '';
+    let status = verdict.status;
+    if (kind === 'in' && status === 'accepted') {
+      const settings = await getSettings();
+      const late = isLateSignIn(settings, workDate);
+      if (late.late) {
+        exception = true;
+        status = 'pending';
+        exceptionReason = [exceptionReason, `Late sign-in after ${late.deadline} (Dubai)`].filter(Boolean).join(' · ');
+        flags.push('late_sign_in');
+      }
+    }
+    const reviewFlag = flags.join(',');
+    if (reviewFlag && status === 'accepted') {
+      exception = true;
+      status = 'pending';
+      exceptionReason = [exceptionReason, `Review: ${reviewFlag}`].filter(Boolean).join(' · ');
+    }
+
     const photoPath = await savePunchPhoto(req.body.photo);
     const shiftId = req.body.shiftId ? Number(req.body.shiftId) : null;
+    const punchSource = source === 'tablet' ? 'tablet' : source;
     const created = await query(
       `INSERT INTO punches (
          worker_id, site_id, roster_shift_id, punched_at, kind, source, face_result, face_score, photo_path,
-         lat, lng, accuracy_m, inside_geofence, exception, exception_reason, status, work_date
-       ) VALUES ($1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+         lat, lng, accuracy_m, inside_geofence, exception, exception_reason, status, work_date,
+         review_flag, device_fingerprint
+       ) VALUES ($1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
       [
-        worker.id, siteId, shiftId, kind, source, verdict.faceResult, verdict.faceScore, photoPath,
-        lat, lng, accuracyM, verdict.insideGeofence, verdict.exception, verdict.exceptionReason,
-        verdict.status, workDate,
+        worker.id, siteId, shiftId, kind, punchSource, verdict.faceResult, verdict.faceScore, photoPath,
+        lat, lng, accuracyM, verdict.insideGeofence, exception, exceptionReason,
+        status, workDate, reviewFlag, deviceFingerprint,
       ],
     );
-    if (verdict.status === 'accepted') await rebuildTimesheetLine(worker.id, siteId, workDate);
+    if (status === 'accepted') await rebuildTimesheetLine(worker.id, siteId, workDate);
     const full = await query(`${punchSql('WHERE p.id = $1')}`, [created.rows[0].id]);
     res.status(201).json(mapPunch(full.rows[0]));
+  });
+
+  app.post('/api/attendance/selfie-purge', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.attendance && !req.user.caps.staffManage) {
+      throw new HttpError(403, 'You cannot purge attendance selfies.');
+    }
+    const settings = await getSettings();
+    const days = Number(settings.selfieRetentionDays || 90);
+    const cut = new Date(Date.now() - days * 86400000);
+    const old = await query(
+      `SELECT id, photo_path FROM punches
+       WHERE photo_path <> '' AND punched_at < $1`,
+      [cut.toISOString()],
+    );
+    let removed = 0;
+    for (const row of old.rows) {
+      const file = path.resolve(uploadDir, path.basename(row.photo_path));
+      if (file.startsWith(`${uploadDir}${path.sep}`) && fs.existsSync(file)) {
+        fs.unlinkSync(file);
+        removed += 1;
+      }
+      await query(`UPDATE punches SET photo_path = '' WHERE id = $1`, [row.id]);
+    }
+    res.json({ scanned: old.rowCount, removedFiles: removed, retentionDays: days });
   });
 
   app.get('/api/notifications', async (req, res) => {
@@ -3330,6 +4499,260 @@ export function registerRoutes(app) {
     );
     if (!found.rowCount) throw new HttpError(404, 'That pay receipt was not found.');
     res.json(publicPayslip(found.rows[0]));
+  });
+
+  app.post('/api/attendance/crew-punch', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.attendance) throw new HttpError(403, 'You cannot enter crew punches.');
+    const siteId = Number(req.body.siteId);
+    const workerIds = Array.isArray(req.body.workerIds) ? req.body.workerIds.map(Number).filter(Boolean) : [];
+    const kind = req.body.kind === 'out' ? 'out' : 'in';
+    if (!siteId || !workerIds.length) throw new HttpError(400, 'Choose a site and at least one worker.');
+    const workDate = dubaiDate();
+    const created = [];
+    for (const workerId of workerIds) {
+      const punch = await query(
+        `INSERT INTO punches (
+           worker_id, site_id, punched_at, kind, source, face_result, exception, exception_reason, status, work_date
+         ) VALUES ($1,$2,now(),$3,'supervisor','crew',true,'Supervisor crew clock','accepted',$4) RETURNING id`,
+        [workerId, siteId, kind, workDate],
+      );
+      await rebuildTimesheetLine(workerId, siteId, workDate);
+      created.push(punch.rows[0].id);
+    }
+    res.status(201).json({ punchIds: created, count: created.length });
+  });
+
+  app.patch('/api/workers/:id/device', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditIdentity) throw new HttpError(403, 'You cannot change the registered phone.');
+    const worker = await findWorker(req.user, req.params.id);
+    const device = String(req.body.device || '').trim();
+    await query('UPDATE workers SET registered_device = $2 WHERE id = $1', [worker.id, device]);
+    await writeAudit({
+      actorId: req.user.id, action: 'worker.device', entityType: 'worker', entityId: worker.id, after: { device },
+    });
+    res.json(await project(mapWorker((await query('SELECT * FROM workers WHERE id = $1', [worker.id])).rows[0]), req.user));
+  });
+
+  app.post('/api/staff/client-login', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.staffManage) throw new HttpError(403, 'Only an administrator can create client logins.');
+    const clientId = Number(req.body.clientId);
+    const email = emailOf(req.body.email);
+    const name = String(req.body.name || '').trim();
+    if (!clientId || !name) throw new HttpError(400, 'Choose a client and enter a name.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address.');
+    if (String(req.body.password || '').length < 8) throw new HttpError(400, 'Use a password of at least 8 characters.');
+    const client = await query('SELECT id FROM clients WHERE id = $1', [clientId]);
+    if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
+    const duplicate = await query('SELECT id FROM users WHERE lower(email) = $1', [email]);
+    if (duplicate.rowCount) throw new HttpError(409, 'That email is already registered.');
+    await query(
+      `INSERT INTO users (email, password_hash, name, role, role_label, caps, sites, client_id)
+       VALUES ($1,$2,$3,'client','Client', $4::jsonb, '[]', $5)`,
+      [email, await hashPassword(req.body.password), name, JSON.stringify({ portal: false, me: false }), clientId],
+    );
+    res.status(201).json({ ok: true, email, clientId });
+  });
+
+  // Expiry digest into notifications (HR/PRO) when stats are opened
+  app.post('/api/expiry-alerts/run', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerRead) throw new HttpError(403, 'You cannot run expiry alerts.');
+    const workers = await visibleWorkerRows(req.user);
+    let sent = 0;
+    for (const worker of workers) {
+      const vault = documentVault(worker, await documentsOf(worker.id));
+      for (const doc of vault) {
+        if (!doc.band || doc.band === '') continue;
+        if (!['expired', '7', '30', '60', '90'].includes(String(doc.band))) continue;
+        await notifyOfficeCap('requestManage', {
+          title: `Document ${doc.band === 'expired' ? 'expired' : `due in ${doc.band} days`}`,
+          body: `${worker.name}: ${doc.label} ${doc.date || ''}`.trim(),
+          link: `/hr/workers/${worker.id}`,
+          kind: 'expiry',
+        });
+        await notifyWorkerUsers(worker.id, {
+          title: `Document reminder`,
+          body: `${doc.label} ${doc.band === 'expired' ? 'has expired' : `is due within ${doc.band} days`}.`,
+          link: '/me/documents',
+          kind: 'expiry',
+        });
+        sent += 1;
+      }
+    }
+    res.json({ sent });
+  });
+
+  app.get('/api/reports/attendance', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.attendance && !req.user.caps.roster && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot open attendance reports.');
+    }
+    const grain = ['daily', 'monthly', 'yearly'].includes(String(req.query.grain))
+      ? String(req.query.grain)
+      : 'daily';
+    const today = dubaiDate();
+    let from = String(req.query.from || '').trim();
+    let to = String(req.query.to || '').trim();
+    if (!from || !to) {
+      if (grain === 'yearly') {
+        from = `${today.slice(0, 4)}-01-01`;
+        to = `${today.slice(0, 4)}-12-31`;
+      } else if (grain === 'monthly') {
+        from = `${today.slice(0, 7)}-01`;
+        to = today;
+      } else {
+        const d = new Date(`${today}T12:00:00`);
+        d.setDate(d.getDate() - 13);
+        from = d.toISOString().slice(0, 10);
+        to = today;
+      }
+    }
+    const params = [from, to];
+    let filter = 't.work_date >= $1 AND t.work_date <= $2';
+    if (req.query.workerId) {
+      params.push(Number(req.query.workerId));
+      filter += ` AND t.worker_id = $${params.length}`;
+    }
+    if (req.query.siteId) {
+      params.push(Number(req.query.siteId));
+      filter += ` AND t.site_id = $${params.length}`;
+    }
+    const bucket = grain === 'yearly'
+      ? `substring(t.work_date from 1 for 4)`
+      : grain === 'monthly'
+        ? `substring(t.work_date from 1 for 7)`
+        : `t.work_date`;
+    const result = await query(
+      `SELECT ${bucket} AS period,
+              t.worker_id,
+              w.name AS worker_name,
+              t.site_id,
+              s.name AS site_name,
+              c.legal_name AS client_name,
+              COUNT(*)::int AS days,
+              COALESCE(SUM(t.normal_hours),0)::float AS normal_hours,
+              COALESCE(SUM(t.ot_hours),0)::float AS ot_hours,
+              COALESCE(SUM(t.normal_hours + t.ot_hours),0)::float AS total_hours
+       FROM timesheet_lines t
+       JOIN workers w ON w.id = t.worker_id
+       JOIN sites s ON s.id = t.site_id
+       LEFT JOIN clients c ON c.id = t.client_id
+       WHERE ${filter}
+       GROUP BY period, t.worker_id, w.name, t.site_id, s.name, c.legal_name
+       ORDER BY period DESC, w.name, s.name`,
+      params,
+    );
+    let rows = result.rows.map((row) => ({
+      period: row.period,
+      workerId: row.worker_id,
+      workerName: row.worker_name,
+      siteId: row.site_id,
+      siteName: row.site_name,
+      clientName: row.client_name || '',
+      days: row.days,
+      normalHours: Number(row.normal_hours || 0).toFixed(2),
+      otHours: Number(row.ot_hours || 0).toFixed(2),
+      totalHours: Number(row.total_hours || 0).toFixed(2),
+    }));
+    if (isScoped(req.user)) {
+      rows = rows.filter((row) => siteAllowed(row.siteName, req.user.sites));
+    }
+
+    if (String(req.query.format || '') === 'csv') {
+      const header = ['period', 'worker', 'client', 'site', 'days', 'normal_hours', 'ot_hours', 'total_hours'];
+      const lines = [header.join(',')];
+      for (const row of rows) {
+        lines.push([
+          row.period,
+          `"${String(row.workerName).replace(/"/g, '""')}"`,
+          `"${String(row.clientName).replace(/"/g, '""')}"`,
+          `"${String(row.siteName).replace(/"/g, '""')}"`,
+          row.days,
+          row.normalHours,
+          row.otHours,
+          row.totalHours,
+        ].join(','));
+      }
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="attendance-${grain}-${from}-to-${to}.csv"`);
+      return res.send(lines.join('\n'));
+    }
+
+    res.json({
+      grain,
+      from,
+      to,
+      rows,
+      totals: {
+        days: rows.reduce((sum, row) => sum + row.days, 0),
+        totalHours: rows.reduce((sum, row) => sum + Number(row.totalHours), 0).toFixed(2),
+      },
+    });
+  });
+
+  app.get('/api/announcements', async (req, res) => {
+    if (!req.user) throw new HttpError(401, 'Sign in required.');
+    const today = dubaiDate();
+    if (req.user.caps.requestManage || req.user.caps.staffManage) {
+      const result = await query(`SELECT * FROM announcements ORDER BY created_at DESC, id DESC`);
+      return res.json({ announcements: result.rows.map(publicAnnouncement) });
+    }
+    requireWorker(req.user);
+    const result = await query(
+      `SELECT * FROM announcements
+       WHERE (expires_at = '' OR expires_at >= $1)
+       ORDER BY created_at DESC, id DESC`,
+      [today],
+    );
+    res.json({ announcements: result.rows.map(publicAnnouncement) });
+  });
+
+  app.post('/api/announcements', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage && !req.user.caps.staffManage) {
+      throw new HttpError(403, 'You cannot publish announcements.');
+    }
+    const title = String(req.body.title || '').trim();
+    if (!title) throw new HttpError(400, 'Enter a title.');
+    const body = String(req.body.body || '').trim();
+    const expiresAt = String(req.body.expiresAt || '').trim();
+    const created = await query(
+      `INSERT INTO announcements (title, body, audience, created_by, expires_at)
+       VALUES ($1, $2, 'all', $3, $4) RETURNING *`,
+      [title, body, req.user.id, expiresAt],
+    );
+    await notifyAllWorkers({
+      title: 'New announcement',
+      body: title,
+      link: '/me/announcements',
+      kind: 'announcement',
+    });
+    res.status(201).json(publicAnnouncement(created.rows[0]));
+  });
+
+  app.delete('/api/announcements/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage && !req.user.caps.staffManage) {
+      throw new HttpError(403, 'You cannot delete announcements.');
+    }
+    const removed = await query('DELETE FROM announcements WHERE id = $1', [req.params.id]);
+    if (!removed.rowCount) throw new HttpError(404, 'That announcement was not found.');
+    res.json({ ok: true });
+  });
+
+  registerMoneyRoutes(app, {
+    HttpError,
+    requirePortal,
+    requireWorker,
+    ownWorker,
+    mapWorker,
+    visibleWorkerRows,
+    readinessOf,
+    isScoped,
+    siteAllowed,
   });
 
   app.use('/api', (_req, res) => {

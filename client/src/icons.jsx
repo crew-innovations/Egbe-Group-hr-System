@@ -21,6 +21,7 @@ function Paths({ name }) {
   if (name === 'reopen') return <><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /></>;
   if (name === 'menu') return <><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h10" /></>;
   if (name === 'signout') return <><path d="M9 6H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h4" /><path d="M14 16l4-4-4-4" /><path d="M8 12h10" /></>;
+  if (name === 'bell') return <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>;
   return null;
 }
 

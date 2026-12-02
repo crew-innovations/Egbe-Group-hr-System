@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { PageSkeleton } from './Skeleton';
 
 function todayIso() {
   const now = new Date();
@@ -45,7 +46,7 @@ export function MeTimesheets() {
   }
 
   if (error && !hours) return <p className="page banner banner-bad">{error}</p>;
-  if (!hours || !schedule) return <p className="page">Opening your timetable…</p>;
+  if (!hours || !schedule) return <PageSkeleton />;
 
   return (
     <section className="page">
@@ -95,7 +96,7 @@ export function MeTimesheets() {
 
       <div className="panel form-card">
         <h2>Timetable</h2>
-        {schedule.shifts.length === 0 ? <p>No shifts in this {range}.</p> : (
+        {schedule.shifts.length === 0 ? <div className="empty-card">No shifts in this {range}.</div> : (
           <div className="table-wrap">
             <table>
               <thead>
@@ -119,7 +120,7 @@ export function MeTimesheets() {
       <div className="panel form-card">
         <h2>Hours</h2>
         <p className="lede">Total: {hours.hours} hours</p>
-        {hours.timesheets.length === 0 ? <p>No hours recorded in this {range} yet.</p> : (
+        {hours.timesheets.length === 0 ? <div className="empty-card">No hours recorded in this {range} yet.</div> : (
           <div className="table-wrap">
             <table>
               <thead>

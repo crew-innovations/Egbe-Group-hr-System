@@ -1,41 +1,93 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { ListShell } from '../components/ListShell';
+import { PageSkeleton } from './Skeleton';
+
+function shiftMonth(month, delta) {
+  const [year, mon] = month.split('-').map(Number);
+  const date = new Date(year, mon - 1 + delta, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function monthLabel(month) {
+  const [year, mon] = month.split('-').map(Number);
+  return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date(year, mon - 1, 1));
+}
+
+function dayNum(date) {
+  return Number(String(date).slice(-2));
+}
 
 export function Attendance() {
   const { user } = useAuth();
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [siteId, setSiteId] = useState('');
-  const [exceptionsOnly, setExceptionsOnly] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const view = params.get('view') || 'calendar';
+  const month = params.get('month') || (() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  })();
+  const siteId = params.get('siteId') || '';
+  const search = params.get('search') || '';
+  const date = params.get('date') || new Date().toISOString().slice(0, 10);
+  const exceptionsOnly = params.get('exceptions') === '1';
+
+  const [calendar, setCalendar] = useState(null);
   const [data, setData] = useState(null);
   const [workers, setWorkers] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [office, setOffice] = useState({ workerId: '', siteId: '', kind: 'in', workDate: '' });
+  const [crew, setCrew] = useState({ siteId: '', kind: 'in', workerIds: '' });
   const [reason, setReason] = useState({});
+  const [toolsOpen, setToolsOpen] = useState(false);
 
-  function load() {
+  function setParam(key, value) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  }
+
+  useEffect(() => {
+    if (!user.caps.attendance) return;
+    if (view !== 'calendar') return;
+    setCalendar(null);
+    api.attendanceCalendar({ month, siteId })
+      .then(setCalendar)
+      .catch((err) => setError(err.message));
+  }, [user.caps.attendance, view, month, siteId]);
+
+  useEffect(() => {
+    if (!user.caps.attendance) return;
+    if (view !== 'punches') return;
     api.attendance({
       date,
       siteId,
       exceptions: exceptionsOnly ? '1' : '',
     }).then(setData).catch((err) => setError(err.message));
-  }
-
-  useEffect(() => {
-    if (!user.caps.attendance) return;
-    load();
-  }, [user.caps.attendance, date, siteId, exceptionsOnly]);
+  }, [user.caps.attendance, view, date, siteId, exceptionsOnly]);
 
   useEffect(() => {
     if (!user.caps.attendance) return;
     api.workers().then((payload) => setWorkers(payload.workers || [])).catch(() => setWorkers([]));
   }, [user.caps.attendance]);
 
+  const sites = calendar?.sites || data?.sites || [];
+
+  const visibleWorkers = useMemo(() => {
+    if (!calendar?.workers) return [];
+    const q = search.trim().toLowerCase();
+    if (!q) return calendar.workers;
+    return calendar.workers.filter((w) => w.name.toLowerCase().includes(q));
+  }, [calendar, search]);
+
   if (!user.caps.attendance) return <p className="page">You do not have access to this screen.</p>;
-  if (error && !data) return <p className="page banner banner-bad">{error}</p>;
-  if (!data) return <p className="page">Opening attendance…</p>;
+  if (view === 'calendar' && error && !calendar) return <p className="page banner banner-bad">{error}</p>;
+  if (view === 'punches' && error && !data) return <p className="page banner banner-bad">{error}</p>;
+  if (view === 'calendar' && !calendar) return <PageSkeleton />;
+  if (view === 'punches' && !data) return <PageSkeleton />;
 
   async function decide(id, decision) {
     setError('');
@@ -43,7 +95,8 @@ export function Attendance() {
     try {
       await api.decidePunch(id, { decision, reason: reason[id] || '' });
       setMessage(decision === 'accepted' ? 'Punch accepted.' : 'Punch rejected.');
-      load();
+      const next = await api.attendance({ date, siteId, exceptions: exceptionsOnly ? '1' : '' });
+      setData(next);
     } catch (err) {
       setError(err.message);
     }
@@ -62,124 +115,250 @@ export function Attendance() {
       });
       setMessage('Office punch saved.');
       setOffice({ workerId: '', siteId: office.siteId || siteId, kind: 'in', workDate: '' });
-      load();
+      if (view === 'punches') {
+        setData(await api.attendance({ date, siteId, exceptions: exceptionsOnly ? '1' : '' }));
+      } else {
+        setCalendar(await api.attendanceCalendar({ month, siteId }));
+      }
     } catch (err) {
       setError(err.message);
     }
   }
 
-  return (
-    <section className="page">
-      <p className="eyebrow">Attendance</p>
-      <h1>Today’s punches</h1>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
-      <div className="filters">
-        <label>Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
-        <label>Site
-          <select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
-            <option value="">All sites</option>
-            {(data.sites || []).map((site) => (
-              <option key={site.id} value={site.id}>{site.clientName} / {site.name}</option>
-            ))}
-          </select>
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={exceptionsOnly} onChange={(e) => setExceptionsOnly(e.target.checked)} />
-          Exceptions only ({data.exceptions})
-        </label>
-        <Link to="/hr/timesheets">Open timesheets</Link>
-      </div>
+  const summary = calendar?.summary || { workers: 0, presentDays: 0, absentDays: 0 };
 
-      <form className="panel form-card" onSubmit={enterOffice}>
-        <h2>Office punch</h2>
-        <div className="field-stack">
-          <label>Worker
-            <select required value={office.workerId} onChange={(e) => setOffice({ ...office, workerId: e.target.value })}>
-              <option value="">Choose…</option>
-              {workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}</option>)}
-            </select>
-          </label>
+  return (
+    <ListShell
+      eyebrow="Attendance"
+      title="Attendance"
+      lede="Month calendar of every worker — P present, A absent on a rostered day. Punch review stays on the Punches tab."
+      primary={<Link className="button" to="/hr/timesheets">Timesheets</Link>}
+      secondary={(
+        <button className="button button-quiet" type="button" onClick={() => setToolsOpen((v) => !v)}>
+          {toolsOpen ? 'Hide tools' : 'Office tools'}
+        </button>
+      )}
+      stats={view === 'calendar' ? [
+        { key: 'workers', label: 'Workers', value: summary.workers, tone: 'green', icon: 'W' },
+        { key: 'present', label: 'Present days', value: summary.presentDays, tone: 'gold', icon: 'P' },
+        { key: 'absent', label: 'Absent days', value: summary.absentDays, tone: 'green', icon: 'A' },
+        { key: 'exceptions', label: 'Punch exceptions', value: data?.exceptions ?? '—', to: '/hr/attendance?view=punches&exceptions=1', tone: 'green', icon: '!' },
+      ] : [
+        { key: 'punches', label: 'Punches today', value: data?.punches?.length || 0, tone: 'green', icon: 'P' },
+        { key: 'exceptions', label: 'Exceptions', value: data?.exceptions || 0, tone: 'gold', icon: '!' },
+      ]}
+      tabs={[
+        { value: 'calendar', label: 'Calendar' },
+        { value: 'punches', label: 'Punches', count: data?.exceptions },
+      ]}
+      tab={view}
+      onTab={(value) => setParam('view', value === 'calendar' ? '' : value)}
+      toolbar={(
+        <>
+          {view === 'calendar' ? (
+            <div className="cal-toolbar att-month-nav">
+              <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, -1))}>Previous</button>
+              <strong>{monthLabel(month)}</strong>
+              <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, 1))}>Next</button>
+            </div>
+          ) : (
+            <label>Date<input type="date" value={date} onChange={(e) => setParam('date', e.target.value)} /></label>
+          )}
           <label>Site
-            <select required value={office.siteId} onChange={(e) => setOffice({ ...office, siteId: e.target.value })}>
-              <option value="">Choose…</option>
-              {(data.sites || []).map((site) => (
+            <select value={siteId} onChange={(e) => setParam('siteId', e.target.value)}>
+              <option value="">All sites</option>
+              {sites.map((site) => (
                 <option key={site.id} value={site.id}>{site.clientName} / {site.name}</option>
               ))}
             </select>
           </label>
-          <label>Kind
-            <select value={office.kind} onChange={(e) => setOffice({ ...office, kind: e.target.value })}>
-              <option value="in">In</option>
-              <option value="out">Out</option>
-            </select>
-          </label>
-          <label>Work date<input type="date" value={office.workDate || date} onChange={(e) => setOffice({ ...office, workDate: e.target.value })} /></label>
-        </div>
-        <div className="form-actions">
-          <button className="button" type="submit">Save office punch</button>
-        </div>
-      </form>
-
-      {data.punches.length === 0 ? <p>No punches for this view.</p> : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Photo</th><th>Worker</th><th>Site</th><th>Kind</th>
-                <th>Date</th><th>Time</th><th>Location</th>
-                <th>Face</th><th>Fence</th><th>Status</th><th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.punches.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    {row.hasPhoto
-                      ? <img className="thumb" src={`/api/punches/${row.id}/photo`} alt="" />
-                      : '—'}
-                  </td>
-                  <td><Link to={`/hr/workers/${row.workerId}`}>{row.workerName}</Link></td>
-                  <td>{row.clientName} / {row.siteName}</td>
-                  <td>{row.kind}</td>
-                  <td>{row.workDate || '—'}</td>
-                  <td>{new Date(row.punchedAt).toLocaleTimeString()}</td>
-                  <td>
-                    {row.source === 'office'
-                      ? 'Office'
-                      : row.lat != null && row.lng != null
-                        ? `${Number(row.lat).toFixed(5)}, ${Number(row.lng).toFixed(5)}`
-                        : '—'}
-                  </td>
-                  <td><span className="pill">{row.faceResult}</span></td>
-                  <td>{row.insideGeofence == null ? '—' : row.insideGeofence ? 'Inside' : 'Outside'}</td>
-                  <td>
-                    <span className={row.status === 'rejected' ? 'pill pill-bad' : row.exception && row.status === 'pending' ? 'pill pill-wait' : 'pill'}>
-                      {row.status}{row.exception ? ' · exception' : ''}
-                    </span>
-                    {row.exceptionReason ? <div className="hint">{row.exceptionReason}</div> : null}
-                  </td>
-                  <td>
-                    {row.exception && row.status === 'pending' ? (
-                      <div className="stack">
-                        <input
-                          placeholder="Reason"
-                          value={reason[row.id] || ''}
-                          onChange={(e) => setReason({ ...reason, [row.id]: e.target.value })}
-                        />
-                        <div className="row-actions">
-                          <button className="button" type="button" onClick={() => decide(row.id, 'accepted')}>Accept</button>
-                          <button className="button button-quiet" type="button" onClick={() => decide(row.id, 'rejected')}>Reject</button>
-                        </div>
-                      </div>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          {view === 'calendar' ? (
+            <label>Search worker
+              <input value={search} placeholder="Name" onChange={(e) => setParam('search', e.target.value)} />
+            </label>
+          ) : (
+            <label className="check">
+              <input type="checkbox" checked={exceptionsOnly} onChange={(e) => setParam('exceptions', e.target.checked ? '1' : '')} />
+              Exceptions only ({data?.exceptions || 0})
+            </label>
+          )}
+        </>
       )}
-    </section>
+    >
+      {error ? <p className="banner banner-bad">{error}</p> : null}
+      {message ? <p className="banner">{message}</p> : null}
+
+      {toolsOpen ? (
+        <div className="att-tools">
+          <form className="section-card" onSubmit={async (event) => {
+            event.preventDefault();
+            setError('');
+            try {
+              const result = await api.crewPunch({
+                siteId: Number(crew.siteId),
+                kind: crew.kind,
+                workerIds: String(crew.workerIds || '').split(/[\s,]+/).map(Number).filter(Boolean),
+              });
+              setMessage(`Crew clock saved for ${result.count} worker(s).`);
+              if (view === 'calendar') setCalendar(await api.attendanceCalendar({ month, siteId }));
+              else setData(await api.attendance({ date, siteId, exceptions: exceptionsOnly ? '1' : '' }));
+            } catch (err) {
+              setError(err.message);
+            }
+          }}>
+            <h3>Supervisor crew clock</h3>
+            <p className="hint">Flagged as supervisor-entered, not a personal face match.</p>
+            <div className="grid">
+              <label>Site
+                <select required value={crew.siteId} onChange={(e) => setCrew({ ...crew, siteId: e.target.value })}>
+                  <option value="">Choose…</option>
+                  {sites.map((site) => (
+                    <option key={site.id} value={site.id}>{site.clientName} / {site.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label>Worker IDs<input required placeholder="1, 2, 3" value={crew.workerIds} onChange={(e) => setCrew({ ...crew, workerIds: e.target.value })} /></label>
+              <label>Kind
+                <select value={crew.kind} onChange={(e) => setCrew({ ...crew, kind: e.target.value })}>
+                  <option value="in">In</option>
+                  <option value="out">Out</option>
+                </select>
+              </label>
+            </div>
+            <div className="form-actions"><button className="button" type="submit">Save crew punches</button></div>
+          </form>
+
+          <form className="section-card" onSubmit={enterOffice}>
+            <h3>Office punch</h3>
+            <div className="grid">
+              <label>Worker
+                <select required value={office.workerId} onChange={(e) => setOffice({ ...office, workerId: e.target.value })}>
+                  <option value="">Choose…</option>
+                  {workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}</option>)}
+                </select>
+              </label>
+              <label>Site
+                <select required value={office.siteId} onChange={(e) => setOffice({ ...office, siteId: e.target.value })}>
+                  <option value="">Choose…</option>
+                  {sites.map((site) => (
+                    <option key={site.id} value={site.id}>{site.clientName} / {site.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label>Kind
+                <select value={office.kind} onChange={(e) => setOffice({ ...office, kind: e.target.value })}>
+                  <option value="in">In</option>
+                  <option value="out">Out</option>
+                </select>
+              </label>
+              <label>Work date<input type="date" value={office.workDate || date} onChange={(e) => setOffice({ ...office, workDate: e.target.value })} /></label>
+            </div>
+            <div className="form-actions"><button className="button" type="submit">Save office punch</button></div>
+          </form>
+        </div>
+      ) : null}
+
+      {view === 'calendar' ? (
+        visibleWorkers.length === 0 ? <div className="empty-card">No workers to show.</div> : (
+          <div className="att-matrix-wrap">
+            <table className="att-matrix">
+              <thead>
+                <tr>
+                  <th className="att-name-col">Worker</th>
+                  {calendar.dates.map((d) => (
+                    <th key={d} title={d}>{dayNum(d)}</th>
+                  ))}
+                  <th>P</th>
+                  <th>A</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleWorkers.map((worker) => (
+                  <tr key={worker.id}>
+                    <td className="att-name-col">
+                      <Link to={`/hr/workers/${worker.id}`}>{worker.name}</Link>
+                    </td>
+                    {calendar.dates.map((d) => {
+                      const mark = worker.marks?.[d] || '';
+                      return (
+                        <td key={d} className={mark === 'P' ? 'att-p' : mark === 'A' ? 'att-a' : 'att-blank'}>
+                          {mark || '·'}
+                        </td>
+                      );
+                    })}
+                    <td className="att-sum">{worker.presentCount}</td>
+                    <td className="att-sum">{worker.absentCount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="hint">P = present (accepted punch or timesheet) · A = absent on a rostered day · · = no roster</p>
+          </div>
+        )
+      ) : (
+        data.punches.length === 0 ? <div className="empty-card">No punches for this view.</div> : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Photo</th><th>Worker</th><th>Site</th><th>Kind</th>
+                  <th>Date</th><th>Time</th><th>Location</th>
+                  <th>Face</th><th>Fence</th><th>Status</th><th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.punches.map((row) => (
+                  <tr key={row.id}>
+                    <td>
+                      {row.hasPhoto
+                        ? <img className="thumb" src={`/api/punches/${row.id}/photo`} alt="" />
+                        : '—'}
+                    </td>
+                    <td><Link to={`/hr/workers/${row.workerId}`}>{row.workerName}</Link></td>
+                    <td>{row.clientName} / {row.siteName}</td>
+                    <td>{row.kind}</td>
+                    <td>{row.workDate || '—'}</td>
+                    <td>{new Date(row.punchedAt).toLocaleTimeString()}</td>
+                    <td>
+                      {row.source === 'office'
+                        ? 'Office'
+                        : row.lat != null && row.lng != null
+                          ? `${Number(row.lat).toFixed(5)}, ${Number(row.lng).toFixed(5)}`
+                          : '—'}
+                    </td>
+                    <td><span className="pill">{row.faceResult}</span></td>
+                    <td>{row.insideGeofence == null ? '—' : row.insideGeofence ? 'Inside' : 'Outside'}</td>
+                    <td>
+                      <span className={row.status === 'rejected' ? 'pill pill-bad' : row.exception && row.status === 'pending' ? 'pill pill-wait' : 'pill'}>
+                        {row.status}{row.exception ? ' · exception' : ''}
+                      </span>
+                      {row.exceptionReason ? <div className="hint">{row.exceptionReason}</div> : null}
+                      {row.reviewFlag ? <div className="hint">Flag: {row.reviewFlag}</div> : null}
+                      {row.source === 'tablet' ? <div className="hint">Source: site tablet</div> : null}
+                      {row.source === 'auto' ? <div className="hint">Source: auto sign-out (12h)</div> : null}
+                    </td>
+                    <td>
+                      {row.exception && row.status === 'pending' ? (
+                        <div className="stack">
+                          <input
+                            placeholder="Reason"
+                            value={reason[row.id] || ''}
+                            onChange={(e) => setReason({ ...reason, [row.id]: e.target.value })}
+                          />
+                          <div className="row-actions">
+                            <button className="button" type="button" onClick={() => decide(row.id, 'accepted')}>Accept</button>
+                            <button className="button button-quiet" type="button" onClick={() => decide(row.id, 'rejected')}>Reject</button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      )}
+    </ListShell>
   );
 }

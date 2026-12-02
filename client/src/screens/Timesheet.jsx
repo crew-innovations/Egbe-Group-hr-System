@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { PageSkeleton } from './Skeleton';
 
 export function Timesheet() {
   const { id } = useParams();
@@ -17,7 +18,7 @@ export function Timesheet() {
   useEffect(() => { load(); }, [id]);
 
   if (error && !row) return <p className="page banner banner-bad">{error}</p>;
-  if (!row) return <p className="page">Opening timesheet…</p>;
+  if (!row) return <PageSkeleton />;
 
   async function approve() {
     setError('');

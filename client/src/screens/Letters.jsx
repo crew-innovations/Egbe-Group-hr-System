@@ -16,6 +16,15 @@ const filters = [
   { id: 'all', label: 'All' },
 ];
 
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read that file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function Letters() {
   const { user } = useAuth();
   const [rows, setRows] = useState([]);
@@ -53,12 +62,26 @@ export function Letters() {
     }
   }
 
+  async function upload(row, file) {
+    if (!file) return;
+    setError('');
+    setMessage('');
+    try {
+      const fileData = await readFile(file);
+      await api.uploadLetterFile(row.id, { fileName: file.name, fileData });
+      setMessage(`Uploaded ${file.name}. It also appears on the worker’s Documents.`);
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function decide(row, status) {
     setError('');
     setMessage('');
     try {
       await api.decideLetter(row.id, { status, reason: reasons[row.id] || '' });
-      setMessage(status === 'approved' ? 'Marked ready. The worker can open the letter.' : 'Refused. The worker can read the reason.');
+      setMessage(status === 'approved' ? 'Marked ready. The worker can download the letter.' : 'Refused. The worker can read the reason.');
       window.dispatchEvent(new Event('egbe-queues'));
       load();
     } catch (err) {
@@ -70,7 +93,7 @@ export function Letters() {
     <section className="page">
       <p className="eyebrow">Workers</p>
       <h1>Letters</h1>
-      <p className="lede">This is not holiday leave. Workers ask here for a salary certificate, a no-objection certificate, or an experience letter. Mark it ready when the letter can be opened, or refuse it with a reason.</p>
+      <p className="lede">Workers ask for a salary certificate, NOC, or experience letter. Upload the finished document, then mark it ready — the file is saved on the worker profile too.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
       <div className="chips">
@@ -96,12 +119,38 @@ export function Letters() {
               </div>
               {row.note ? <p>{row.note}</p> : null}
               {row.reason ? <p>{row.reason}</p> : null}
+              {row.hasFile ? (
+                <p className="hint">
+                  File: {row.fileName || 'Uploaded'}
+                  {' · '}
+                  <a href={api.letterFileUrl(row.id)} target="_blank" rel="noreferrer">Download</a>
+                  {' · '}
+                  <Link to={`/hr/workers/${row.workerId}`}>Open worker profile</Link>
+                </p>
+              ) : (
+                <p className="hint">No file uploaded yet.</p>
+              )}
+              {row.status === 'pending' || row.status === 'approved' ? (
+                <div className="actions">
+                  <label>Upload letter file
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        upload(row, file);
+                      }}
+                    />
+                  </label>
+                </div>
+              ) : null}
               {row.status === 'pending' ? (
                 <div className="actions">
                   <label>Reason if refused
                     <input value={reasons[row.id] || ''} onChange={(event) => setReasons((current) => ({ ...current, [row.id]: event.target.value }))} />
                   </label>
-                  <button className="button" type="button" onClick={() => decide(row, 'approved')}>Mark ready</button>
+                  <button className="button" type="button" onClick={() => decide(row, 'approved')} disabled={!row.hasFile}>Mark ready</button>
                   <button className="button button-quiet" type="button" onClick={() => decide(row, 'refused')}>Refuse</button>
                 </div>
               ) : null}

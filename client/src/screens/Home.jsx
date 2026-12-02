@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { api } from '../api';
+import { Link, useOutletContext } from 'react-router-dom';
 import { useAuth } from '../auth';
+import { StatCard } from '../components/ListShell';
+import { PageSkeleton } from './Skeleton';
 
 function greeting() {
   const hour = new Date().getHours();
@@ -10,85 +10,188 @@ function greeting() {
   return 'Good evening';
 }
 
+function num(stats, key) {
+  if (!stats) return 0;
+  return Number(stats[key] || 0);
+}
+
 export function Home() {
   const { user } = useAuth();
-  const [stats, setStats] = useState(null);
-  const [error, setError] = useState('');
+  const { stats } = useOutletContext() || {};
   const today = new Intl.DateTimeFormat('en-GB', {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   }).format(new Date());
 
-  useEffect(() => {
-    api.stats().then(setStats).catch((err) => setError(err.message));
-  }, []);
+  if (!stats) return <PageSkeleton cards={6} rows={3} />;
 
-  const value = (key) => (stats ? stats[key] : '—');
-  const cards = [
-    { label: 'Workers', key: 'workers', hint: 'People you can open', to: '/hr/workers' },
-    { label: 'Own employees', key: 'own', hint: 'Employed by EGBE', to: '/hr/workers?relationship=own' },
-    { label: 'Supplied', key: 'supplied', hint: 'Placed with other companies', to: '/hr/workers?relationship=supplied' },
-    { label: 'Ready', key: 'ready', hint: 'Clear for a new placement', to: '/hr/workers?readiness=ready' },
-    { label: 'Blocked', key: 'blocked', hint: 'Documents, pay, or onboarding is incomplete', to: '/hr/workers?readiness=blocked' },
-    { label: 'Onboarding open', key: 'openOnboarding', hint: 'Checklists still to finish', to: '/hr/onboarding' },
-    { label: 'Expiring in 90 days', key: 'expiring', hint: 'Documents or contracts coming due', to: '/hr/workers?expiring=1' },
-    { label: 'No login', key: 'noLogin', hint: 'Workers who cannot sign in yet', to: '/hr/workers?login=missing' },
-    { label: 'Current placements', key: 'placements', hint: 'Assignments happening now', to: '/hr/workers?placement=current' },
+  const moneyWaiting = num(stats, 'pendingAdvances') + num(stats, 'pendingExpenses');
+  const todayCards = [
+    {
+      key: 'blocked',
+      label: 'Needs attention',
+      value: num(stats, 'blocked'),
+      hint: 'Incomplete docs or pay — still assignable',
+      to: '/hr/workers?readiness=blocked',
+      tone: num(stats, 'blocked') > 0 ? 'warn' : 'green',
+      icon: '!',
+    },
+    {
+      key: 'leave',
+      label: 'Leave waiting',
+      value: num(stats, 'pendingLeave'),
+      hint: 'Paid or unpaid leave to decide',
+      to: '/hr/leave',
+      tone: num(stats, 'pendingLeave') > 0 ? 'gold' : 'green',
+      icon: 'L',
+    },
+    {
+      key: 'letters',
+      label: 'Letters & requests',
+      value: num(stats, 'pendingLetters') + num(stats, 'pendingRequests'),
+      hint: 'Profile changes and letter queue',
+      to: '/hr/letters',
+      tone: (num(stats, 'pendingLetters') + num(stats, 'pendingRequests')) > 0 ? 'bad' : 'green',
+      icon: 'R',
+    },
+    {
+      key: 'exceptions',
+      label: 'Open exceptions',
+      value: num(stats, 'openExceptions'),
+      hint: 'Punches waiting for accept or reject',
+      to: '/hr/attendance',
+      tone: num(stats, 'openExceptions') > 0 ? 'warn' : 'green',
+      icon: 'A',
+    },
+  ];
+
+  const attention = [
+    { count: num(stats, 'blocked'), label: 'workers need attention', to: '/hr/workers?readiness=blocked' },
+    { count: num(stats, 'pendingLeave'), label: 'leave waiting', to: '/hr/leave' },
+    { count: num(stats, 'pendingLetters'), label: 'letters waiting', to: '/hr/letters' },
+    { count: num(stats, 'pendingRequests'), label: 'profile requests', to: '/hr/requests' },
+    { count: moneyWaiting, label: 'money waiting', to: '/hr/money' },
+    { count: num(stats, 'newCandidates'), label: 'new candidates', to: '/hr/candidates?status=new' },
+  ].filter((row) => row.count > 0);
+
+  const people = [
+    { label: 'Workers', value: num(stats, 'workers'), to: '/hr/workers' },
+    { label: 'Ready to place', value: num(stats, 'ready'), to: '/hr/workers?readiness=ready' },
+    { label: 'Needs attention', value: num(stats, 'blocked'), to: '/hr/workers?readiness=blocked', action: true },
+    { label: 'Onboarding open', value: num(stats, 'openOnboarding'), to: '/hr/onboarding' },
+    { label: 'Expiring in 90 days', value: num(stats, 'expiring'), to: '/hr/workers?expiring=1', action: num(stats, 'expiring') > 0 },
+    { label: 'No login yet', value: num(stats, 'noLogin'), to: '/hr/workers?login=missing' },
   ];
   if (user.caps.candidateRead) {
-    cards.push(
-      { label: 'Open vacancies', key: 'openVacancies', hint: 'Jobs still accepting applications', to: '/hr/vacancies' },
-      { label: 'New candidates', key: 'newCandidates', hint: 'Applications waiting to be read', to: '/hr/candidates?status=new' },
+    people.push(
+      { label: 'New candidates', value: num(stats, 'newCandidates'), to: '/hr/candidates?status=new', action: num(stats, 'newCandidates') > 0 },
+      { label: 'Open vacancies', value: num(stats, 'openVacancies'), to: '/hr/vacancies' },
     );
   }
+
+  const ops = [
+    { label: 'Current placements', value: num(stats, 'placements'), to: '/hr/workers?placement=current' },
+    { label: 'Shifts this week', value: num(stats, 'weekShifts'), to: '/hr/roster' },
+    { label: 'Unassigned shifts', value: num(stats, 'unassignedShifts'), to: '/hr/roster', action: num(stats, 'unassignedShifts') > 0 },
+    { label: 'Draft timesheets', value: num(stats, 'draftTimesheets'), to: '/hr/timesheets?status=draft' },
+    { label: 'Open exceptions', value: num(stats, 'openExceptions'), to: '/hr/attendance', action: num(stats, 'openExceptions') > 0 },
+  ];
   if (user.caps.clientRead) {
-    cards.push(
-      { label: 'Clients', key: 'clients', hint: 'Companies and internal EGBE', to: '/hr/clients' },
-      { label: 'Sites', key: 'sites', hint: 'Geofenced work locations', to: '/hr/sites' },
+    ops.push(
+      { label: 'Clients', value: num(stats, 'clients'), to: '/hr/clients' },
+      { label: 'Sites', value: num(stats, 'sites'), to: '/hr/sites' },
     );
   }
-  if (user.caps.roster) {
-    cards.push(
-      { label: 'Shifts this week', key: 'weekShifts', hint: 'Roster rows in the current week', to: '/hr/roster' },
-      { label: 'Unassigned shifts', key: 'unassignedShifts', hint: 'Open posts still needing a worker', to: '/hr/roster' },
-    );
-  }
-  if (user.caps.attendance) {
-    cards.push(
-      { label: 'Open exceptions', key: 'openExceptions', hint: 'Punches waiting for accept or reject', to: '/hr/attendance' },
-      { label: 'Draft timesheets', key: 'draftTimesheets', hint: 'Lines ready to approve', to: '/hr/timesheets?status=draft' },
-    );
-  }
-  if (user.caps.requestManage) {
-    cards.push(
-      { label: 'Leave waiting', key: 'pendingLeave', hint: 'Paid or unpaid leave to decide', to: '/hr/leave' },
-      { label: 'Profile requests', key: 'pendingRequests', hint: 'Worker details waiting for approval', to: '/hr/requests' },
-      { label: 'Letters waiting', key: 'pendingLetters', hint: 'Salary, NOC, or experience letters', to: '/hr/letters' },
-    );
-  }
-  if (user.caps.workerEditPay) {
-    cards.push(
-      { label: 'Payroll', key: 'payroll', hint: 'Issue monthly pay receipts', to: '/hr/payroll', display: 'Open' },
-    );
-  }
+
+  const money = [
+    { label: 'Money waiting', value: moneyWaiting, to: '/hr/money', action: moneyWaiting > 0 },
+    { label: 'Unbilled hours', value: num(stats, 'unbilledHours'), to: '/hr/invoices' },
+    { label: 'Aged debt (AED)', value: stats.agedDebt ?? '—', to: '/hr/invoices', action: Number(stats.agedDebt || 0) > 0 },
+    { label: 'AR 90+ (AED)', value: stats?.agedBuckets?.d90_plus ?? '—', to: '/hr/invoices' },
+  ];
 
   return (
     <section className="page">
-      <div className="dash-head">
-        <div>
-          <p className="eyebrow">{today}</p>
-          <h1>{greeting()}, {user.name}</h1>
-          <p className="lede">{user.roleLabel}</p>
+      <div className="hero-dash">
+        <p className="eyebrow">{today}</p>
+        <h1>{greeting()}, {user.name}</h1>
+        <p className="lede">Here is what needs you today · {user.roleLabel}</p>
+        <div className="hero-dash-actions">
+          {user.caps.workerEditIdentity ? <Link className="button" to="/hr/workers/new">Add worker</Link> : null}
+          {user.caps.clientRead ? <Link className="button button-quiet" to="/hr/job-orders">New job order</Link> : null}
+          {user.caps.candidateWrite ? <Link className="button button-quiet" to="/hr/candidates">Candidates</Link> : null}
+          {user.caps.workerEditPay ? <Link className="button button-quiet" to="/hr/payroll">Payroll</Link> : null}
+          {(user.caps.clientRead || user.caps.workerEditPay) ? <Link className="button button-quiet" to="/hr/accounts">Accounts</Link> : null}
         </div>
+        {attention.length ? (
+          <div className="attention-pills">
+            {attention.map((item) => (
+              <Link key={item.to + item.label} className="attention-pill" to={item.to}>
+                <strong>{item.count}</strong> {item.label}
+              </Link>
+            ))}
+          </div>
+        ) : null}
       </div>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      <div className="cards">
-        {cards.map((card) => (
-          <Link className="card" key={card.key} to={card.to}>
-            <span>{card.label}</span>
-            <strong>{card.display || value(card.key)}</strong>
-            <small>{card.hint}</small>
-          </Link>
-        ))}
+
+      <div className="stat-grid" style={{ marginTop: '1.1rem' }}>
+        {todayCards.map((card) => <StatCard key={card.key} {...card} />)}
+      </div>
+
+      <div className="glance-grid">
+        <section className="glance-panel">
+          <h3>People</h3>
+          <ul className="glance-list">
+            {people.map((row) => (
+              <li key={row.label}>
+                <Link to={row.to}>
+                  <span className={row.action ? 'needs-action' : undefined}>{row.label}</span>
+                  <strong className={row.action ? 'needs-action' : undefined}>{row.value}</strong>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section className="glance-panel">
+          <h3>Operations</h3>
+          <ul className="glance-list">
+            {ops.map((row) => (
+              <li key={row.label}>
+                <Link to={row.to}>
+                  <span className={row.action ? 'needs-action' : undefined}>{row.label}</span>
+                  <strong className={row.action ? 'needs-action' : undefined}>{row.value}</strong>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section className="glance-panel">
+          <h3>Money</h3>
+          <ul className="glance-list">
+            {money.map((row) => (
+              <li key={row.label}>
+                <Link to={row.to}>
+                  <span className={row.action ? 'needs-action' : undefined}>{row.label}</span>
+                  <strong className={row.action ? 'needs-action' : undefined}>{row.value}</strong>
+                </Link>
+              </li>
+            ))}
+            {user.caps.workerEditPay ? (
+              <li>
+                <Link to="/hr/payroll"><span>Payroll</span><strong>Open</strong></Link>
+              </li>
+            ) : null}
+            {(user.caps.requestManage || user.caps.staffManage) ? (
+              <li>
+                <Link to="/hr/announcements"><span>Announcements</span><strong>Open</strong></Link>
+              </li>
+            ) : null}
+            {(user.caps.attendance || user.caps.roster || user.caps.workerEditPay) ? (
+              <li>
+                <Link to="/hr/reports"><span>Reports</span><strong>Open</strong></Link>
+              </li>
+            ) : null}
+          </ul>
+        </section>
       </div>
     </section>
   );

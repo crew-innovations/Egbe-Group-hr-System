@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { PageSkeleton } from './Skeleton';
 
 export function MeAccount() {
   const [account, setAccount] = useState(null);
@@ -18,7 +19,7 @@ export function MeAccount() {
   }, []);
 
   if (error && !account) return <p className="page banner banner-bad">{error}</p>;
-  if (!account) return <p className="page">Opening your account…</p>;
+  if (!account) return <PageSkeleton />;
 
   async function saveEmail(event) {
     event.preventDefault();

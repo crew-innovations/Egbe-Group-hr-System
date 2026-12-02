@@ -1,104 +1,163 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth';
-import { Apply } from './screens/Apply';
-import { Attendance } from './screens/Attendance';
-import { Candidate } from './screens/Candidate';
-import { Candidates } from './screens/Candidates';
-import { Client } from './screens/Client';
-import { Clients } from './screens/Clients';
-import { Contract } from './screens/Contract';
-import { Contracts } from './screens/Contracts';
-import { Forbidden } from './screens/Forbidden';
-import { Home } from './screens/Home';
-import { Onboarding } from './screens/Onboarding';
-import { LetterPage } from './screens/LetterPage';
-import { Leave } from './screens/Leave';
-import { Letters } from './screens/Letters';
-import { Login } from './screens/Login';
-import { MeAccount } from './screens/MeAccount';
-import { MeAttendance } from './screens/MeAttendance';
-import { MeClock } from './screens/MeClock';
-import { MeDocuments } from './screens/MeDocuments';
-import { MeHome } from './screens/MeHome';
-import { MeLetters } from './screens/MeLetters';
-import { MePay } from './screens/MePay';
-import { MeProfile } from './screens/MeProfile';
-import { MeShell } from './screens/MeShell';
-import { MeTimesheets } from './screens/MeTimesheets';
-import { Payroll } from './screens/Payroll';
-import { WorkerAccount } from './screens/WorkerAccount';
-import { Register } from './screens/Register';
-import { Requests } from './screens/Requests';
-import { Roster } from './screens/Roster';
-import { Shell } from './screens/Shell';
-import { Site } from './screens/Site';
-import { Sites } from './screens/Sites';
-import { Staff } from './screens/Staff';
-import { Timesheet } from './screens/Timesheet';
-import { Timesheets } from './screens/Timesheets';
-import { Vacancies } from './screens/Vacancies';
-import { WorkerOnboarding } from './screens/WorkerOnboarding';
-import { WorkerProfile } from './screens/WorkerProfile';
-import { Workers } from './screens/Workers';
+import { BootSkeleton, PageSkeleton } from './screens/Skeleton';
+
+const Apply = lazy(() => import('./screens/Apply').then((m) => ({ default: m.Apply })));
+const Attendance = lazy(() => import('./screens/Attendance').then((m) => ({ default: m.Attendance })));
+const Accounts = lazy(() => import('./screens/Accounts').then((m) => ({ default: m.Accounts })));
+const Announcements = lazy(() => import('./screens/Announcements').then((m) => ({ default: m.Announcements })));
+const Audit = lazy(() => import('./screens/Audit').then((m) => ({ default: m.Audit })));
+const MeAnnouncements = lazy(() => import('./screens/MeAnnouncements').then((m) => ({ default: m.MeAnnouncements })));
+const Reports = lazy(() => import('./screens/Reports').then((m) => ({ default: m.Reports })));
+const Candidate = lazy(() => import('./screens/Candidate').then((m) => ({ default: m.Candidate })));
+const Candidates = lazy(() => import('./screens/Candidates').then((m) => ({ default: m.Candidates })));
+const Client = lazy(() => import('./screens/Client').then((m) => ({ default: m.Client })));
+const ClientHome = lazy(() => import('./screens/ClientHome').then((m) => ({ default: m.ClientHome })));
+const ClientInvoices = lazy(() => import('./screens/ClientInvoices').then((m) => ({ default: m.ClientInvoices })));
+const Clients = lazy(() => import('./screens/Clients').then((m) => ({ default: m.Clients })));
+const ClientShell = lazy(() => import('./screens/ClientShell').then((m) => ({ default: m.ClientShell })));
+const ClientTimesheets = lazy(() => import('./screens/ClientTimesheets').then((m) => ({ default: m.ClientTimesheets })));
+const Contract = lazy(() => import('./screens/Contract').then((m) => ({ default: m.Contract })));
+const Contracts = lazy(() => import('./screens/Contracts').then((m) => ({ default: m.Contracts })));
+const Forbidden = lazy(() => import('./screens/Forbidden').then((m) => ({ default: m.Forbidden })));
+const Home = lazy(() => import('./screens/Home').then((m) => ({ default: m.Home })));
+const Invoice = lazy(() => import('./screens/Invoice').then((m) => ({ default: m.Invoice })));
+const Invoices = lazy(() => import('./screens/Invoices').then((m) => ({ default: m.Invoices })));
+const JobOrder = lazy(() => import('./screens/JobOrder').then((m) => ({ default: m.JobOrder })));
+const JobOrders = lazy(() => import('./screens/JobOrders').then((m) => ({ default: m.JobOrders })));
+const Onboarding = lazy(() => import('./screens/Onboarding').then((m) => ({ default: m.Onboarding })));
+const LetterPage = lazy(() => import('./screens/LetterPage').then((m) => ({ default: m.LetterPage })));
+const Leave = lazy(() => import('./screens/Leave').then((m) => ({ default: m.Leave })));
+const Letters = lazy(() => import('./screens/Letters').then((m) => ({ default: m.Letters })));
+const Login = lazy(() => import('./screens/Login').then((m) => ({ default: m.Login })));
+const MeAccount = lazy(() => import('./screens/MeAccount').then((m) => ({ default: m.MeAccount })));
+const MeAttendance = lazy(() => import('./screens/MeAttendance').then((m) => ({ default: m.MeAttendance })));
+const MeClock = lazy(() => import('./screens/MeClock').then((m) => ({ default: m.MeClock })));
+const MeDocuments = lazy(() => import('./screens/MeDocuments').then((m) => ({ default: m.MeDocuments })));
+const MeHome = lazy(() => import('./screens/MeHome').then((m) => ({ default: m.MeHome })));
+const MeLetters = lazy(() => import('./screens/MeLetters').then((m) => ({ default: m.MeLetters })));
+const MePay = lazy(() => import('./screens/MePay').then((m) => ({ default: m.MePay })));
+const MeProfile = lazy(() => import('./screens/MeProfile').then((m) => ({ default: m.MeProfile })));
+const MeShell = lazy(() => import('./screens/MeShell').then((m) => ({ default: m.MeShell })));
+const MeTimesheets = lazy(() => import('./screens/MeTimesheets').then((m) => ({ default: m.MeTimesheets })));
+const Money = lazy(() => import('./screens/Money').then((m) => ({ default: m.Money })));
+const Payroll = lazy(() => import('./screens/Payroll').then((m) => ({ default: m.Payroll })));
+const WorkerAccount = lazy(() => import('./screens/WorkerAccount').then((m) => ({ default: m.WorkerAccount })));
+const Register = lazy(() => import('./screens/Register').then((m) => ({ default: m.Register })));
+const Requests = lazy(() => import('./screens/Requests').then((m) => ({ default: m.Requests })));
+const Roster = lazy(() => import('./screens/Roster').then((m) => ({ default: m.Roster })));
+const Settings = lazy(() => import('./screens/Settings').then((m) => ({ default: m.Settings })));
+const Shell = lazy(() => import('./screens/Shell').then((m) => ({ default: m.Shell })));
+const Site = lazy(() => import('./screens/Site').then((m) => ({ default: m.Site })));
+const Sites = lazy(() => import('./screens/Sites').then((m) => ({ default: m.Sites })));
+const Staff = lazy(() => import('./screens/Staff').then((m) => ({ default: m.Staff })));
+const SystemGuide = lazy(() => import('./screens/SystemGuide').then((m) => ({ default: m.SystemGuide })));
+const Timesheet = lazy(() => import('./screens/Timesheet').then((m) => ({ default: m.Timesheet })));
+const Timesheets = lazy(() => import('./screens/Timesheets').then((m) => ({ default: m.Timesheets })));
+const Vacancies = lazy(() => import('./screens/Vacancies').then((m) => ({ default: m.Vacancies })));
+const WorkerOnboarding = lazy(() => import('./screens/WorkerOnboarding').then((m) => ({ default: m.WorkerOnboarding })));
+const WorkerProfile = lazy(() => import('./screens/WorkerProfile').then((m) => ({ default: m.WorkerProfile })));
+const Workers = lazy(() => import('./screens/Workers').then((m) => ({ default: m.Workers })));
+
+function homeFor(portal) {
+  if (portal === 'me') return '/me';
+  if (portal === 'client') return '/client';
+  return '/hr';
+}
+
+function loginFor(portal) {
+  if (portal === 'me') return '/me/login';
+  if (portal === 'client') return '/client/login';
+  return '/hr/login';
+}
 
 function Gate({ portal, children }) {
   const { user, loading } = useAuth();
-  if (loading) return <p className="boot">Opening EGBE HR…</p>;
-  if (!user) return <Navigate to={portal === 'me' ? '/me/login' : '/hr/login'} replace />;
-  if (user.portal !== portal) return <Navigate to={user.portal === 'me' ? '/me' : '/hr'} replace />;
+  if (loading) return <BootSkeleton />;
+  if (!user) return <Navigate to={loginFor(portal)} replace />;
+  if (user.portal !== portal) return <Navigate to={homeFor(user.portal)} replace />;
   return children;
+}
+
+function FallBack() {
+  return <PageSkeleton cards={4} rows={4} />;
 }
 
 export function App() {
   return (
-    <Routes>
-      <Route path="/apply" element={<Apply />} />
-      <Route path="/hr/login" element={<Login portal="hr" />} />
-      <Route path="/hr/register" element={<Register />} />
-      <Route path="/me/login" element={<Login portal="me" />} />
-      <Route path="/hr" element={<Gate portal="hr"><Shell /></Gate>}>
-        <Route index element={<Home />} />
-        <Route path="workers" element={<Workers />} />
-        <Route path="workers/new" element={<WorkerProfile creating />} />
-        <Route path="workers/:id" element={<WorkerProfile />} />
-        <Route path="workers/:id/account" element={<WorkerAccount />} />
-        <Route path="workers/:id/onboarding" element={<WorkerOnboarding />} />
-        <Route path="onboarding" element={<Onboarding />} />
-        <Route path="staff" element={<Staff />} />
-        <Route path="requests" element={<Requests />} />
-        <Route path="letters" element={<Letters />} />
-        <Route path="letters/:id" element={<LetterPage back="/hr/letters" />} />
-        <Route path="vacancies" element={<Vacancies />} />
-        <Route path="candidates" element={<Candidates />} />
-        <Route path="candidates/:id" element={<Candidate />} />
-        <Route path="clients" element={<Clients />} />
-        <Route path="clients/:id" element={<Client />} />
-        <Route path="sites" element={<Sites />} />
-        <Route path="sites/:id" element={<Site />} />
-        <Route path="contracts" element={<Contracts />} />
-        <Route path="contracts/:id" element={<Contract />} />
-        <Route path="roster" element={<Roster />} />
-        <Route path="attendance" element={<Attendance />} />
-        <Route path="timesheets" element={<Timesheets />} />
-        <Route path="timesheets/:id" element={<Timesheet />} />
-        <Route path="leave" element={<Leave />} />
-        <Route path="payroll" element={<Payroll />} />
-        <Route path="*" element={<Forbidden />} />
-      </Route>
-      <Route path="/me" element={<Gate portal="me"><MeShell /></Gate>}>
-        <Route index element={<MeHome />} />
-        <Route path="clock" element={<MeClock />} />
-        <Route path="attendance" element={<MeAttendance />} />
-        <Route path="timesheets" element={<MeTimesheets />} />
-        <Route path="pay" element={<MePay />} />
-        <Route path="profile" element={<MeProfile />} />
-        <Route path="account" element={<MeAccount />} />
-        <Route path="documents" element={<MeDocuments />} />
-        <Route path="letters" element={<MeLetters />} />
-        <Route path="letters/:id" element={<LetterPage back="/me/letters" />} />
-      </Route>
-      <Route path="/" element={<Navigate to="/hr/login" replace />} />
-      <Route path="*" element={<Navigate to="/hr/login" replace />} />
-    </Routes>
+    <Suspense fallback={<FallBack />}>
+      <Routes>
+        <Route path="/apply" element={<Apply />} />
+        <Route path="/hr/login" element={<Login portal="hr" />} />
+        <Route path="/hr/register" element={<Register />} />
+        <Route path="/me/login" element={<Login portal="me" />} />
+        <Route path="/client/login" element={<Login portal="client" />} />
+        <Route path="/hr" element={<Gate portal="hr"><Shell /></Gate>}>
+          <Route index element={<Home />} />
+          <Route path="workers" element={<Workers />} />
+          <Route path="workers/new" element={<WorkerProfile creating />} />
+          <Route path="workers/:id" element={<WorkerProfile />} />
+          <Route path="workers/:id/account" element={<WorkerAccount />} />
+          <Route path="workers/:id/onboarding" element={<WorkerOnboarding />} />
+          <Route path="onboarding" element={<Onboarding />} />
+          <Route path="staff" element={<Staff />} />
+          <Route path="requests" element={<Requests />} />
+          <Route path="letters" element={<Letters />} />
+          <Route path="letters/:id" element={<LetterPage back="/hr/letters" />} />
+          <Route path="announcements" element={<Announcements />} />
+          <Route path="reports" element={<Reports />} />
+          <Route path="vacancies" element={<Vacancies />} />
+          <Route path="candidates" element={<Candidates />} />
+          <Route path="candidates/:id" element={<Candidate />} />
+          <Route path="clients" element={<Clients />} />
+          <Route path="clients/:id" element={<Client />} />
+          <Route path="sites" element={<Sites />} />
+          <Route path="sites/:id" element={<Site />} />
+          <Route path="contracts" element={<Contracts />} />
+          <Route path="contracts/:id" element={<Contract />} />
+          <Route path="roster" element={<Roster />} />
+          <Route path="job-orders" element={<JobOrders />} />
+          <Route path="job-orders/:id" element={<JobOrder />} />
+          <Route path="attendance" element={<Attendance />} />
+          <Route path="timesheets" element={<Timesheets />} />
+          <Route path="timesheets/:id" element={<Timesheet />} />
+          <Route path="leave" element={<Leave />} />
+          <Route path="money" element={<Money />} />
+          <Route path="advances" element={<Navigate to="/hr/money" replace />} />
+          <Route path="expenses" element={<Navigate to="/hr/money?tab=expenses" replace />} />
+          <Route path="deductions" element={<Navigate to="/hr/money?tab=deductions" replace />} />
+          <Route path="payroll" element={<Payroll />} />
+          <Route path="invoices" element={<Invoices />} />
+          <Route path="invoices/:id" element={<Invoice />} />
+          <Route path="accounts" element={<Accounts />} />
+          <Route path="settings" element={<Settings />} />
+          <Route path="guide" element={<SystemGuide />} />
+          <Route path="audit" element={<Audit />} />
+          <Route path="*" element={<Forbidden />} />
+        </Route>
+        <Route path="/me" element={<Gate portal="me"><MeShell /></Gate>}>
+          <Route index element={<MeHome />} />
+          <Route path="clock" element={<MeClock />} />
+          <Route path="attendance" element={<MeAttendance />} />
+          <Route path="timesheets" element={<MeTimesheets />} />
+          <Route path="pay" element={<MePay />} />
+          <Route path="payslips" element={<Navigate to="/me/pay" replace />} />
+          <Route path="profile" element={<MeProfile />} />
+          <Route path="account" element={<MeAccount />} />
+          <Route path="documents" element={<MeDocuments />} />
+          <Route path="letters" element={<MeLetters />} />
+          <Route path="letters/:id" element={<LetterPage back="/me/letters" />} />
+          <Route path="announcements" element={<MeAnnouncements />} />
+        </Route>
+        <Route path="/client" element={<Gate portal="client"><ClientShell /></Gate>}>
+          <Route index element={<ClientHome />} />
+          <Route path="timesheets" element={<ClientTimesheets />} />
+          <Route path="invoices" element={<ClientInvoices />} />
+        </Route>
+        <Route path="/" element={<Navigate to="/hr/login" replace />} />
+        <Route path="*" element={<Navigate to="/hr/login" replace />} />
+      </Routes>
+    </Suspense>
   );
 }

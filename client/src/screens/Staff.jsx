@@ -69,6 +69,32 @@ export function Staff() {
         </label>
         <button className="button" type="submit">Create staff login</button>
       </form>
+      <form className="panel form-card" onSubmit={async (event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        setError('');
+        try {
+          await api.createClientLogin({
+            clientId: Number(form.get('clientId')),
+            name: String(form.get('clientName') || ''),
+            email: String(form.get('clientEmail') || ''),
+            password: String(form.get('clientPassword') || ''),
+          });
+          setMessage('Client login created. They sign in at /client/login.');
+          event.currentTarget.reset();
+        } catch (err) {
+          setError(err.message);
+        }
+      }}>
+        <h2>Client company login</h2>
+        <div className="grid">
+          <label>Client ID<input name="clientId" required placeholder="Numeric client id" /></label>
+          <label>Name<input name="clientName" required /></label>
+          <label>Email<input name="clientEmail" type="email" required /></label>
+          <label>Password<input name="clientPassword" type="password" required /></label>
+        </div>
+        <div className="actions"><button className="button" type="submit">Create client login</button></div>
+      </form>
       <ul className="plain">
         {staff.map((person) => (
           <li key={person.id}>

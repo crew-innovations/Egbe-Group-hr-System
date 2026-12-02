@@ -53,3 +53,10 @@ export async function notifyOfficeCap(cap, payload) {
     await createNotification(row.id, payload);
   }
 }
+
+export async function notifyAllWorkers(payload) {
+  const users = await query(`SELECT id FROM users WHERE role = 'worker' AND worker_id IS NOT NULL`);
+  for (const row of users.rows) {
+    await createNotification(row.id, payload);
+  }
+}

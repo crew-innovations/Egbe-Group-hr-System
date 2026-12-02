@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { descriptorFromImage } from '../face';
+import { PageSkeleton } from './Skeleton';
 
 const labels = {
   phone: 'Phone',
@@ -30,7 +31,7 @@ export function MeProfile() {
   }, []);
 
   if (error && !profile) return <p className="page banner banner-bad">{error}</p>;
-  if (!profile || !draft) return <p className="page">Opening your profile…</p>;
+  if (!profile || !draft) return <PageSkeleton />;
 
   async function send(event) {
     event.preventDefault();

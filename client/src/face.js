@@ -1,23 +1,31 @@
-import * as faceapi from 'face-api.js';
-
 const MODEL_URL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@0.22.2/weights';
+let faceapi = null;
 let loading = null;
 
+async function api() {
+  if (!faceapi) {
+    faceapi = await import('face-api.js');
+  }
+  return faceapi;
+}
+
 export async function loadFaceModels() {
+  const face = await api();
   if (!loading) {
     loading = Promise.all([
-      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+      face.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      face.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      face.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
     ]);
   }
   await loading;
 }
 
 export async function descriptorFromImage(source) {
+  const face = await api();
   await loadFaceModels();
-  const detection = await faceapi
-    .detectSingleFace(source, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }))
+  const detection = await face
+    .detectSingleFace(source, new face.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }))
     .withFaceLandmarks()
     .withFaceDescriptor();
   if (!detection) return null;

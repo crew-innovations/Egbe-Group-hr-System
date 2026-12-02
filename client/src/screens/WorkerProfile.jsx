@@ -1,8 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
+import { DetailShell, SectionCard } from '../components/DetailShell';
 import { descriptorFromImage } from '../face';
 import { IconButton } from '../icons';
+import { PdfPreviewModal } from './PdfPreviewModal';
+import { PageSkeleton } from './Skeleton';
+
+function monthNow() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
 
 const trades = ['General helper', 'Cleaner', 'Housekeeping', 'Electrician', 'Plumber', 'AC technician', 'Mason', 'Painter', 'Carpenter', 'Warehouse assistant', 'Factory worker', 'Hospitality staff', 'Construction worker', 'Supervisor', 'Office / administration', 'Professional / executive', 'Other'];
 const languages = ['English', 'Arabic', 'Hindi', 'Urdu', 'Bengali', 'Malayalam', 'Nepali', 'Tamil', 'Tagalog', 'Other'];
@@ -27,6 +35,61 @@ function Text({ label, value, onChange, disabled, type = 'text' }) {
   return <Field label={label}><input type={type} value={value || ''} disabled={disabled} onChange={(event) => onChange(event.target.value)} /></Field>;
 }
 
+function SiteRatesEditor({ rates, onChange, disabled }) {
+  const [sites, setSites] = useState([]);
+  useEffect(() => {
+    api.sites({}).then((data) => setSites(data.sites || [])).catch(() => setSites([]));
+  }, []);
+
+  function updateRow(index, patch) {
+    const next = rates.map((row, i) => (i === index ? { ...row, ...patch } : row));
+    onChange(next);
+  }
+
+  return (
+    <div className="stack">
+      {(rates || []).map((row, index) => (
+        <div className="grid" key={`${row.siteId || 'site'}-${index}`}>
+          <label>Site
+            <select
+              disabled={disabled}
+              value={row.siteId || ''}
+              onChange={(event) => updateRow(index, { siteId: event.target.value ? Number(event.target.value) : '' })}
+            >
+              <option value="">Choose…</option>
+              {sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+            </select>
+          </label>
+          <label>Amount
+            <input disabled={disabled} value={row.amount || ''} onChange={(event) => updateRow(index, { amount: event.target.value })} />
+          </label>
+          <label>Basis
+            <select disabled={disabled} value={row.payBasis || 'monthly'} onChange={(event) => updateRow(index, { payBasis: event.target.value })}>
+              <option value="monthly">Per month</option>
+              <option value="daily">Per day</option>
+              <option value="hourly">Per hour</option>
+            </select>
+          </label>
+          {!disabled ? (
+            <div className="actions" style={{ alignItems: 'end' }}>
+              <button className="button button-quiet" type="button" onClick={() => onChange(rates.filter((_, i) => i !== index))}>Remove</button>
+            </div>
+          ) : null}
+        </div>
+      ))}
+      {!disabled ? (
+        <button
+          className="button button-quiet"
+          type="button"
+          onClick={() => onChange([...(rates || []), { siteId: '', amount: '', payBasis: 'daily' }])}
+        >
+          Add site rate
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function WorkerProfile({ creating = false }) {
   const { id } = useParams();
   const [params] = useSearchParams();
@@ -40,6 +103,8 @@ export function WorkerProfile({ creating = false }) {
   const [documentDraft, setDocumentDraft] = useState({ type: 'certificate', number: '', expiry: '' });
   const [clientOptions, setClientOptions] = useState([]);
   const [siteOptions, setSiteOptions] = useState([]);
+  const [slipDraft, setSlipDraft] = useState(null);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   useEffect(() => {
     if (creating) return;
@@ -125,59 +190,101 @@ export function WorkerProfile({ creating = false }) {
 
   if (creating) {
     return (
-      <section className="page">
-        <p className="eyebrow">New profile</p>
-        <h1>Add worker</h1>
+      <DetailShell
+        crumbs={[{ label: 'Workers', to: '/hr/workers' }, { label: 'New' }]}
+        title="Add worker"
+        subtitle="Create a profile, then fill immigration, pay, and placements."
+      >
         {error ? <p className="banner banner-bad">{error}</p> : null}
-        <form className="grid" onSubmit={createWorker}>
-          <Text label="English name" value={draft.name} onChange={(name) => setDraft({ ...draft, name })} />
-          <Field label="Relationship">
-            <select value={draft.relationship} onChange={(event) => setDraft({ ...draft, relationship: event.target.value })}>
-              <option value="own">Own employee</option>
-              <option value="supplied">Supplied worker</option>
-            </select>
-          </Field>
-          <Field label="Trade">
-            <select value={draft.trade} onChange={(event) => setDraft({ ...draft, trade: event.target.value })}>
-              <option value="">—</option>
-              {trades.map((trade) => <option key={trade}>{trade}</option>)}
-            </select>
-          </Field>
-          <Text label="Phone" value={draft.phone} onChange={(phone) => setDraft({ ...draft, phone })} />
-          <Text label="Nationality" value={draft.nationality} onChange={(nationality) => setDraft({ ...draft, nationality })} />
-          <div className="actions">
-            <button className="button" type="submit">Create profile</button>
-            <Link to="/hr/workers">Cancel</Link>
-          </div>
-        </form>
-      </section>
+        <SectionCard title="Basics">
+          <form className="grid" onSubmit={createWorker}>
+            <Text label="English name" value={draft.name} onChange={(name) => setDraft({ ...draft, name })} />
+            <Field label="Relationship">
+              <select value={draft.relationship} onChange={(event) => setDraft({ ...draft, relationship: event.target.value })}>
+                <option value="own">Own employee</option>
+                <option value="supplied">Supplied worker</option>
+              </select>
+            </Field>
+            <Field label="Trade">
+              <select value={draft.trade} onChange={(event) => setDraft({ ...draft, trade: event.target.value })}>
+                <option value="">—</option>
+                {trades.map((trade) => <option key={trade}>{trade}</option>)}
+              </select>
+            </Field>
+            <Text label="Phone" value={draft.phone} onChange={(phone) => setDraft({ ...draft, phone })} />
+            <Text label="Nationality" value={draft.nationality} onChange={(nationality) => setDraft({ ...draft, nationality })} />
+            <div className="actions">
+              <button className="button" type="submit">Create profile</button>
+              <Link className="button button-quiet" to="/hr/workers">Cancel</Link>
+            </div>
+          </form>
+        </SectionCard>
+      </DetailShell>
     );
   }
 
   if (error && !worker) return <p className="page banner banner-bad">{error}</p>;
-  if (!worker) return <p className="page">Opening the profile…</p>;
+  if (!worker) return <PageSkeleton />;
 
   const setIdentity = (key, value) => setWorker({ ...worker, identity: { ...worker.identity, [key]: value } });
+  const readinessDone = worker.readiness?.status !== 'blocked';
+  const hasPlacement = (worker.placements || []).some((row) => row.status === 'current');
+  const progress = {
+    title: 'Profile',
+    steps: [
+      { key: 'identity', label: 'Identity', hint: worker.identity?.trade || 'Name & trade', state: worker.name ? 'done' : 'todo' },
+      { key: 'immigration', label: 'Immigration', hint: worker.immigration?.visaExpiry ? `Visa ${worker.immigration.visaExpiry}` : 'Visa & EID', state: worker.immigration?.visaNo || worker.immigration?.eidNo ? 'done' : 'todo' },
+      { key: 'ready', label: readinessDone ? 'Ready to work' : 'Blocked', hint: readinessDone ? 'Documents clear' : (worker.readiness?.reasons?.[0] || 'Fix blockers'), state: readinessDone ? 'done' : 'current' },
+      { key: 'placed', label: 'Placement', hint: hasPlacement ? 'Currently placed' : 'Assign a site', state: hasPlacement ? 'done' : 'todo' },
+    ],
+  };
 
   return (
-    <section className="page">
-      <p className="eyebrow"><Link to="/hr/workers">Workers</Link></p>
-      <h1>{worker.name}</h1>
-      {worker.candidate ? <p>From candidate <Link to={`/hr/candidates/${worker.candidate.id}`}>{worker.candidate.reference}</Link></p> : null}
-      <p className={worker.readiness.status === 'blocked' ? 'pill pill-bad' : 'pill'}>{worker.readiness.status === 'blocked' ? 'Blocked' : 'Ready'}</p>
-      <p>
-        <Link to={`/hr/workers/${worker.id}/onboarding`}>Onboarding checklist</Link>
-        {' · '}
-        <Link to={`/hr/workers/${worker.id}/account`}>{worker.loginEmail ? 'Account' : 'Create login'}</Link>
-      </p>
-      {worker.readiness.reasons?.length ? <ul>{worker.readiness.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
+    <DetailShell
+      crumbs={[
+        { label: 'Workers', to: '/hr/workers' },
+        { label: worker.name },
+      ]}
+      title={worker.name}
+      subtitle={[
+        worker.identity?.trade,
+        worker.relationship === 'supplied' ? 'Supplied' : 'Own employee',
+        worker.candidate ? `From ${worker.candidate.reference}` : null,
+      ].filter(Boolean).join(' · ')}
+      pills={[
+        { label: readinessDone ? 'Ready' : 'Blocked', tone: readinessDone ? undefined : 'bad' },
+        worker.hasFacePhoto ? { label: 'Face on file' } : { label: 'No face photo', tone: 'warn' },
+        worker.loginEmail ? { label: 'Has login' } : { label: 'No login', tone: 'warn' },
+      ]}
+      moreActions={(
+        <>
+          <Link className="button button-quiet" to={`/hr/workers/${worker.id}/onboarding`}>Onboarding</Link>
+          <Link className="button button-quiet" to={`/hr/workers/${worker.id}/account`}>{worker.loginEmail ? 'Account' : 'Create login'}</Link>
+          {worker.can.identity ? (
+            <IconButton name="trash" tone="danger" label={`Delete ${worker.name}`} onClick={async () => {
+              if (!window.confirm(`Delete ${worker.name}? Their login and documents go with the profile.`)) return;
+              try {
+                await api.deleteWorker(worker.id);
+                navigate('/hr/workers');
+              } catch (err) {
+                setError(err.message);
+              }
+            }} />
+          ) : null}
+        </>
+      )}
+      primaryAction={worker.candidate ? <Link className="button" to={`/hr/candidates/${worker.candidate.id}`}>Open candidate</Link> : null}
+      tabs={sections.map((item) => ({ value: item, label: item.charAt(0).toUpperCase() + item.slice(1) }))}
+      tab={section}
+      onTab={setSection}
+      progress={progress}
+    >
+      {worker.readiness.reasons?.length ? <ul className="warn">{worker.readiness.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
       {worker.warnings?.length ? <ul className="warn">{worker.warnings.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
-      {worker.can.identity ? (
-        <section className="panel">
-          <h2>Face photo for clock</h2>
-          <p className="hint">{worker.hasFacePhoto ? 'A face photo is on file.' : 'No face photo yet.'}</p>
+      {section === 'identity' && worker.can.identity ? (
+        <SectionCard title="Face photo for clock" lede={worker.hasFacePhoto ? 'A face photo is on file.' : 'No face photo yet.'}>
           {worker.hasFacePhoto ? <img className="thumb" src={`/api/workers/${worker.id}/face-photo`} alt="" /> : null}
           <label>Upload face photo
             <input type="file" accept="image/*" onChange={async (event) => {
@@ -203,27 +310,10 @@ export function WorkerProfile({ creating = false }) {
               }
             }} />
           </label>
-        </section>
+        </SectionCard>
       ) : null}
-      {worker.can.identity ? (
-        <div className="row-actions">
-          <IconButton name="trash" tone="danger" label={`Delete ${worker.name}`} onClick={async () => {
-            if (!window.confirm(`Delete ${worker.name}? Their login and documents go with the profile.`)) return;
-            try {
-              await api.deleteWorker(worker.id);
-              navigate('/hr/workers');
-            } catch (err) {
-              setError(err.message);
-            }
-          }} />
-        </div>
-      ) : null}
-      <div className="tabs">
-        {sections.map((item) => (
-          <button key={item} type="button" className={section === item ? 'tab tab-on' : 'tab'} onClick={() => setSection(item)}>{item}</button>
-        ))}
-      </div>
       {section === 'identity' && worker.identity ? (
+        <SectionCard title="Identity">
         <div className="grid">
           <Text label="English name" value={worker.name} disabled={!worker.can.identity} onChange={(name) => setWorker({ ...worker, name })} />
           <Text label="Arabic name" value={worker.identity.nameAr} disabled={!worker.can.identity} onChange={(value) => setIdentity('nameAr', value)} />
@@ -254,16 +344,20 @@ export function WorkerProfile({ creating = false }) {
           <Text label="Emergency phone" value={worker.identity.emergencyPhone} disabled={!worker.can.identity} onChange={(value) => setIdentity('emergencyPhone', value)} />
           {worker.can.identity ? <div className="actions"><button className="button" type="button" onClick={() => saveSection('identity')}>Save identity</button></div> : null}
         </div>
+        </SectionCard>
       ) : null}
       {section === 'immigration' && worker.immigration ? (
+        <SectionCard title="Immigration">
         <div className="grid">
           {['passportNo', 'passportExpiry', 'visaType', 'visaNo', 'visaExpiry', 'eidNo', 'eidExpiry', 'permitNo', 'permitExpiry', 'sponsor', 'medical', 'insuranceExpiry', 'iloe'].map((key) => (
             <Text key={key} label={labels[key] || key} type={key.toLowerCase().includes('expiry') || key === 'medical' ? 'date' : 'text'} value={worker.immigration[key]} disabled={!worker.can.immigration} onChange={(value) => setWorker({ ...worker, immigration: { ...worker.immigration, [key]: value } })} />
           ))}
           {worker.can.immigration ? <div className="actions"><button className="button" type="button" onClick={() => saveSection('immigration')}>Save immigration</button></div> : null}
         </div>
+        </SectionCard>
       ) : null}
       {section === 'contract' && worker.contract ? (
+        <SectionCard title="Employment contract">
         <div className="grid">
           <Field label="Work model">
             <select value={worker.contract.workModel || ''} disabled={!worker.can.identity} onChange={(event) => setWorker({ ...worker, contract: { ...worker.contract, workModel: event.target.value } })}>
@@ -276,29 +370,212 @@ export function WorkerProfile({ creating = false }) {
           ))}
           {worker.can.identity ? <div className="actions"><button className="button" type="button" onClick={() => saveSection('contract')}>Save contract</button></div> : null}
         </div>
+        </SectionCard>
       ) : null}
-      {section === 'pay' && worker.pay ? (
-        <div className="grid">
-          {['basic', 'allowHousing', 'allowTransport', 'allowFood', 'allowOther', 'paidLeavePerMonth', 'iban', 'wpsId'].map((key) => (
-            <Text key={key} label={labels[key] || key} value={worker.pay[key] ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, [key]: value } })} />
-          ))}
-          <Field label="Pay basis">
-            <select value={worker.pay.payBasis} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, payBasis: event.target.value } })}>
-              <option value="monthly">monthly</option>
-              <option value="daily">daily</option>
-              <option value="hourly">hourly</option>
-            </select>
-          </Field>
-          <label className="check"><input type="checkbox" checked={Boolean(worker.pay.emirati)} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, emirati: event.target.checked } })} /> Emirati</label>
-          {worker.can.pay ? <div className="actions"><button className="button" type="button" onClick={() => saveSection('pay')}>Save pay</button></div> : null}
+      {section === 'pay' ? (
+        <SectionCard title="Pay">
+        <div className="stack">
+          {!worker.pay ? (
+            <p className="empty-card">Pay details are hidden for your role on this profile.</p>
+          ) : (
+          <div className="grid">
+            {!worker.can.pay ? <p className="hint" style={{ gridColumn: '1 / -1' }}>Read-only — you can view pay but not edit it.</p> : null}
+            {['basic', 'allowHousing', 'allowTransport', 'allowFood', 'allowOther', 'paidLeavePerMonth', 'iban', 'wpsId'].map((key) => (
+              <Text key={key} label={labels[key] || key} value={worker.pay[key] ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, [key]: value } })} />
+            ))}
+            <Field label="Pay basis">
+              <select value={worker.pay.payBasis || 'monthly'} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, payBasis: event.target.value } })}>
+                <option value="monthly">Per month</option>
+                <option value="daily">Per day</option>
+                <option value="hourly">Per hour</option>
+              </select>
+            </Field>
+            <label className="check"><input type="checkbox" checked={Boolean(worker.pay.emirati)} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, emirati: event.target.checked } })} /> Emirati</label>
+            <div style={{ gridColumn: '1 / -1' }}>
+              <h3>Site rates (optional)</h3>
+              <p className="hint">Override the profile rate when the worker is placed on a specific site. Leave empty to use the default basic + basis.</p>
+              <SiteRatesEditor
+                rates={Array.isArray(worker.pay.siteRates) ? worker.pay.siteRates : []}
+                disabled={!worker.can.pay}
+                onChange={(siteRates) => setWorker({ ...worker, pay: { ...worker.pay, siteRates } })}
+              />
+            </div>
+            {worker.pay.pendingBank ? (
+              <div className="banner" style={{ gridColumn: '1 / -1' }}>
+                Pending bank change: IBAN {worker.pay.pendingBank.iban || '—'} · WPS {worker.pay.pendingBank.wpsId || '—'}
+                {worker.can.pay ? (
+                  <div className="actions" style={{ marginTop: '0.5rem' }}>
+                    <button
+                      className="button"
+                      type="button"
+                      onClick={async () => {
+                        setError('');
+                        try {
+                          setWorker(await api.confirmWorkerBank(worker.id));
+                          setMessage('Bank details confirmed by second person.');
+                        } catch (err) {
+                          setError(err.message);
+                        }
+                      }}
+                    >
+                      Confirm bank (second person)
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {worker.can.pay ? <div className="actions"><button className="button" type="button" onClick={() => saveSection('pay')}>Save pay</button></div> : null}
+          </div>
+          )}
+          {worker.can.pay ? (
+            <div className="panel form-card">
+              <div className="page-head">
+                <div>
+                  <h2>Generate payslip</h2>
+                  <p className="hint">Prefill from pay profile and locked hours, edit amounts, then preview or issue the branded PDF.</p>
+                </div>
+                <button
+                  className="button button-quiet"
+                  type="button"
+                  onClick={async () => {
+                    setError('');
+                    try {
+                      const period = slipDraft?.period || monthNow();
+                      setSlipDraft(await api.payslipPrefill({ workerId: worker.id, period }));
+                    } catch (err) {
+                      setError(err.message);
+                    }
+                  }}
+                >
+                  Prefill period
+                </button>
+              </div>
+              {slipDraft ? (
+                <form
+                  className="grid"
+                  onSubmit={async (event) => {
+                    event.preventDefault();
+                    setError('');
+                    setMessage('');
+                    try {
+                      const saved = await api.generatePayslip({ ...slipDraft, issue: true });
+                      setMessage(`Payslip ${saved.period} issued. Net ${saved.net} AED.`);
+                      setPdfPreview({
+                        title: `Payslip · ${saved.period}`,
+                        src: api.payslipPdfUrl(saved.id),
+                        downloadHref: api.payslipPdfUrl(saved.id, { download: true }),
+                      });
+                    } catch (err) {
+                      setError(err.message);
+                    }
+                  }}
+                >
+                  <label>Period
+                    <input
+                      type="month"
+                      required
+                      value={slipDraft.period}
+                      onChange={async (event) => {
+                        const period = event.target.value;
+                        try {
+                          setSlipDraft(await api.payslipPrefill({ workerId: worker.id, period }));
+                        } catch (err) {
+                          setSlipDraft({ ...slipDraft, period });
+                          setError(err.message);
+                        }
+                      }}
+                    />
+                  </label>
+                  {[
+                    ['basic', 'Basic'],
+                    ['allowHousing', 'Housing'],
+                    ['allowTransport', 'Transport'],
+                    ['allowFood', 'Food'],
+                    ['allowOther', 'Other allow.'],
+                    ['overtimePay', 'Overtime'],
+                    ['leavePay', 'Leave pay'],
+                    ['advanceRecovery', 'Advance recovery'],
+                    ['otherDeductions', 'Other deductions'],
+                    ['unpaidDeduction', 'Unpaid deduction'],
+                  ].map(([key, label]) => (
+                    <label key={key}>{label}
+                      <input
+                        value={slipDraft[key] ?? ''}
+                        onChange={(event) => setSlipDraft({ ...slipDraft, [key]: event.target.value })}
+                      />
+                    </label>
+                  ))}
+                  <div className="actions" style={{ gridColumn: '1 / -1' }}>
+                    <button className="button" type="submit">Save & issue</button>
+                    <button
+                      className="button button-quiet"
+                      type="button"
+                      onClick={async () => {
+                        setError('');
+                        try {
+                          const saved = await api.generatePayslip({ ...slipDraft, issue: true });
+                          setSlipDraft({ ...slipDraft, ...saved });
+                          setPdfPreview({
+                            title: `Payslip · ${saved.period}`,
+                            src: api.payslipPdfUrl(saved.id),
+                            downloadHref: api.payslipPdfUrl(saved.id, { download: true }),
+                          });
+                        } catch (err) {
+                          setError(err.message);
+                        }
+                      }}
+                    >
+                      Preview PDF
+                    </button>
+                    {slipDraft.id ? (
+                      <a className="button button-quiet" href={api.payslipPdfUrl(slipDraft.id, { download: true })}>
+                        Download
+                      </a>
+                    ) : null}
+                  </div>
+                </form>
+              ) : (
+                <div className="actions">
+                  <button
+                    className="button"
+                    type="button"
+                    onClick={async () => {
+                      setError('');
+                      try {
+                        setSlipDraft(await api.payslipPrefill({ workerId: worker.id, period: monthNow() }));
+                      } catch (err) {
+                        setError(err.message);
+                      }
+                    }}
+                  >
+                    Generate payslip
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
+          <PdfPreviewModal
+            title={pdfPreview?.title}
+            src={pdfPreview?.src}
+            downloadHref={pdfPreview?.downloadHref}
+            onClose={() => setPdfPreview(null)}
+          />
         </div>
+        </SectionCard>
       ) : null}
       {section === 'documents' ? (
+        <SectionCard title="Documents">
         <div>
           <ul className="plain">
             {(worker.documents || []).map((doc) => (
               <li key={doc.id}>
                 {doc.type} {doc.number} {doc.expiry}
+                {doc.fileName ? (
+                  <>
+                    {' · '}
+                    <a href={api.workerDocumentFileUrl(worker.id, doc.id)} target="_blank" rel="noreferrer">Download</a>
+                  </>
+                ) : null}
                 {worker.can.documents ? (
                   <div className="row-actions">
                     <IconButton name="edit" label={`Edit ${doc.type}`} onClick={() => setDocumentDraft({ docId: doc.id, type: doc.type, number: doc.number, expiry: doc.expiry })} />
@@ -322,6 +599,19 @@ export function WorkerProfile({ creating = false }) {
               <Text label="Type" value={documentDraft.type} onChange={(type) => setDocumentDraft({ ...documentDraft, type })} />
               <Text label="Number" value={documentDraft.number} onChange={(number) => setDocumentDraft({ ...documentDraft, number })} />
               <Text label="Expiry" type="date" value={documentDraft.expiry} onChange={(expiry) => setDocumentDraft({ ...documentDraft, expiry })} />
+              <label>File
+                <input type="file" onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => setDocumentDraft((current) => ({
+                    ...current,
+                    fileName: file.name,
+                    fileData: String(reader.result || ''),
+                  }));
+                  reader.readAsDataURL(file);
+                }} />
+              </label>
               <div className="actions">
                 <button className="button" type="submit">{documentDraft.docId ? 'Save document' : 'Add document'}</button>
                 {documentDraft.docId ? <button className="button button-quiet" type="button" onClick={() => setDocumentDraft({ type: 'certificate', number: '', expiry: '' })}>Cancel</button> : null}
@@ -329,13 +619,12 @@ export function WorkerProfile({ creating = false }) {
             </form>
           ) : null}
         </div>
+        </SectionCard>
       ) : null}
       {section === 'placements' ? (
+        <SectionCard title="Placements" lede="Long-term company and site assignment. Day/time shifts live on Roster.">
         <div>
-          <p className="lede">
-            Long-term company and site assignment. For a specific date and clock time, use{' '}
-            <Link to="/hr/roster">Roster</Link> only — do not duplicate shift times here.
-          </p>
+          <p className="hint"><Link to="/hr/roster">Open roster</Link></p>
           <ul className="plain">
             {(worker.placements || []).map((row) => (
               <li key={row.id}>
@@ -423,7 +712,8 @@ export function WorkerProfile({ creating = false }) {
             </form>
           ) : null}
         </div>
+        </SectionCard>
       ) : null}
-    </section>
+    </DetailShell>
   );
 }

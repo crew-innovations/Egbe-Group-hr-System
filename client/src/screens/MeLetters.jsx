@@ -59,11 +59,17 @@ export function MeLetters() {
           <li key={letter.id}>
             <Link to={`/me/letters/${letter.id}`}><strong>{letter.typeLabel}</strong></Link>
             {' · '}{statusText(letter.status)}
+            {letter.status === 'approved' && letter.hasFile ? (
+              <>
+                {' · '}
+                <a href={api.letterFileUrl(letter.id)} target="_blank" rel="noreferrer">Download</a>
+              </>
+            ) : null}
             {letter.reason ? <div>{letter.reason}</div> : null}
           </li>
         ))}
       </ul>
-      {letters.length === 0 ? <p>No letters yet.</p> : null}
+      {letters.length === 0 ? <div className="empty-card">No letters yet.</div> : null}
     </section>
   );
 }

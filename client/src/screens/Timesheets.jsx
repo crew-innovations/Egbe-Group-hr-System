@@ -22,8 +22,13 @@ export function Timesheets() {
 
   return (
     <section className="page">
-      <p className="eyebrow">Attendance</p>
-      <h1>Timesheets</h1>
+      <div className="page-head">
+        <div>
+          <p className="eyebrow">Attendance</p>
+          <h1>Timesheets</h1>
+          <p className="lede">Approve and lock hours that feed payroll and client invoices.</p>
+        </div>
+      </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       <div className="filters">
         <label>Status
@@ -40,7 +45,7 @@ export function Timesheets() {
         </label>
         <Link to="/hr/attendance">Open attendance</Link>
       </div>
-      {rows.length === 0 ? <p>No timesheet lines match this view.</p> : (
+      {rows.length === 0 ? <div className="empty-card">No timesheet lines match this view.</div> : (
         <div className="table-wrap">
           <table>
             <thead>

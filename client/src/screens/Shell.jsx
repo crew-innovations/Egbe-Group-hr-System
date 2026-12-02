@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { Icon } from '../icons';
@@ -15,27 +15,39 @@ const items = [
   { to: '/hr/sites', label: 'Sites', icon: 'sites', cap: 'clientRead' },
   { to: '/hr/contracts', label: 'Contracts', icon: 'contracts', cap: 'clientRead' },
   { to: '/hr/roster', label: 'Roster', icon: 'roster', cap: 'roster' },
+  { to: '/hr/job-orders', label: 'Job orders', icon: 'vacancies', cap: 'clientRead' },
   { to: '/hr/attendance', label: 'Attendance', icon: 'attendance', cap: 'attendance', count: 'openExceptions' },
   { to: '/hr/timesheets', label: 'Timesheets', icon: 'timesheets', cap: 'timesheetApprove', count: 'draftTimesheets' },
   { to: '/hr/leave', label: 'Leave', icon: 'requests', cap: 'requestManage', count: 'pendingLeave' },
+  { to: '/hr/money', label: 'Money', icon: 'requests', cap: 'requestManage', count: 'pendingMoney' },
   { to: '/hr/payroll', label: 'Payroll', icon: 'timesheets', cap: 'workerEditPay' },
+  { to: '/hr/invoices', label: 'Invoices', icon: 'contracts', cap: 'clientRead' },
+  { to: '/hr/accounts', label: 'Accounts', icon: 'contracts', cap: 'clientRead' },
   { to: '/hr/requests', label: 'Requests', icon: 'requests', cap: 'requestManage', count: 'pendingRequests' },
   { to: '/hr/letters', label: 'Letters', icon: 'letters', cap: 'requestManage', count: 'pendingLetters' },
+  { to: '/hr/announcements', label: 'Announcements', icon: 'bell', anyCaps: ['requestManage', 'staffManage'] },
+  { to: '/hr/reports', label: 'Reports', icon: 'timesheets', anyCaps: ['attendance', 'roster', 'workerEditPay'] },
+  { to: '/hr/settings', label: 'Settings', icon: 'staff', anyCaps: ['staffManage', 'clientWrite', 'workerEditPay'] },
+  { to: '/hr/guide', label: 'System guide', icon: 'onboarding', cap: null },
+  { to: '/hr/audit', label: 'Audit', icon: 'staff', cap: 'staffManage' },
   { to: '/hr/staff', label: 'Staff access', icon: 'staff', cap: 'staffManage' },
 ];
 
 export function Shell() {
   const { user, signOut } = useAuth();
-  const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('egbe-side') === '1');
-  const [counts, setCounts] = useState({});
+  const [counts, setCounts] = useState(null);
 
   useEffect(() => {
     const refresh = () => api.stats().then(setCounts).catch(() => {});
     refresh();
     window.addEventListener('egbe-queues', refresh);
-    return () => window.removeEventListener('egbe-queues', refresh);
-  }, [location.pathname]);
+    const timer = setInterval(refresh, 60000);
+    return () => {
+      window.removeEventListener('egbe-queues', refresh);
+      clearInterval(timer);
+    };
+  }, []);
 
   function toggle() {
     setCollapsed((current) => {
@@ -46,7 +58,7 @@ export function Shell() {
 
   return (
     <div className={collapsed ? 'shell shell-collapsed' : 'shell'}>
-      <aside className="side">
+      <aside className="side" aria-label="Office navigation">
         <div className="brand-row">
           <img className="logo-mark" src="/egbe-logo.png" alt="EGBE Group" />
           <div className="brand-copy">
@@ -55,8 +67,17 @@ export function Shell() {
           </div>
         </div>
         <nav>
-          {items.filter((item) => !item.cap || user.caps[item.cap]).map((item) => {
-            const waiting = item.count ? Number(counts[item.count] || 0) : 0;
+          {items.filter((item) => {
+            if (item.to === '/hr/money') return user.caps.requestManage || user.caps.workerEditPay;
+            if (item.to === '/hr/accounts') return user.caps.clientRead || user.caps.workerEditPay;
+            if (item.anyCaps?.length) return item.anyCaps.some((cap) => user.caps[cap]);
+            return !item.cap || user.caps[item.cap];
+          }).map((item) => {
+            const waiting = item.count === 'pendingMoney'
+              ? Number(counts?.pendingAdvances || 0) + Number(counts?.pendingExpenses || 0)
+              : item.count
+                ? Number(counts?.[item.count] || 0)
+                : 0;
             return (
               <NavLink key={item.to} to={item.to} end={item.end} title={item.label}>
                 <Icon name={item.icon} />
@@ -75,7 +96,7 @@ export function Shell() {
         <header className="top">
           <div className="who">
             <strong>{user.name}</strong>
-            <small>{user.roleLabel}</small>
+            <small>{user.roleLabel} · EGBE HR</small>
           </div>
           <div className="top-actions">
             <NotificationsBell />
@@ -85,7 +106,7 @@ export function Shell() {
             </button>
           </div>
         </header>
-        <Outlet />
+        <Outlet context={{ stats: counts }} />
       </div>
     </div>
   );

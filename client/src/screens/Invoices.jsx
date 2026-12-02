@@ -1,0 +1,302 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../api';
+import { useAuth } from '../auth';
+import { PdfPreviewModal } from './PdfPreviewModal';
+
+function monthNow() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+const emptyLine = () => ({ description: '', hours: '', billRate: '', amount: '' });
+
+function money(value) {
+  const n = Number(String(value ?? '').replace(/,/g, '').replace(/[^\d.-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function moneyText(value) {
+  return money(value).toFixed(2);
+}
+
+function lineAmount(line) {
+  if (line.amount !== undefined && line.amount !== '') return money(line.amount);
+  return money(line.hours) * money(line.billRate);
+}
+
+function totalsFromLines(lines, vatValue = '0') {
+  const subtotal = (lines || []).reduce((sum, line) => sum + lineAmount(line), 0);
+  const vat = money(vatValue);
+  return {
+    subtotal: moneyText(subtotal),
+    vat: moneyText(vat),
+    total: moneyText(subtotal + vat),
+  };
+}
+
+export function Invoices() {
+  const { user } = useAuth();
+  const [rows, setRows] = useState([]);
+  const [clients, setClients] = useState([]);
+  const [draft, setDraft] = useState({
+    clientId: '',
+    period: monthNow(),
+    notes: '',
+    lines: [emptyLine()],
+    subtotal: '0.00',
+    vat: '',
+    total: '0.00',
+  });
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [pdfPreview, setPdfPreview] = useState(null);
+  const [aged, setAged] = useState(null);
+  const [margin, setMargin] = useState(null);
+  const canWrite = user.caps.clientWrite || user.caps.workerEditPay;
+
+  function load() {
+    api.invoices().then((data) => setRows(data.invoices || [])).catch((err) => setError(err.message));
+    api.clients().then((data) => setClients(data.clients || [])).catch(() => {});
+    api.invoicesAged().then(setAged).catch(() => setAged(null));
+    api.marginReport(draft.period).then(setMargin).catch(() => setMargin(null));
+  }
+
+  useEffect(() => {
+    if (user.caps.clientRead) load();
+  }, [user]);
+
+  if (!user.caps.clientRead) return <p className="page">You do not have access to this screen.</p>;
+
+  function applyTotals(nextDraft) {
+    const totals = totalsFromLines(nextDraft.lines, nextDraft.vat);
+    return {
+      ...nextDraft,
+      subtotal: totals.subtotal,
+      total: totals.total,
+      // Keep VAT blank until someone types it; blank means 0 on the invoice.
+      vat: nextDraft.vat === '' || nextDraft.vat === undefined ? '' : totals.vat,
+    };
+  }
+
+  async function prefill() {
+    if (!draft.clientId) {
+      setError('Choose a client first.');
+      return;
+    }
+    setError('');
+    try {
+      const data = await api.invoicePrefill({ clientId: draft.clientId, period: draft.period });
+      setDraft(applyTotals({
+        ...draft,
+        clientId: String(data.clientId),
+        period: data.period,
+        lines: data.lines.length
+          ? data.lines.map((line) => ({
+            description: line.description,
+            hours: String(line.hours ?? ''),
+            billRate: line.billRate,
+            amount: line.amount,
+            timesheetLineId: line.timesheetLineId,
+            payCost: line.payCost,
+          }))
+          : [emptyLine()],
+        vat: draft.vat || '',
+        notes: draft.notes,
+      }));
+      setMessage(data.lines.length ? `Prefillied ${data.lines.length} unbilled line(s).` : 'No unbilled locked hours — add lines manually.');
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function updateLine(index, patch) {
+    setDraft((current) => {
+      const lines = current.lines.map((line, i) => {
+        if (i !== index) return line;
+        const next = { ...line, ...patch };
+        if ((patch.hours !== undefined || patch.billRate !== undefined) && patch.amount === undefined) {
+          const hours = money(next.hours);
+          const rate = money(next.billRate);
+          if (hours && rate) next.amount = moneyText(hours * rate);
+        }
+        return next;
+      });
+      return applyTotals({ ...current, lines });
+    });
+  }
+
+  async function create(event, { preview = false } = {}) {
+    event.preventDefault();
+    setError('');
+    try {
+      const totals = totalsFromLines(draft.lines, draft.vat);
+      const body = {
+        clientId: Number(draft.clientId),
+        period: draft.period,
+        notes: draft.notes,
+        lines: draft.lines
+          .filter((line) => line.description || line.amount)
+          .map((line) => ({
+            description: line.description,
+            hours: Number(line.hours || 0),
+            billRate: line.billRate,
+            amount: moneyText(lineAmount(line)),
+            timesheetLineId: line.timesheetLineId || null,
+            payCost: line.payCost || '0',
+          })),
+        vat: draft.vat === '' || draft.vat === undefined ? '' : totals.vat,
+      };
+      const created = await api.generateInvoice(body);
+      setMessage(`Draft ${created.number} created · total ${created.total} AED.`);
+      load();
+      if (preview) {
+        setPdfPreview({
+          title: created.number,
+          src: api.invoicePdfUrl(created.id),
+          downloadHref: api.invoicePdfUrl(created.id, { download: true }),
+        });
+      }
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  return (
+    <section className="page">
+      <div className="page-head">
+        <div>
+          <p className="eyebrow">Finance</p>
+          <h1>Invoices</h1>
+          <p className="lede">Line amounts drive the invoice total. Company address and bank details come from Settings.</p>
+        </div>
+      </div>
+      {error ? <p className="banner banner-bad">{error}</p> : null}
+      {message ? <p className="banner">{message}</p> : null}
+      {aged?.buckets ? (
+        <div className="facts">
+          <article className="fact"><span>AR 0–30</span><strong>{aged.buckets.d0_30}</strong></article>
+          <article className="fact"><span>AR 31–60</span><strong>{aged.buckets.d31_60}</strong></article>
+          <article className="fact"><span>AR 61–90</span><strong>{aged.buckets.d61_90}</strong></article>
+          <article className="fact"><span>AR 90+</span><strong>{aged.buckets.d90_plus}</strong></article>
+        </div>
+      ) : null}
+      {margin?.rows?.length ? (
+        <div className="panel">
+          <h2>Margin · {margin.period}</h2>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Client</th><th>Site</th><th>Bill</th><th>Pay cost</th><th>Margin</th></tr></thead>
+              <tbody>
+                {margin.rows.slice(0, 12).map((row, index) => (
+                  <tr key={`${row.clientId}-${row.siteId}-${index}`}>
+                    <td>{row.clientName}</td>
+                    <td>{row.siteName}</td>
+                    <td>{row.bill}</td>
+                    <td>{row.payCost}</td>
+                    <td>{row.margin}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+      {canWrite ? (
+        <form className="panel form-card" onSubmit={(event) => create(event)}>
+          <h2>Generate invoice</h2>
+          <div className="grid">
+            <label>Client
+              <select required value={draft.clientId} onChange={(e) => setDraft({ ...draft, clientId: e.target.value })}>
+                <option value="">Choose…</option>
+                {clients.map((c) => <option key={c.id} value={c.id}>{c.legalName}</option>)}
+              </select>
+            </label>
+            <label>Period
+              <input type="month" value={draft.period} onChange={(e) => setDraft({ ...draft, period: e.target.value })} />
+            </label>
+            <label>Notes
+              <input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
+            </label>
+            <label>VAT (optional — enter only if charging VAT)
+              <input
+                value={draft.vat}
+                placeholder="0.00"
+                onChange={(e) => {
+                  setDraft((current) => applyTotals({ ...current, vat: e.target.value }));
+                }}
+              />
+            </label>
+          </div>
+          <div className="actions">
+            <button className="button button-quiet" type="button" onClick={prefill}>Prefill unbilled hours</button>
+            <button className="button button-quiet" type="button" onClick={() => setDraft(applyTotals({ ...draft, lines: [...draft.lines, emptyLine()] }))}>Add line</button>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Description</th><th>Hours</th><th>Rate</th><th>Amount</th></tr>
+              </thead>
+              <tbody>
+                {draft.lines.map((line, index) => (
+                  <tr key={index}>
+                    <td><input value={line.description} onChange={(e) => updateLine(index, { description: e.target.value })} /></td>
+                    <td><input value={line.hours} onChange={(e) => updateLine(index, { hours: e.target.value })} /></td>
+                    <td><input value={line.billRate} onChange={(e) => updateLine(index, { billRate: e.target.value })} /></td>
+                    <td><input value={line.amount} onChange={(e) => updateLine(index, { amount: e.target.value })} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="facts">
+            <article className="fact"><span>Subtotal</span><strong>{draft.subtotal}</strong></article>
+            <article className="fact"><span>VAT</span><strong>{draft.vat || '0.00'}</strong></article>
+            <article className="fact"><span>Invoice total</span><strong>{draft.total}</strong></article>
+          </div>
+          <div className="actions">
+            <button className="button" type="submit">Save draft</button>
+            <button className="button button-quiet" type="button" onClick={(event) => create(event, { preview: true })}>Save & preview PDF</button>
+          </div>
+        </form>
+      ) : null}
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Number</th><th>Client</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <td><Link to={`/hr/invoices/${row.id}`}>{row.number}</Link></td>
+                <td>{row.clientName}</td>
+                <td>{row.total}</td>
+                <td>{row.paidTotal}</td>
+                <td>{row.balance}</td>
+                <td><span className="pill">{row.status}</span></td>
+                <td className="row-actions">
+                  <button
+                    className="button button-quiet"
+                    type="button"
+                    onClick={() => setPdfPreview({
+                      title: row.number,
+                      src: api.invoicePdfUrl(row.id),
+                      downloadHref: api.invoicePdfUrl(row.id, { download: true }),
+                    })}
+                  >
+                    Preview
+                  </button>
+                  <a className="button button-quiet" href={api.invoicePdfUrl(row.id, { download: true })}>Download</a>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <PdfPreviewModal
+        title={pdfPreview?.title}
+        src={pdfPreview?.src}
+        downloadHref={pdfPreview?.downloadHref}
+        onClose={() => setPdfPreview(null)}
+      />
+    </section>
+  );
+}

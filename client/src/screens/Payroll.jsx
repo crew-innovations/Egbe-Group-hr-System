@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { PdfPreviewModal } from './PdfPreviewModal';
 
 function monthNow() {
   const now = new Date();
@@ -10,38 +11,76 @@ function monthNow() {
 
 export function Payroll() {
   const { user } = useAuth();
+  const [view, setView] = useState('profile');
   const [period, setPeriod] = useState(monthNow);
-  const [rows, setRows] = useState([]);
-  const [workers, setWorkers] = useState([]);
-  const [workerId, setWorkerId] = useState('');
+  const [runType, setRunType] = useState('monthly');
+  const [runs, setRuns] = useState([]);
+  const [active, setActive] = useState(null);
+  const [slips, setSlips] = useState([]);
+  const [profilePay, setProfilePay] = useState([]);
+  const [balances, setBalances] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [pdfPreview, setPdfPreview] = useState(null);
 
-  function load(nextPeriod = period) {
-    api.payroll(nextPeriod).then((data) => {
-      setRows(data.payslips || []);
-      setPeriod(data.period);
-    }).catch((err) => setError(err.message));
+  function loadRuns() {
+    api.payrollRuns().then((data) => setRuns(data.runs || [])).catch((err) => setError(err.message));
+  }
+
+  function loadProfilePay() {
+    api.payrollProfilePay().then((data) => setProfilePay(data.workers || [])).catch((err) => setError(err.message));
+  }
+
+  function loadBalances() {
+    api.payrollBalances(period).then((data) => setBalances(data.workers || [])).catch((err) => setError(err.message));
+  }
+
+  async function openRun(id) {
+    const data = await api.payrollRun(id);
+    setActive(data);
+    if (['locked', 'paid'].includes(data.run.status)) {
+      const slipData = await api.payroll(data.run.period);
+      setSlips(slipData.payslips || []);
+    } else {
+      setSlips([]);
+    }
   }
 
   useEffect(() => {
-    if (!user.caps.workerEditPay) return;
-    load();
-    api.workers().then((data) => setWorkers(data.workers || [])).catch(() => setWorkers([]));
+    if (user.caps.workerEditPay) {
+      loadRuns();
+      loadProfilePay();
+    }
   }, [user.caps.workerEditPay]);
+
+  useEffect(() => {
+    if (user.caps.workerEditPay && view === 'balances') loadBalances();
+  }, [user.caps.workerEditPay, view, period]);
 
   if (!user.caps.workerEditPay) return <p className="page">You do not have access to this screen.</p>;
 
-  async function issue(event) {
-    event.preventDefault();
+  async function calculate() {
     setError('');
     setMessage('');
     try {
-      await api.issuePayslip({ workerId: Number(workerId), period });
-      setMessage('Pay receipt issued. The worker can open it on Pay.');
-      setWorkerId('');
+      const created = await api.createPayrollRun({ period, runType });
+      setMessage(`Draft ${created.run.runType} run for ${created.run.period} calculated (${created.lines.length} workers).`);
+      loadRuns();
+      await openRun(created.run.id);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function step(action) {
+    if (!active?.run) return;
+    setError('');
+    try {
+      await api.advancePayrollRun(active.run.id, { step: action });
+      setMessage(`Run moved to ${action.replace(/_/g, ' ')}.`);
+      loadRuns();
+      await openRun(active.run.id);
       window.dispatchEvent(new Event('egbe-queues'));
-      load();
     } catch (err) {
       setError(err.message);
     }
@@ -49,62 +88,238 @@ export function Payroll() {
 
   return (
     <section className="page">
-      <p className="eyebrow">Payroll</p>
-      <h1>Pay receipts</h1>
-      <p className="lede">
-        Issue monthly receipts from the worker pay profile, approved overtime hours, and unpaid leave.
-        Salary and allowances are edited on the <Link to="/hr/workers">worker pay</Link> section — not here twice.
-      </p>
+      <div className="page-head">
+        <div>
+          <p className="eyebrow">Payroll</p>
+          <h1>Payroll</h1>
+          <p className="lede">
+            Profile salaries for every worker, then run OT/leave payslips. Money queues: <Link to="/hr/money">Money</Link>.
+          </p>
+        </div>
+      </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
 
-      <div className="filters">
-        <label>Month
-          <input type="month" value={period} onChange={(e) => { setPeriod(e.target.value); load(e.target.value); }} />
-        </label>
+      <div className="chips">
+        <button type="button" className={view === 'profile' ? 'chip chip-on' : 'chip'} onClick={() => setView('profile')}>Profile pay</button>
+        <button type="button" className={view === 'balances' ? 'chip chip-on' : 'chip'} onClick={() => setView('balances')}>Balances</button>
+        <button type="button" className={view === 'runs' ? 'chip chip-on' : 'chip'} onClick={() => setView('runs')}>Pay runs</button>
       </div>
 
-      <form className="panel form-card" onSubmit={issue}>
-        <h2>Issue receipt</h2>
-        <div className="grid">
-          <label>Worker
-            <select required value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
-              <option value="">Choose…</option>
-              {workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}</option>)}
-            </select>
-          </label>
-        </div>
-        <div className="actions"><button className="button" type="submit">Issue / refresh receipt</button></div>
-      </form>
-
-      {rows.length === 0 ? <p className="empty-card">No receipts for {period} yet.</p> : (
+      {view === 'profile' ? (
         <div className="table-wrap">
           <table>
             <thead>
-              <tr><th>Worker</th><th>Basic</th><th>Allowances</th><th>OT</th><th>Unpaid deduct</th><th>Net</th></tr>
+              <tr>
+                <th>Worker</th>
+                <th>Trade</th>
+                <th>Basis</th>
+                <th>Rate</th>
+                <th>Housing</th>
+                <th>Transport</th>
+                <th>Food</th>
+                <th>Other</th>
+                <th>Site overrides</th>
+                <th>Notes</th>
+              </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr key={row.id}>
-                  <td>{row.workerName}</td>
-                  <td>{row.basic}</td>
-                  <td>
-                    {(
-                      Number(row.allowHousing || 0)
-                      + Number(row.allowTransport || 0)
-                      + Number(row.allowFood || 0)
-                      + Number(row.allowOther || 0)
-                    ).toFixed(2)}
-                  </td>
-                  <td>{row.overtimePay}</td>
-                  <td>{row.unpaidDeduction}</td>
-                  <td><strong>{row.net}</strong></td>
+              {profilePay.length ? profilePay.map((row) => (
+                <tr key={row.workerId}>
+                  <td><Link to={`/hr/workers/${row.workerId}`}>{row.workerName}</Link></td>
+                  <td>{row.trade || '—'}</td>
+                  <td><span className="pill">{row.payBasis}</span></td>
+                  <td><strong>{row.basic}</strong></td>
+                  <td>{row.allowHousing}</td>
+                  <td>{row.allowTransport}</td>
+                  <td>{row.allowFood}</td>
+                  <td>{row.allowOther}</td>
+                  <td>{row.siteRateCount ? `${row.siteRateCount} site(s)` : '—'}</td>
+                  <td>{row.warning ? <span className="pill pill-warn">{row.warning}</span> : '—'}</td>
                 </tr>
-              ))}
+              )) : (
+                <tr><td colSpan={10}><div className="empty-card">No workers yet.</div></td></tr>
+              )}
             </tbody>
           </table>
         </div>
-      )}
+      ) : null}
+
+      {view === 'balances' ? (
+        <>
+          <div className="filters">
+            <label>Period
+              <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} />
+            </label>
+            <button className="button button-quiet" type="button" onClick={loadBalances}>Refresh</button>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Worker</th>
+                  <th>Basis</th>
+                  <th>Rate</th>
+                  <th>Site override</th>
+                  <th>Earned</th>
+                  <th>Paid</th>
+                  <th>Advances open</th>
+                  <th>Still to pay</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {balances.length ? balances.map((row) => (
+                  <tr key={row.workerId}>
+                    <td><Link to={`/hr/workers/${row.workerId}`}>{row.workerName}</Link></td>
+                    <td><span className="pill">{row.payBasis}</span></td>
+                    <td>{row.rate}</td>
+                    <td>{row.siteOverride || '—'}</td>
+                    <td>{row.earned}</td>
+                    <td>{row.paid}</td>
+                    <td>{row.advancesOpen}</td>
+                    <td><strong>{row.stillToPay}</strong></td>
+                    <td>
+                      <span className={
+                        row.paidStatus === 'paid' ? 'pill'
+                          : row.paidStatus === 'partial' ? 'pill pill-warn'
+                            : row.paidStatus === 'unpaid' ? 'pill pill-bad'
+                              : 'pill'
+                      }>
+                        {row.paidStatus}
+                      </span>
+                    </td>
+                  </tr>
+                )) : (
+                  <tr><td colSpan={9}><div className="empty-card">No balance rows for this period.</div></td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+
+      {view === 'runs' ? (
+        <>
+      <div className="filters">
+        <label>Period
+          <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} />
+        </label>
+        <label>Run type
+          <select value={runType} onChange={(e) => setRunType(e.target.value)}>
+            <option value="monthly">Monthly</option>
+            <option value="final">Final settlement</option>
+          </select>
+        </label>
+        <button className="button" type="button" onClick={calculate}>Calculate / refresh draft</button>
+      </div>
+
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Period</th><th>Type</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {runs.map((run) => (
+              <tr key={run.id}>
+                <td>{run.period}</td>
+                <td>{run.runType}</td>
+                <td><span className="pill">{run.status}</span></td>
+                <td><button className="button button-quiet" type="button" onClick={() => openRun(run.id)}>Open</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {active ? (
+        <div className="panel form-card">
+          <h2>{active.run.period} · {active.run.runType} · {active.run.status}</h2>
+          <p className="hint">
+            WPS bank/ID ready: {active.wpsReady ? 'yes' : `no (${active.wpsFailCount} missing)`}
+            {' · '}target pay-by-1st {active.wpsOnTimeTarget}%
+            {active.priorOnTimePercent != null
+              ? ` · prior period on-time runs ${active.priorOnTimePercent}%`
+              : ' · prior on-time % not available yet'}
+          </p>
+          <div className="actions">
+            {active.run.status === 'draft' ? <button className="button" type="button" onClick={() => step('hr_checked')}>HR check</button> : null}
+            {active.run.status === 'hr_checked' ? <button className="button" type="button" onClick={() => step('finance_approved')}>Finance approve</button> : null}
+            {active.run.status === 'finance_approved' ? <button className="button" type="button" onClick={() => step('director_approved')}>Director approve</button> : null}
+            {['director_approved', 'finance_approved'].includes(active.run.status) ? <button className="button" type="button" onClick={() => step('locked')}>Lock & publish slips</button> : null}
+            {active.run.status === 'locked' ? (
+              <>
+                <a className="button" href={api.payrollWpsUrl(active.run.id)}>Download WPS SIF</a>
+                <button className="button" type="button" onClick={() => step('paid')}>Mark paid</button>
+              </>
+            ) : null}
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Worker</th>
+                  <th>Gross</th>
+                  <th>Net</th>
+                  <th>Prior ({active.priorPeriod})</th>
+                  <th>Δ</th>
+                  <th>WPS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(active.lines || []).map((line) => (
+                  <tr key={line.id || line.workerId}>
+                    <td>{line.workerName}</td>
+                    <td>{line.gross}</td>
+                    <td>{line.net}</td>
+                    <td>{line.priorNet ?? '—'}</td>
+                    <td>{line.netDelta ?? '—'}</td>
+                    <td>{line.wpsOk ? 'OK' : 'Missing'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {slips.length ? (
+            <>
+              <h3>Published payslips</h3>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Worker</th><th>Net</th><th /></tr></thead>
+                  <tbody>
+                    {slips.map((slip) => (
+                      <tr key={slip.id}>
+                        <td>{slip.workerName}</td>
+                        <td>{slip.net} {slip.currency}</td>
+                        <td className="row-actions">
+                          <button
+                            className="button button-quiet"
+                            type="button"
+                            onClick={() => setPdfPreview({
+                              title: `Payslip · ${slip.workerName} · ${slip.period}`,
+                              src: api.payslipPdfUrl(slip.id),
+                              downloadHref: api.payslipPdfUrl(slip.id, { download: true }),
+                            })}
+                          >
+                            Preview
+                          </button>
+                          <a className="button button-quiet" href={api.payslipPdfUrl(slip.id, { download: true })}>Download</a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+        </>
+      ) : null}
+      <PdfPreviewModal
+        title={pdfPreview?.title}
+        src={pdfPreview?.src}
+        downloadHref={pdfPreview?.downloadHref}
+        onClose={() => setPdfPreview(null)}
+      />
     </section>
   );
 }

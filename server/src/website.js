@@ -22,7 +22,11 @@ function authHeader() {
 
 function cleanMessage(data) {
   const raw = data?.message || 'The website did not accept this vacancy.';
-  return String(raw).replace(/<[^>]+>/g, '');
+  const text = String(raw).replace(/<[^>]+>/g, '');
+  if (/no route was found/i.test(text) || data?.code === 'rest_no_route') {
+    return 'Candidate bridge missing. Install/activate the “EGBE HR Candidate Bridge” plugin, then Settings → Permalinks → Save. Sync uses /wp-json/egbe/v1/candidates (not the wp-admin list URL).';
+  }
+  return text;
 }
 
 function mapCandidateStatus(value) {
@@ -133,24 +137,108 @@ export async function syncStoredVacancies() {
   }
 }
 
+function syncKey() {
+  return String(process.env.WEBSITE_SYNC_KEY || '').trim();
+}
+
+function candidateListHeaders() {
+  const headers = {};
+  if (websiteConfigured()) headers.Authorization = authHeader();
+  const key = syncKey();
+  if (key) headers['X-EGBE-Sync-Key'] = key;
+  return headers;
+}
+
+export function websiteSyncKey() {
+  return syncKey();
+}
+
+async function vacancyWpMap() {
+  const vacancies = await query('SELECT id, wp_id FROM vacancies WHERE wp_id IS NOT NULL');
+  return new Map(vacancies.rows.map((row) => [Number(row.wp_id), row.id]));
+}
+
+/** Normalize a website candidate payload (custom egbe/v1 or legacy CPT shape). */
+export async function upsertWebsiteCandidate(post, byWp = null) {
+  const vacancyByWp = byWp || await vacancyWpMap();
+  const meta = post.meta || {};
+  const reference = String(meta._egbe_ref || '').trim() || `CN-WP-${post.id}`;
+  const profile = meta._egbe_profile || {};
+  const name = String(post.title?.rendered || post.title || '').replace(/<[^>]+>/g, '').trim()
+    || profileValue(profile, ['Full name', 'Name', 'name'])
+    || reference;
+  const email = String(meta._egbe_email || profileValue(profile, ['Email', 'email']) || '').trim();
+  const phone = String(meta._egbe_phone || profileValue(profile, ['Phone', 'Mobile', 'phone']) || '').trim();
+  const trade = String(meta._egbe_category || profileValue(profile, ['Trade', 'Job category', 'Category']) || '').trim();
+  const nationality = profileValue(profile, ['Nationality', 'nationality']);
+  const visaNote = String(meta._egbe_visa || profileValue(profile, ['Visa', 'Visa status']) || '').trim();
+  const status = mapCandidateStatus(meta._egbe_status);
+  const vacancyId = vacancyByWp.get(Number(meta._egbe_vacancy)) || null;
+  const existing = await query(
+    'SELECT * FROM candidates WHERE wp_id = $1 OR lower(reference) = lower($2) LIMIT 1',
+    [post.id, reference],
+  );
+  let cvStored = existing.rows[0]?.cv_stored || '';
+  let cvName = existing.rows[0]?.cv_name || '';
+  if (!cvStored) {
+    const cv = await downloadCv(meta._egbe_files);
+    cvStored = cv.stored;
+    cvName = cv.name;
+  }
+  if (existing.rowCount) {
+    await query(
+      `UPDATE candidates SET
+         reference = $2, vacancy_id = COALESCE($3, vacancy_id), name = $4, email = $5, phone = $6,
+         nationality = $7, trade = $8, visa_note = $9, status = CASE WHEN status = 'placed' THEN status ELSE $10 END,
+         cv_stored = CASE WHEN cv_stored = '' THEN $11 ELSE cv_stored END,
+         cv_name = CASE WHEN cv_name = '' THEN $12 ELSE cv_name END,
+         wp_id = $13
+       WHERE id = $1`,
+      [
+        existing.rows[0].id, reference, vacancyId, name, email, phone, nationality, trade, visaNote,
+        existing.rows[0].status === 'placed' ? 'placed' : status, cvStored, cvName, post.id,
+      ],
+    );
+    return { action: 'updated', id: existing.rows[0].id, reference };
+  }
+  const created = await query(
+    `INSERT INTO candidates (
+       reference, vacancy_id, name, email, phone, nationality, trade, visa_note, cv_stored, cv_name, status, wp_id
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+    [reference, vacancyId, name, email, phone, nationality, trade, visaNote, cvStored, cvName, status, post.id],
+  );
+  return { action: 'imported', id: created.rows[0].id, reference };
+}
+
 export async function pullWebsiteCandidates() {
-  if (!websiteConfigured()) {
+  if (!websiteConfigured() && !syncKey()) {
     return { configured: false, imported: 0, updated: 0, errors: ['Website credentials are not set.'] };
   }
   const errors = [];
   let imported = 0;
   let updated = 0;
   let page = 1;
-  const vacancies = await query('SELECT id, wp_id FROM vacancies WHERE wp_id IS NOT NULL');
-  const byWp = new Map(vacancies.rows.map((row) => [Number(row.wp_id), row.id]));
+  const byWp = await vacancyWpMap();
 
+  // Prefer our bridge route (works without CPT show_in_rest). Fall back to legacy CPT REST.
+  const endpoints = [
+    (p) => `${site()}/wp-json/egbe/v1/candidates?per_page=50&page=${p}`,
+    (p) => `${site()}/wp-json/wp/v2/egbe_candidate?per_page=50&page=${p}&status=any&context=edit`,
+  ];
+
+  let useIndex = 0;
   while (page <= 20) {
-    const response = await fetch(
-      `${site()}/wp-json/wp/v2/egbe_candidate?per_page=50&page=${page}&status=any&context=edit`,
-      { headers: { Authorization: authHeader() } },
-    );
+    const headers = useIndex === 0
+      ? (syncKey() ? { 'X-EGBE-Sync-Key': syncKey() } : candidateListHeaders())
+      : candidateListHeaders();
+    const response = await fetch(endpoints[useIndex](page), { headers });
     const data = await response.json().catch(() => ([]));
     if (!response.ok) {
+      if (useIndex === 0 && (data?.code === 'rest_no_route' || /no route was found/i.test(String(data?.message || '')))) {
+        useIndex = 1;
+        page = 1;
+        continue;
+      }
       errors.push(cleanMessage(data));
       break;
     }
@@ -158,54 +246,9 @@ export async function pullWebsiteCandidates() {
 
     for (const post of data) {
       try {
-        const meta = post.meta || {};
-        const reference = String(meta._egbe_ref || '').trim() || `CN-WP-${post.id}`;
-        const profile = meta._egbe_profile || {};
-        const name = String(post.title?.rendered || post.title || '').replace(/<[^>]+>/g, '').trim()
-          || profileValue(profile, ['Full name', 'Name', 'name'])
-          || reference;
-        const email = String(meta._egbe_email || profileValue(profile, ['Email', 'email']) || '').trim();
-        const phone = String(meta._egbe_phone || profileValue(profile, ['Phone', 'Mobile', 'phone']) || '').trim();
-        const trade = String(meta._egbe_category || profileValue(profile, ['Trade', 'Job category', 'Category']) || '').trim();
-        const nationality = profileValue(profile, ['Nationality', 'nationality']);
-        const visaNote = String(meta._egbe_visa || profileValue(profile, ['Visa', 'Visa status']) || '').trim();
-        const status = mapCandidateStatus(meta._egbe_status);
-        const vacancyId = byWp.get(Number(meta._egbe_vacancy)) || null;
-        const existing = await query(
-          'SELECT * FROM candidates WHERE wp_id = $1 OR lower(reference) = lower($2) LIMIT 1',
-          [post.id, reference],
-        );
-        let cvStored = existing.rows[0]?.cv_stored || '';
-        let cvName = existing.rows[0]?.cv_name || '';
-        if (!cvStored) {
-          const cv = await downloadCv(meta._egbe_files);
-          cvStored = cv.stored;
-          cvName = cv.name;
-        }
-        if (existing.rowCount) {
-          await query(
-            `UPDATE candidates SET
-               reference = $2, vacancy_id = COALESCE($3, vacancy_id), name = $4, email = $5, phone = $6,
-               nationality = $7, trade = $8, visa_note = $9, status = CASE WHEN status = 'placed' THEN status ELSE $10 END,
-               cv_stored = CASE WHEN cv_stored = '' THEN $11 ELSE cv_stored END,
-               cv_name = CASE WHEN cv_name = '' THEN $12 ELSE cv_name END,
-               wp_id = $13
-             WHERE id = $1`,
-            [
-              existing.rows[0].id, reference, vacancyId, name, email, phone, nationality, trade, visaNote,
-              existing.rows[0].status === 'placed' ? 'placed' : status, cvStored, cvName, post.id,
-            ],
-          );
-          updated += 1;
-        } else {
-          await query(
-            `INSERT INTO candidates (
-               reference, vacancy_id, name, email, phone, nationality, trade, visa_note, cv_stored, cv_name, status, wp_id
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-            [reference, vacancyId, name, email, phone, nationality, trade, visaNote, cvStored, cvName, status, post.id],
-          );
-          imported += 1;
-        }
+        const result = await upsertWebsiteCandidate(post, byWp);
+        if (result.action === 'imported') imported += 1;
+        else updated += 1;
       } catch (error) {
         errors.push(`WP ${post.id}: ${error.message}`);
       }
@@ -215,11 +258,38 @@ export async function pullWebsiteCandidates() {
     page += 1;
   }
 
-  return { configured: true, imported, updated, errors };
+  return { configured: true, imported, updated, errors, source: useIndex === 0 ? 'egbe/v1' : 'wp/v2' };
+}
+
+export async function pushCandidateStatus(row) {
+  if (!websiteConfigured() || !row?.wp_id) return { skipped: true };
+  const statusMap = {
+    new: 'profile submitted',
+    screening: 'CV screening',
+    interview: 'interview',
+    hold: 'on hold',
+    placed: 'placed',
+    rejected: 'not selected',
+  };
+  const payload = {
+    meta: {
+      _egbe_status: statusMap[row.status] || row.status || 'profile submitted',
+    },
+  };
+  const response = await fetch(`${site()}/wp-json/wp/v2/egbe_candidate/${row.wp_id}`, {
+    method: 'POST',
+    headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok && response.status !== 404) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(cleanMessage(data));
+  }
+  return { skipped: false };
 }
 
 export function startCandidatePoll(intervalMs = 5 * 60 * 1000) {
-  if (!websiteConfigured()) return;
+  if (!websiteConfigured() && !syncKey()) return;
   const run = () => pullWebsiteCandidates()
     .then((result) => {
       if (result.imported || result.updated) {

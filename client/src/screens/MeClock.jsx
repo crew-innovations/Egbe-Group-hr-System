@@ -6,6 +6,7 @@ import {
 } from '../clockState';
 import { captureFromVideo, loadFaceModels } from '../face';
 import { Icon } from '../icons';
+import { PageSkeleton } from './Skeleton';
 
 export function MeClock() {
   const videoRef = useRef(null);
@@ -15,6 +16,7 @@ export function MeClock() {
   const [shiftId, setShiftId] = useState('');
   const [pin, setPin] = useState('');
   const [usePin, setUsePin] = useState(false);
+  const [tabletMode, setTabletMode] = useState(() => localStorage.getItem('egbe-tablet-clock') === '1');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -24,7 +26,7 @@ export function MeClock() {
   const [locating, setLocating] = useState(false);
 
   function load() {
-    return api.myClock().then((payload) => {
+    return api.myClock({ closeStale: '1' }).then((payload) => {
       setData(payload);
       const first = payload.sites?.[0];
       if (first) {
@@ -54,8 +56,9 @@ export function MeClock() {
   useEffect(() => { refreshLocation(); }, []);
 
   const openIn = signedInPunch(data?.punches || []);
-  const dayDone = Boolean(data?.signedInOnceToday) && !openIn;
-  const needCamera = Boolean(data?.privacyAccepted && !openIn && !dayDone && !usePin);
+  const pendingIn = data?.pendingSignIn || null;
+  const dayDone = Boolean(data?.signedInOnceToday) && !openIn && !pendingIn;
+  const needCamera = Boolean(data?.privacyAccepted && !openIn && !pendingIn && !dayDone && !usePin);
 
   useEffect(() => {
     let cancelled = false;
@@ -99,7 +102,7 @@ export function MeClock() {
   }, [needCamera]);
 
   if (error && !data) return <p className="page banner banner-bad">{error}</p>;
-  if (!data) return <p className="page">Opening clock…</p>;
+  if (!data) return <PageSkeleton rows={5} />;
 
   async function acceptPrivacy() {
     setError('');
@@ -128,14 +131,20 @@ export function MeClock() {
         descriptor = capture.descriptor;
         if (!descriptor) throw new Error('No face found. Face the camera and try again.');
       }
+      let deviceFingerprint = localStorage.getItem('egbe-device-fp') || '';
+      if (!deviceFingerprint) {
+        deviceFingerprint = `web-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
+        localStorage.setItem('egbe-device-fp', deviceFingerprint);
+      }
       const punch = await api.clockPunch({
         siteId: Number(siteId),
         shiftId: shiftId ? Number(shiftId) : null,
         kind: 'in',
-        source: usePin ? 'pin' : 'phone',
-        pin: usePin ? pin : undefined,
+        source: tabletMode ? 'tablet' : (usePin ? 'pin' : 'phone'),
+        pin: usePin || tabletMode ? pin : undefined,
         photo,
         descriptor,
+        deviceFingerprint,
         ...coords,
       });
       setMessage(punch.exception
@@ -157,10 +166,11 @@ export function MeClock() {
     setBusy(true);
     try {
       const punch = await quickSignOut(api, { ...data, punches: data.punches });
+      const next = await api.myClock();
+      setData(next);
       setMessage(punch.exception
         ? 'Sign-out needs review.'
-        : 'Signed out.');
-      await load();
+        : 'Signed out. Sign-in opens again tomorrow.');
     } catch (err) {
       setError(err.message);
       refreshLocation();
@@ -192,6 +202,29 @@ export function MeClock() {
     );
   }
 
+  if (pendingIn) {
+    return (
+      <section className="page">
+        <p className="eyebrow">Clock</p>
+        <h1>Waiting for review</h1>
+        {error ? <p className="banner banner-bad">{error}</p> : null}
+        {message ? <p className="banner">{message}</p> : null}
+        <div className="panel form-card">
+          <p>
+            Your sign-in at <strong>{formatClockTime(pendingIn.punchedAt)}</strong> needs HR approval
+            {pendingIn.exceptionReason ? ` (${pendingIn.exceptionReason})` : ''}.
+          </p>
+          <p className="hint">Sign-in is once per day. Sign out unlocks after an accepted sign-in.</p>
+          <p className="hint"><Link to="/me">Back to home</Link> · <Link to="/me/attendance">Attendance calendar</Link></p>
+        </div>
+      </section>
+    );
+  }
+
+  if (busy && openIn) {
+    return <PageSkeleton title rows={3} />;
+  }
+
   if (openIn) {
     return (
       <section className="page">
@@ -206,24 +239,28 @@ export function MeClock() {
           </div>
           <p className="clock-meta">{openIn.clientName} / {openIn.siteName}</p>
           <p className="hint" style={{ color: 'rgba(247,244,239,0.8)' }}>{locationHint}</p>
-          <button className="button button-signout" type="button" disabled={busy || locating || !location} onClick={signOutPunch}>
+          <button className="button button-signout" type="button" disabled={locating || !location} onClick={signOutPunch}>
             <Icon name="signout" />
-            {busy ? 'Signing out…' : 'Sign out'}
+            Sign out
           </button>
-          <p className="hint" style={{ color: 'rgba(247,244,239,0.75)' }}>You can only sign in once per day. After sign-out, clock-in stays closed until tomorrow.</p>
+          <p className="hint" style={{ color: 'rgba(247,244,239,0.75)' }}>Only sign out is available now. Sign-in stays closed until tomorrow.</p>
         </div>
       </section>
     );
   }
 
   if (dayDone) {
+    const autoOut = (data.punches || []).find((row) => row.kind === 'out' && row.source === 'auto');
     return (
       <section className="page">
         <p className="eyebrow">Clock</p>
         <h1>Done for today</h1>
         {message ? <p className="banner">{message}</p> : null}
         <div className="panel form-card">
-          <p>You already signed in today. Sign-in is allowed once per day.</p>
+          <p>You already completed attendance for today. Sign-in opens again tomorrow.</p>
+          {autoOut ? (
+            <p className="hint">You were automatically signed out after 12 hours ({formatClockTime(autoOut.punchedAt)}).</p>
+          ) : null}
           <p className="hint"><Link to="/me">Back to home</Link> · <Link to="/me/attendance">Attendance calendar</Link></p>
         </div>
       </section>
@@ -236,6 +273,14 @@ export function MeClock() {
       <h1>Sign in</h1>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
+      {data.signInByTime ? (
+        <p className="banner">
+          Sign in by <strong>{data.signInByTime}</strong> Dubai time
+          {data.signInRuleFrom || data.signInRuleTo
+            ? ` (${data.signInRuleFrom || '…'} → ${data.signInRuleTo || '…'})`
+            : ''}. After that, the punch is sent as an exception for HR.
+        </p>
+      ) : null}
       {!data.hasFacePhoto && !usePin ? (
         <p className="banner banner-bad">
           Add a face photo on <Link to="/me/profile">your profile</Link>, or use a PIN if HR set one.
@@ -279,12 +324,25 @@ export function MeClock() {
             Use PIN instead of face
           </label>
         ) : null}
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={tabletMode}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setTabletMode(on);
+              localStorage.setItem('egbe-tablet-clock', on ? '1' : '0');
+              if (on) setUsePin(true);
+            }}
+          />
+          Site tablet mode (shared device · PIN preferred)
+        </label>
         <div className="form-actions">
           <button className="button" type="submit" disabled={busy || !data.sites.length || !location}>
             {busy ? 'Checking…' : 'Sign in'}
           </button>
         </div>
-        <p className="hint">Location is taken automatically. Wrong place or face → sign-in is rejected.</p>
+        <p className="hint">Face + site location required. Wrong place or face → rejected. Once per day; then only Sign out.</p>
       </form>
     </section>
   );

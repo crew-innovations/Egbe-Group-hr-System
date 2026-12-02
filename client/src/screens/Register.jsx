@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { BootSkeleton } from './Skeleton';
 
 export function Register() {
   const { user, loading, register } = useAuth();

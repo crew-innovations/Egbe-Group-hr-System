@@ -1,0 +1,155 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api';
+import { useAuth } from '../auth';
+import { PageSkeleton } from './Skeleton';
+
+const companyFields = [
+  { key: 'companyLegalName', label: 'Legal name' },
+  { key: 'companyTradeName', label: 'Trade / brand name' },
+  { key: 'companyTagline', label: 'Tagline' },
+  { key: 'companyAddress', label: 'Company address' },
+  { key: 'companyTrn', label: 'Company TRN' },
+  { key: 'companyPhone', label: 'Phone' },
+  { key: 'companyEmail', label: 'Email' },
+  { key: 'bankName', label: 'Bank name' },
+  { key: 'bankAccountName', label: 'Account name' },
+  { key: 'bankIban', label: 'IBAN' },
+  { key: 'bankAccountNumber', label: 'Account number' },
+  { key: 'bankSwift', label: 'SWIFT / BIC' },
+];
+
+const payrollKeys = [
+  'deductionCapPercent', 'vatPercent', 'standardDayHours', 'ramadanDayHours', 'otFlagHours',
+  'dayFlagHours', 'emiratiMinBasic', 'partTimeMinHours', 'wpsOnTimePercent', 'selfieRetentionDays',
+];
+
+const attendanceFields = [
+  { key: 'signInByTime', label: 'Sign-in by (Dubai time HH:MM)', type: 'time' },
+  { key: 'signInRuleFrom', label: 'Deadline applies from', type: 'date' },
+  { key: 'signInRuleTo', label: 'Deadline applies until', type: 'date' },
+];
+
+export function Settings() {
+  const { user } = useAuth();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const canOpen = user.caps.staffManage || user.caps.workerEditPay || user.caps.clientWrite;
+  const canEditCompany = user.caps.staffManage || user.caps.clientWrite;
+  const canEditPayroll = user.caps.staffManage;
+  const canEditAttendance = user.caps.staffManage || user.caps.clientWrite;
+
+  useEffect(() => {
+    if (canOpen) {
+      api.settings().then(setData).catch((err) => setError(err.message));
+    }
+  }, [user, canOpen]);
+
+  if (!canOpen) {
+    return <p className="page">You do not have access to this screen.</p>;
+  }
+  if (!data) return <PageSkeleton />;
+
+  return (
+    <section className="page">
+      <p className="eyebrow">Control</p>
+      <h1>Company & payroll settings</h1>
+      <p className="lede">Your company address and bank details appear on tax invoices and contract PDFs.</p>
+      {error ? <p className="banner banner-bad">{error}</p> : null}
+      {message ? <p className="banner">{message}</p> : null}
+
+      <form className="panel form-card" onSubmit={async (event) => {
+        event.preventDefault();
+        if (!canEditCompany && !canEditPayroll && !canEditAttendance) return;
+        setError('');
+        try {
+          let payload = data;
+          if (!canEditPayroll) {
+            payload = Object.fromEntries([
+              ...companyFields.map(({ key }) => [key, data[key] ?? '']),
+              ...attendanceFields.map(({ key }) => [key, data[key] ?? '']),
+            ]);
+          }
+          setData(await api.saveSettings(payload));
+          setMessage('Settings saved.');
+        } catch (err) {
+          setError(err.message);
+        }
+      }}>
+        <h2>Company profile</h2>
+        <div className="grid">
+          {companyFields.map((field) => (
+            <label key={field.key}>{field.label}
+              <input
+                value={data[field.key] ?? ''}
+                disabled={!canEditCompany}
+                onChange={(e) => setData({ ...data, [field.key]: e.target.value })}
+              />
+            </label>
+          ))}
+        </div>
+
+        <h2>Attendance sign-in window</h2>
+        <p className="hint">Workers sign in once per day with face + site location. After the deadline, late punches go to the exception queue for accept/reject.</p>
+        <div className="grid">
+          {attendanceFields.map((field) => (
+            <label key={field.key}>{field.label}
+              <input
+                type={field.type}
+                value={data[field.key] ?? ''}
+                disabled={!canEditAttendance}
+                onChange={(e) => setData({ ...data, [field.key]: e.target.value })}
+              />
+            </label>
+          ))}
+        </div>
+
+        {canEditPayroll || user.caps.workerEditPay ? (
+          <>
+            <h2>UAE / payroll</h2>
+            <div className="grid">
+              {payrollKeys.map((key) => (
+                <label key={key}>{key}
+                  <input
+                    value={data[key] ?? ''}
+                    disabled={!canEditPayroll}
+                    onChange={(e) => setData({ ...data, [key]: e.target.value })}
+                  />
+                </label>
+              ))}
+              <label>Ramadan start<input type="date" value={data.ramadanStart || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, ramadanStart: e.target.value })} /></label>
+              <label>Ramadan end<input type="date" value={data.ramadanEnd || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, ramadanEnd: e.target.value })} /></label>
+              <label>Summer midday start<input type="time" value={data.summerMiddayStart || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, summerMiddayStart: e.target.value })} /></label>
+              <label>Summer midday end<input type="time" value={data.summerMiddayEnd || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, summerMiddayEnd: e.target.value })} /></label>
+            </div>
+          </>
+        ) : null}
+
+        {canEditCompany || canEditPayroll ? (
+          <div className="actions"><button className="button" type="submit">Save</button></div>
+        ) : null}
+      </form>
+
+      {user.caps.staffManage || user.caps.workerEditPay ? (
+        <div className="actions">
+          <button className="button button-quiet" type="button" onClick={async () => {
+            try {
+              const result = await api.runExpiryAlerts();
+              setMessage(`Expiry alerts queued (${result.sent}).`);
+            } catch (err) {
+              setError(err.message);
+            }
+          }}>Run expiry notifications</button>
+          <button className="button button-quiet" type="button" onClick={async () => {
+            try {
+              const result = await api.purgeSelfies();
+              setMessage(`Selfie purge: ${result.removedFiles} files cleared (retention ${result.retentionDays} days).`);
+            } catch (err) {
+              setError(err.message);
+            }
+          }}>Purge old punch selfies</button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
