@@ -20,7 +20,7 @@ export function Leave() {
 
   function load() {
     api.leaveQueue().then((data) => setRows(data.leave || [])).catch((err) => setError(err.message));
-    api.workers().then((data) => setWorkers(data.workers || [])).catch(() => setWorkers([]));
+    api.workers({ basic: '1' }).then((data) => setWorkers(data.workers || [])).catch(() => setWorkers([]));
   }
 
   useEffect(() => {

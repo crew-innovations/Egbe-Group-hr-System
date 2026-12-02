@@ -1076,7 +1076,7 @@ th, td { vertical-align: top; }
 }
 
 .clock-dash {
-  max-width: 40rem;
+  max-width: 70rem;
   border-radius: 28px;
   padding: 1.55rem 1.55rem 1.35rem;
   border: 0;
@@ -1508,7 +1508,7 @@ a.stat-card:hover {
   .button { padding: 0.45rem 0.7rem; }
 }
 
-/* —— System guide —— */
+/* ï¿½ï¿½ System guide ï¿½ï¿½ */
 .guide-stack { display: grid; gap: 1rem; margin-top: 0.75rem; }
 .guide-portal-grid {
   display: grid;
@@ -1599,7 +1599,7 @@ a.stat-card:hover {
   .guide-arrow { display: none; }
 }
 
-/* —— Worker portal shell + mobile —— */
+/* ï¿½ï¿½ Worker portal shell + mobile ï¿½ï¿½ */
 .me-bottom-nav,
 .me-more-sheet,
 .me-more-backdrop { display: none; }
@@ -1733,4 +1733,32 @@ a.stat-card:hover {
 
 @media (max-width: 420px) {
   .me-stat-grid { grid-template-columns: 1fr; }
+}
+
+/* ï¿½ï¿½ System guide SVG flowcharts ï¿½ï¿½ */
+.flowchart-wrap { margin-top: 0.5rem; }
+.flowchart-wrap h4 { margin: 0 0 0.65rem; color: var(--green-deep); }
+.flowchart-scroll {
+  overflow-x: auto;
+  padding: 0.35rem 0 0.5rem;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #f7faf5, #fff);
+  border: 1px solid var(--line);
+}
+.flowchart-svg { display: block; width: 100%; min-width: 36rem; height: auto; }
+.flowchart-mobile { display: none; list-style: none; margin: 0; padding: 0; gap: 0.55rem; }
+.flowchart-mobile li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.65rem;
+  align-items: start;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.flowchart-mobile p { margin: 0.15rem 0 0; color: var(--muted); font-size: 0.85rem; }
+@media (max-width: 800px) {
+  .flowchart-scroll { display: none; }
+  .flowchart-mobile { display: grid; }
 }

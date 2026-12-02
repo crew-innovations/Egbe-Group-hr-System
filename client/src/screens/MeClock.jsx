@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { ListShell } from '../components/ListShell';
+import { SectionCard } from '../components/DetailShell';
 import {
   formatClockTime, quickSignOut, readLocation, signedInPunch,
 } from '../clockState';
@@ -187,37 +189,34 @@ export function MeClock() {
 
   if (!data.privacyAccepted) {
     return (
-      <section className="page">
-        <p className="eyebrow">Clock</p>
-        <h1>Attendance privacy</h1>
+      <ListShell eyebrow="Clock" title="Attendance privacy" lede="Face and location are used only to confirm attendance at EGBE sites.">
         {error ? <p className="banner banner-bad">{error}</p> : null}
-        <div className="panel form-card">
+        <SectionCard title="Before you continue">
           <p>
-            Face photos and your phone location are used only to confirm attendance at EGBE sites.
             Sign-in is rejected if your face or location does not match the site.
           </p>
-          <button className="button" type="button" onClick={acceptPrivacy}>I understand — continue</button>
-        </div>
-      </section>
+          <div className="form-actions">
+            <button className="button" type="button" onClick={acceptPrivacy}>I understand — continue</button>
+          </div>
+        </SectionCard>
+      </ListShell>
     );
   }
 
   if (pendingIn) {
     return (
-      <section className="page">
-        <p className="eyebrow">Clock</p>
-        <h1>Waiting for review</h1>
+      <ListShell eyebrow="Clock" title="Waiting for review" lede="Your punch needs HR approval before the day continues.">
         {error ? <p className="banner banner-bad">{error}</p> : null}
         {message ? <p className="banner">{message}</p> : null}
-        <div className="panel form-card">
+        <SectionCard title="Pending sign-in">
           <p>
             Your sign-in at <strong>{formatClockTime(pendingIn.punchedAt)}</strong> needs HR approval
             {pendingIn.exceptionReason ? ` (${pendingIn.exceptionReason})` : ''}.
           </p>
           <p className="hint">Sign-in is once per day. Sign out unlocks after an accepted sign-in.</p>
           <p className="hint"><Link to="/me">Back to home</Link> · <Link to="/me/attendance">Attendance calendar</Link></p>
-        </div>
-      </section>
+        </SectionCard>
+      </ListShell>
     );
   }
 
@@ -227,9 +226,7 @@ export function MeClock() {
 
   if (openIn) {
     return (
-      <section className="page">
-        <p className="eyebrow">Clock</p>
-        <h1>Signed in</h1>
+      <ListShell eyebrow="Clock" title="Signed in" lede={`${openIn.clientName} / ${openIn.siteName}`}>
         {error ? <p className="banner banner-bad">{error}</p> : null}
         {message ? <p className="banner">{message}</p> : null}
         <div className="clock-dash clock-dash-compact">
@@ -245,32 +242,37 @@ export function MeClock() {
           </button>
           <p className="hint" style={{ color: 'rgba(247,244,239,0.75)' }}>Only sign out is available now. Sign-in stays closed until tomorrow.</p>
         </div>
-      </section>
+      </ListShell>
     );
   }
 
   if (dayDone) {
     const autoOut = (data.punches || []).find((row) => row.kind === 'out' && row.source === 'auto');
     return (
-      <section className="page">
-        <p className="eyebrow">Clock</p>
-        <h1>Done for today</h1>
+      <ListShell eyebrow="Clock" title="Done for today" lede="Sign-in opens again tomorrow.">
         {message ? <p className="banner">{message}</p> : null}
-        <div className="panel form-card">
-          <p>You already completed attendance for today. Sign-in opens again tomorrow.</p>
+        <SectionCard title="Attendance complete">
+          <p>You already completed attendance for today.</p>
           {autoOut ? (
             <p className="hint">You were automatically signed out after 12 hours ({formatClockTime(autoOut.punchedAt)}).</p>
           ) : null}
           <p className="hint"><Link to="/me">Back to home</Link> · <Link to="/me/attendance">Attendance calendar</Link></p>
-        </div>
-      </section>
+        </SectionCard>
+      </ListShell>
     );
   }
 
   return (
-    <section className="page">
-      <p className="eyebrow">Clock</p>
-      <h1>Sign in</h1>
+    <ListShell
+      eyebrow="Clock"
+      title="Sign in"
+      lede="Face + site location required. Once per day; then only Sign out."
+      stats={[
+        { key: 'sites', label: 'Sites today', value: data.sites.length, tone: 'green', icon: 'S' },
+        { key: 'loc', label: 'Location', value: location ? 'Ready' : 'Needed', tone: location ? 'green' : 'gold', icon: 'GPS' },
+        { key: 'face', label: 'Face', value: data.hasFacePhoto ? 'On file' : 'Missing', tone: data.hasFacePhoto ? 'green' : 'gold', icon: 'F' },
+      ]}
+    >
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
       {data.signInByTime ? (
@@ -286,64 +288,65 @@ export function MeClock() {
           Add a face photo on <Link to="/me/profile">your profile</Link>, or use a PIN if HR set one.
         </p>
       ) : null}
-      <form className="panel form-card" onSubmit={submitIn}>
-        <div className="field-stack">
-          <label>Site / shift
-            <select required value={`${siteId}|${shiftId}`} onChange={(e) => {
-              const [nextSite, nextShift] = e.target.value.split('|');
-              setSiteId(nextSite);
-              setShiftId(nextShift || '');
-            }}>
-              {data.sites.length === 0 ? <option value="">No rostered site today</option> : null}
-              {data.sites.map((site) => (
-                <option key={`${site.siteId}-${site.shiftId || 'p'}`} value={`${site.siteId}|${site.shiftId || ''}`}>
-                  {site.clientName} / {site.siteName}
-                  {site.startTime ? ` · ${site.startTime}–${site.endTime}` : ' · current placement'}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <p className={location ? 'hint' : 'banner banner-bad'}>{locationHint}</p>
-        {!location ? (
-          <button className="button button-quiet" type="button" onClick={refreshLocation}>Retry location</button>
-        ) : null}
-        {!usePin ? (
-          <div className="camera-box">
-            <video ref={videoRef} playsInline muted />
-            <p className="hint">{cameraReady ? 'Look at the camera, then submit.' : 'Starting camera…'}</p>
+      <SectionCard title="Today’s punch">
+        <form onSubmit={submitIn}>
+          <div className="field-stack">
+            <label>Site / shift
+              <select required value={`${siteId}|${shiftId}`} onChange={(e) => {
+                const [nextSite, nextShift] = e.target.value.split('|');
+                setSiteId(nextSite);
+                setShiftId(nextShift || '');
+              }}>
+                {data.sites.length === 0 ? <option value="">No rostered site today</option> : null}
+                {data.sites.map((site) => (
+                  <option key={`${site.siteId}-${site.shiftId || 'p'}`} value={`${site.siteId}|${site.shiftId || ''}`}>
+                    {site.clientName} / {site.siteName}
+                    {site.startTime ? ` · ${site.startTime}–${site.endTime}` : ' · current placement'}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-        ) : (
-          <label>Clock PIN
-            <input inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} required={usePin} />
-          </label>
-        )}
-        {data.hasClockPin ? (
+          <p className={location ? 'hint' : 'banner banner-bad'}>{locationHint}</p>
+          {!location ? (
+            <button className="button button-quiet" type="button" onClick={refreshLocation}>Retry location</button>
+          ) : null}
+          {!usePin ? (
+            <div className="camera-box">
+              <video ref={videoRef} playsInline muted />
+              <p className="hint">{cameraReady ? 'Look at the camera, then submit.' : 'Starting camera…'}</p>
+            </div>
+          ) : (
+            <label>Clock PIN
+              <input inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} required={usePin} />
+            </label>
+          )}
+          {data.hasClockPin ? (
+            <label className="check">
+              <input type="checkbox" checked={usePin} onChange={(e) => setUsePin(e.target.checked)} />
+              Use PIN instead of face
+            </label>
+          ) : null}
           <label className="check">
-            <input type="checkbox" checked={usePin} onChange={(e) => setUsePin(e.target.checked)} />
-            Use PIN instead of face
+            <input
+              type="checkbox"
+              checked={tabletMode}
+              onChange={(e) => {
+                const on = e.target.checked;
+                setTabletMode(on);
+                localStorage.setItem('egbe-tablet-clock', on ? '1' : '0');
+                if (on) setUsePin(true);
+              }}
+            />
+            Site tablet mode (shared device · PIN preferred)
           </label>
-        ) : null}
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={tabletMode}
-            onChange={(e) => {
-              const on = e.target.checked;
-              setTabletMode(on);
-              localStorage.setItem('egbe-tablet-clock', on ? '1' : '0');
-              if (on) setUsePin(true);
-            }}
-          />
-          Site tablet mode (shared device · PIN preferred)
-        </label>
-        <div className="form-actions">
-          <button className="button" type="submit" disabled={busy || !data.sites.length || !location}>
-            {busy ? 'Checking…' : 'Sign in'}
-          </button>
-        </div>
-        <p className="hint">Face + site location required. Wrong place or face → rejected. Once per day; then only Sign out.</p>
-      </form>
-    </section>
+          <div className="form-actions">
+            <button className="button" type="submit" disabled={busy || !data.sites.length || !location}>
+              {busy ? 'Checking…' : 'Sign in'}
+            </button>
+          </div>
+        </form>
+      </SectionCard>
+    </ListShell>
   );
 }

@@ -210,9 +210,64 @@ function blankWorker(body) {
   };
 }
 
+function sessionCookieName(portal) {
+  if (portal === 'me') return 'egbe_session_me';
+  if (portal === 'client') return 'egbe_session_client';
+  return 'egbe_session_hr';
+}
+
+function portalFromRequest(req) {
+  const header = String(req.get('x-egbe-portal') || req.body?.portal || '').toLowerCase();
+  if (header === 'me' || header === 'client' || header === 'hr') return header;
+  const referer = String(req.get('referer') || '');
+  try {
+    const path = new URL(referer).pathname;
+    if (path.startsWith('/me')) return 'me';
+    if (path.startsWith('/client')) return 'client';
+    if (path.startsWith('/hr')) return 'hr';
+  } catch {
+    /* ignore */
+  }
+  return '';
+}
+
+function tokenFromRequest(req, portalHint = '') {
+  const portal = portalHint || portalFromRequest(req);
+  const cookies = req.cookies || {};
+  if (portal === 'me') return cookies.egbe_session_me || cookies.egbe_session || '';
+  if (portal === 'client') return cookies.egbe_session_client || cookies.egbe_session || '';
+  if (portal === 'hr') return cookies.egbe_session_hr || cookies.egbe_session || '';
+  return cookies.egbe_session_hr
+    || cookies.egbe_session_me
+    || cookies.egbe_session_client
+    || cookies.egbe_session
+    || '';
+}
+
+function setSessionCookie(res, portal, token) {
+  const name = sessionCookieName(portal);
+  res.cookie(name, token, { httpOnly: true, sameSite: 'lax', path: '/' });
+  // Legacy single-cookie fallback for older clients during transition.
+  res.cookie('egbe_session', token, { httpOnly: true, sameSite: 'lax', path: '/' });
+}
+
+function clearSessionCookie(res, portal) {
+  res.clearCookie(sessionCookieName(portal), { path: '/' });
+  res.clearCookie('egbe_session', { path: '/' });
+}
+
 async function openSession(userId, portal) {
   const token = randomBytes(24).toString('hex');
-  await query('DELETE FROM sessions WHERE user_id = $1 AND portal = $2', [userId, portal]);
+  // Allow the same account on up to 2 devices/browsers per portal.
+  // sessions PK is token (no id column) — prune by created_at / token.
+  const existing = await query(
+    `SELECT token FROM sessions WHERE user_id = $1 AND portal = $2 ORDER BY created_at ASC, token ASC`,
+    [userId, portal],
+  );
+  if (existing.rowCount >= 2) {
+    const dropTokens = existing.rows.slice(0, existing.rowCount - 1).map((row) => row.token);
+    await query(`DELETE FROM sessions WHERE token = ANY($1::text[])`, [dropTokens]);
+  }
   await query('INSERT INTO sessions (token, user_id, portal) VALUES ($1, $2, $3)', [token, userId, portal]);
   return token;
 }
@@ -718,7 +773,9 @@ async function findWorker(user, id) {
 }
 
 const statsCache = new Map();
-const STATS_TTL_MS = 20000;
+const STATS_TTL_MS = 60000;
+const navStatsCache = new Map();
+const NAV_STATS_TTL_MS = 30000;
 
 function normal(value) {
   return String(value || '').replace(/\s+/g, '').toUpperCase();
@@ -1098,7 +1155,7 @@ export function registerRoutes(app) {
     );
     const user = mapUser(created.rows[0]);
     const token = await openSession(user.id, 'hr');
-    res.cookie('egbe_session', token, { httpOnly: true, sameSite: 'lax', path: '/' });
+    setSessionCookie(res, 'hr', token);
     res.json(publicUser(user, 'hr'));
   });
 
@@ -1120,28 +1177,99 @@ export function registerRoutes(app) {
     }
     const portal = req.body.portal === 'me' ? 'me' : req.body.portal === 'client' ? 'client' : 'hr';
     const token = await openSession(user.id, portal);
-    res.cookie('egbe_session', token, { httpOnly: true, sameSite: 'lax', path: '/' });
+    setSessionCookie(res, portal, token);
     res.json(publicUser(user, portal));
   });
 
   app.post('/api/auth/logout', async (req, res) => {
-    const token = req.cookies?.egbe_session || '';
+    const portal = portalFromRequest(req) || 'hr';
+    const token = tokenFromRequest(req, portal);
     if (token) await query('DELETE FROM sessions WHERE token = $1', [token]);
-    res.clearCookie('egbe_session', { path: '/' });
+    clearSessionCookie(res, portal);
     res.json({ ok: true });
   });
 
   app.get('/api/auth/me', async (req, res) => {
-    const session = await userFromToken(req.cookies?.egbe_session);
+    const session = await userFromToken(tokenFromRequest(req));
     if (!session) throw new HttpError(401, 'Sign in required.');
     res.json(publicUser(session.user, session.portal));
   });
 
   app.use('/api', async (req, res, next) => {
-    const session = await userFromToken(req.cookies?.egbe_session);
+    const session = await userFromToken(tokenFromRequest(req));
     req.user = session?.user || null;
     req.portal = session?.portal || '';
     next();
+  });
+
+  // Lightweight badge counts for the sidebar — no full worker hydration.
+  app.get('/api/stats/nav', async (req, res) => {
+    requirePortal(req.user);
+    const cacheKey = `nav:${req.user.id}:${req.user.role}`;
+    const cached = navStatsCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < NAV_STATS_TTL_MS) {
+      return res.json(cached.payload);
+    }
+
+    const tasks = [];
+    const idx = {};
+    if (req.user.caps.workerRead) {
+      idx.openOnboarding = tasks.length;
+      tasks.push(query(
+        `SELECT COUNT(*)::int AS count FROM workers w
+         WHERE NOT EXISTS (
+           SELECT 1 FROM onboarding_steps s
+           WHERE s.worker_id = w.id AND s.step_key = 'ready' AND s.done = true
+         )`,
+      ));
+    }
+    if (req.user.caps.requestManage) {
+      idx.pendingRequests = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM profile_requests WHERE status = 'pending'`));
+      idx.pendingLetters = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM letter_requests WHERE status = 'pending'`));
+      idx.pendingLeave = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM leave_requests WHERE status = 'pending'`));
+    }
+    if (req.user.caps.attendance) {
+      idx.openExceptions = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM punches WHERE exception = true AND status = 'pending'`));
+    }
+    if (req.user.caps.timesheetApprove || req.user.caps.timesheetLock) {
+      idx.draftTimesheets = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM timesheet_lines WHERE status = 'draft'`));
+    }
+    if (req.user.caps.requestManage || req.user.caps.workerEditPay) {
+      idx.pendingAdvances = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM advances WHERE status IN ('requested','supervisor_ok','hr_ok')`));
+      idx.pendingExpenses = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM expense_claims WHERE status = 'requested'`));
+    }
+
+    const results = await Promise.all(tasks);
+    const countAt = (key) => (idx[key] != null ? results[idx[key]].rows[0].count : 0);
+    const payload = {
+      openOnboarding: countAt('openOnboarding'),
+      pendingRequests: countAt('pendingRequests'),
+      pendingLetters: countAt('pendingLetters'),
+      pendingLeave: countAt('pendingLeave'),
+      openExceptions: countAt('openExceptions'),
+      draftTimesheets: countAt('draftTimesheets'),
+      pendingAdvances: countAt('pendingAdvances'),
+      pendingExpenses: countAt('pendingExpenses'),
+    };
+    navStatsCache.set(cacheKey, { at: Date.now(), payload });
+    res.set('Cache-Control', 'private, max-age=15');
+    res.json(payload);
+  });
+
+  app.get('/api/notifications/unread', async (req, res) => {
+    if (!req.user) throw new HttpError(401, 'Sign in required.');
+    const unread = await query(
+      `SELECT COUNT(*)::int AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL`,
+      [req.user.id],
+    );
+    res.json({ unread: unread.rows[0].count });
   });
 
   app.get('/api/stats', async (req, res) => {
@@ -1391,6 +1519,21 @@ export function registerRoutes(app) {
     const login = String(req.query.login || '');
     const expiringOnly = req.query.expiring === '1';
     const placement = String(req.query.placement || '');
+    const basicOnly = req.query.basic === '1';
+    if (basicOnly) {
+      const visible = await visibleWorkerRows(req.user, { light: true, withSteps: false });
+      const workers = visible
+        .filter((worker) => {
+          if (relationship && worker.identity.relationship !== relationship) return false;
+          if (search) {
+            const hay = `${worker.name} ${worker.identity.trade || ''}`.toLowerCase();
+            if (!hay.includes(search)) return false;
+          }
+          return true;
+        })
+        .map((worker) => ({ id: worker.id, name: worker.name }));
+      return res.json({ workers });
+    }
     const [logins, visible] = await Promise.all([
       loginIds(),
       visibleWorkerRows(req.user, { light: true, withSteps: true }),
@@ -1497,7 +1640,7 @@ export function registerRoutes(app) {
     const typeFilter = String(req.query.type || '');
     const notStarted = req.query.started === '0';
     const rows = [];
-    for (const worker of await visibleWorkerRows(req.user)) {
+    for (const worker of await visibleWorkerRows(req.user, { light: true, withSteps: true })) {
       const state = onboardingState(worker);
       if (!state.open) continue;
       if (notStarted && worker.hireType) continue;
@@ -2176,7 +2319,7 @@ export function registerRoutes(app) {
     if (req.body.password !== undefined) {
       await query('DELETE FROM sessions WHERE user_id = $1 AND token <> $2', [
         account.id,
-        req.cookies?.egbe_session || '',
+        tokenFromRequest(req) || '',
       ]);
     }
     res.json({ email, name: account.name });
@@ -3329,7 +3472,7 @@ export function registerRoutes(app) {
         [siteId, dates],
       )
       : { rows: [] };
-    const workers = (await visibleWorkerRows(req.user)).map((worker) => ({
+    const workers = (await visibleWorkerRows(req.user, { light: true, withSteps: true })).map((worker) => ({
       id: worker.id,
       name: worker.name,
       readiness: readinessOf(worker).status,

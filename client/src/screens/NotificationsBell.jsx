@@ -7,23 +7,35 @@ export function NotificationsBell() {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState([]);
   const [unread, setUnread] = useState(0);
+  const [loaded, setLoaded] = useState(false);
 
-  function load() {
-    api.notifications().then((data) => {
-      setRows(data.notifications || []);
+  function refreshUnread() {
+    api.notificationsUnread().then((data) => {
       setUnread(data.unread || 0);
     }).catch(() => {});
   }
 
+  function loadList() {
+    api.notifications().then((data) => {
+      setRows(data.notifications || []);
+      setUnread(data.unread || 0);
+      setLoaded(true);
+    }).catch(() => {});
+  }
+
   useEffect(() => {
-    load();
-    window.addEventListener('egbe-queues', load);
-    const timer = setInterval(load, 90000);
+    refreshUnread();
+    window.addEventListener('egbe-queues', refreshUnread);
+    const timer = setInterval(refreshUnread, 90000);
     return () => {
-      window.removeEventListener('egbe-queues', load);
+      window.removeEventListener('egbe-queues', refreshUnread);
       clearInterval(timer);
     };
   }, []);
+
+  useEffect(() => {
+    if (open) loadList();
+  }, [open]);
 
   async function markAll() {
     await api.readNotifications({});
@@ -63,7 +75,9 @@ export function NotificationsBell() {
               <button className="button button-quiet" type="button" onClick={markAll}>Mark all read</button>
             ) : null}
           </div>
-          {rows.length === 0 ? <p className="hint">No notifications yet.</p> : (
+          {!loaded ? <p className="hint">Loading…</p> : null}
+          {loaded && rows.length === 0 ? <p className="hint">No notifications yet.</p> : null}
+          {loaded && rows.length > 0 ? (
             <ul className="notif-list">
               {rows.map((row) => (
                 <li key={row.id} className={row.readAt ? '' : 'notif-unread'}>
@@ -81,7 +95,7 @@ export function NotificationsBell() {
                 </li>
               ))}
             </ul>
-          )}
+          ) : null}
         </div>
       ) : null}
     </div>

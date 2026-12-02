@@ -39,7 +39,7 @@ export function Shell() {
   const [counts, setCounts] = useState(null);
 
   useEffect(() => {
-    const refresh = () => api.stats().then(setCounts).catch(() => {});
+    const refresh = () => api.statsNav().then(setCounts).catch(() => {});
     refresh();
     window.addEventListener('egbe-queues', refresh);
     const timer = setInterval(refresh, 60000);

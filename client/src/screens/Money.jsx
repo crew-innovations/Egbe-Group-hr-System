@@ -39,7 +39,7 @@ export function Money() {
       api.expenses().then((data) => setExpenses(data.expenses || [])).catch((err) => setError(err.message));
     }
     if (canDeductions || canMoney) {
-      api.workers().then((data) => setWorkers(data.workers || [])).catch(() => {});
+      api.workers({ basic: '1' }).then((data) => setWorkers(data.workers || [])).catch(() => {});
     }
     if (canDeductions) {
       api.deductions().then((data) => {

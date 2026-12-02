@@ -71,8 +71,9 @@ export function Attendance() {
 
   useEffect(() => {
     if (!user.caps.attendance) return;
-    api.workers().then((payload) => setWorkers(payload.workers || [])).catch(() => setWorkers([]));
-  }, [user.caps.attendance]);
+    if (view !== 'punches') return;
+    api.workers({ basic: '1' }).then((payload) => setWorkers(payload.workers || [])).catch(() => setWorkers([]));
+  }, [user.caps.attendance, view]);
 
   const sites = calendar?.sites || data?.sites || [];
 

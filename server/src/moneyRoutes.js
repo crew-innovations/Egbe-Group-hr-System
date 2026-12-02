@@ -206,7 +206,7 @@ export function registerMoneyRoutes(app, ctx) {
   app.get('/api/payroll/profile-pay', async (req, res) => {
     requirePortal(req.user);
     if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot open payroll.');
-    const workers = await visibleWorkerRows(req.user);
+    const workers = await visibleWorkerRows(req.user, { light: true, withSteps: false });
     const rows = workers.map((worker) => {
       const pay = worker.pay || {};
       const basic = money(pay.basic);
@@ -240,7 +240,7 @@ export function registerMoneyRoutes(app, ctx) {
     const { month, from, to, daysInMonth } = monthBounds(period);
     const settings = await getSettings();
     const dayHours = Number(settings.standardDayHours || 8) || 8;
-    const workers = await visibleWorkerRows(req.user);
+    const workers = await visibleWorkerRows(req.user, { light: true, withSteps: false });
     const rows = [];
     for (const worker of workers) {
       const pay = worker.pay || {};
@@ -2134,7 +2134,7 @@ export function registerMoneyRoutes(app, ctx) {
     if (!found.rowCount) throw new HttpError(404, 'That job order was not found.');
     const order = found.rows[0];
     if (!order.site_id || !order.start_date) throw new HttpError(400, 'Job order needs a site and start date.');
-    const ready = (await visibleWorkerRows(req.user)).filter((worker) => {
+    const ready = (await visibleWorkerRows(req.user, { light: true, withSteps: false })).filter((worker) => {
       if (order.trade && worker.identity?.trade && worker.identity.trade.toLowerCase() !== order.trade.toLowerCase()) {
         return false;
       }

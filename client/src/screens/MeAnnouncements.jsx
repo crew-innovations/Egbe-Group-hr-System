@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { ListShell } from '../components/ListShell';
+import { SectionCard } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
 
 export function MeAnnouncements() {
@@ -14,24 +16,37 @@ export function MeAnnouncements() {
   if (!rows) return <PageSkeleton />;
 
   return (
-    <section className="page">
-      <p className="eyebrow">From HR</p>
-      <h1>Announcements</h1>
-      <p className="lede">Notices from the office.</p>
-      {rows.length === 0 ? <div className="empty-card">No announcements right now.</div> : (
-        <div className="queue">
-          {rows.map((row) => (
-            <article className="queue-card" key={row.id}>
-              <strong>{row.title}</strong>
-              <p>{row.body}</p>
-              <p className="hint">
-                {row.createdAt ? new Date(row.createdAt).toLocaleString() : ''}
-                {row.expiresAt ? ` · Until ${row.expiresAt}` : ''}
-              </p>
-            </article>
-          ))}
-        </div>
-      )}
-    </section>
+    <ListShell
+      eyebrow="From HR"
+      title="Announcements"
+      lede="Notices from the office."
+      stats={[
+        { key: 'all', label: 'Notices', value: rows.length, tone: 'green', icon: 'N' },
+      ]}
+    >
+      <SectionCard title="All notices">
+        {rows.length === 0 ? <div className="empty-card">No announcements right now.</div> : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Title</th><th>Message</th><th>When</th></tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id}>
+                    <td><strong>{row.title}</strong></td>
+                    <td>{row.body}</td>
+                    <td>
+                      {row.createdAt ? new Date(row.createdAt).toLocaleString() : '—'}
+                      {row.expiresAt ? <div className="hint">Until {row.expiresAt}</div> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SectionCard>
+    </ListShell>
   );
 }

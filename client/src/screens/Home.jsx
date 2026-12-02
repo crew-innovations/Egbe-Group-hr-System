@@ -1,4 +1,6 @@
-import { Link, useOutletContext } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../api';
 import { useAuth } from '../auth';
 import { StatCard } from '../components/ListShell';
 import { PageSkeleton } from './Skeleton';
@@ -17,10 +19,18 @@ function num(stats, key) {
 
 export function Home() {
   const { user } = useAuth();
-  const { stats } = useOutletContext() || {};
+  const [stats, setStats] = useState(null);
   const today = new Intl.DateTimeFormat('en-GB', {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   }).format(new Date());
+
+  useEffect(() => {
+    let live = true;
+    api.stats()
+      .then((payload) => { if (live) setStats(payload); })
+      .catch(() => { if (live) setStats({}); });
+    return () => { live = false; };
+  }, []);
 
   if (!stats) return <PageSkeleton cards={6} rows={3} />;
 

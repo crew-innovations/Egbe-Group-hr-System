@@ -23,32 +23,81 @@ function Flow({ steps }) {
             <p>{step.body}</p>
             {step.to ? <Link className="button button-quiet" to={step.to}>{step.cta || 'Open'}</Link> : null}
           </div>
-          {index < steps.length - 1 ? <span className="guide-arrow" aria-hidden="true">→</span> : null}
         </li>
       ))}
     </ol>
   );
 }
 
-function Chart({ title, nodes, edges }) {
+/** Horizontal flowchart with SVG connectors (desktop) / vertical stack (mobile via CSS). */
+function FlowChart({ title, steps }) {
+  const width = Math.max(640, steps.length * 160);
+  const height = 160;
+  const boxW = 120;
+  const boxH = 64;
+  const gap = (width - steps.length * boxW) / (steps.length + 1);
+
   return (
-    <div className="guide-chart">
-      <h4>{title}</h4>
-      <div className="guide-chart-nodes">
-        {nodes.map((node) => (
-          <div key={node.id} className={`guide-node guide-node-${node.tone || 'green'}`}>
-            <strong>{node.label}</strong>
-            {node.hint ? <span>{node.hint}</span> : null}
-          </div>
-        ))}
+    <div className="flowchart-wrap">
+      {title ? <h4>{title}</h4> : null}
+      <div className="flowchart-scroll">
+        <svg className="flowchart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title || 'Flow chart'}>
+          <defs>
+            <marker id="flow-arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M0,0 L6,3 L0,6 Z" fill="#1c7a35" />
+            </marker>
+          </defs>
+          {steps.map((step, index) => {
+            const x = gap + index * (boxW + gap);
+            const y = 40;
+            const nextX = gap + (index + 1) * (boxW + gap);
+            return (
+              <g key={step.label}>
+                {index < steps.length - 1 ? (
+                  <line
+                    x1={x + boxW}
+                    y1={y + boxH / 2}
+                    x2={nextX}
+                    y2={y + boxH / 2}
+                    stroke="#1c7a35"
+                    strokeWidth="2"
+                    markerEnd="url(#flow-arrow)"
+                  />
+                ) : null}
+                <rect
+                  x={x}
+                  y={y}
+                  width={boxW}
+                  height={boxH}
+                  rx="12"
+                  fill={step.tone === 'gold' ? 'rgba(240,181,1,0.16)' : 'rgba(95,181,54,0.14)'}
+                  stroke={step.tone === 'gold' ? '#f0b501' : '#1c7a35'}
+                  strokeWidth="1.5"
+                />
+                <text x={x + boxW / 2} y={y + 28} textAnchor="middle" fill="#0f4a22" fontSize="13" fontWeight="700">
+                  {step.label}
+                </text>
+                {step.hint ? (
+                  <text x={x + boxW / 2} y={y + 46} textAnchor="middle" fill="#5b6b5e" fontSize="10">
+                    {step.hint}
+                  </text>
+                ) : null}
+              </g>
+            );
+          })}
+        </svg>
       </div>
-      {edges?.length ? (
-        <ul className="guide-edges">
-          {edges.map((edge) => (
-            <li key={edge}>{edge}</li>
-          ))}
-        </ul>
-      ) : null}
+      <ol className="flowchart-mobile">
+        {steps.map((step, index) => (
+          <li key={step.label}>
+            <span className="guide-num">{index + 1}</span>
+            <div>
+              <strong>{step.label}</strong>
+              {step.hint ? <p>{step.hint}</p> : null}
+            </div>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -61,7 +110,7 @@ export function SystemGuide() {
     <ListShell
       eyebrow="Help"
       title="System guide"
-      lede="A plain-language tour of EGBE HR — who does what, in what order, and where to click."
+      lede="Visual flow charts and plain steps — who does what, in what order, and where to click."
       tabs={chapters.map((c) => ({ value: c.id, label: c.label }))}
       tab={tab}
       onTab={setTab}
@@ -87,29 +136,30 @@ export function SystemGuide() {
                 <code>/client/login</code>
               </div>
             </div>
+            <p className="hint" style={{ marginTop: '0.75rem' }}>
+              You can stay signed in on <strong>two devices/browsers</strong> for the same account.
+              Office, worker, and client sessions are separate — open them in different tabs without kicking each other out.
+            </p>
           </article>
 
           <article className="section-card">
-            <h3>Big picture</h3>
-            <Chart
-              title="How work moves through EGBE"
-              nodes={[
-                { id: 'hire', label: 'Hire', hint: 'Vacancy → Candidate → Worker', tone: 'gold' },
-                { id: 'place', label: 'Place', hint: 'Client · Site · Contract · Roster', tone: 'green' },
-                { id: 'attend', label: 'Attend', hint: 'Clock · Attendance · Timesheet', tone: 'green' },
-                { id: 'pay', label: 'Pay & bill', hint: 'Payroll · Invoice · Accounts', tone: 'gold' },
-              ]}
-              edges={[
-                'Hire creates a worker profile (and optional worker login).',
-                'Place assigns them to a client site and roster shifts.',
-                'Attend records daily presence and hours.',
-                'Pay & bill turns hours into payslips and client invoices.',
+            <h3>End-to-end flow chart</h3>
+            <FlowChart
+              title="Hire → Place → Attend → Pay"
+              steps={[
+                { label: 'Hire', hint: 'Candidate', tone: 'gold' },
+                { label: 'Worker', hint: 'Profile', tone: 'green' },
+                { label: 'Client/Site', hint: 'Contract', tone: 'gold' },
+                { label: 'Roster', hint: 'Shifts', tone: 'green' },
+                { label: 'Clock', hint: 'Attendance', tone: 'gold' },
+                { label: 'Timesheet', hint: 'Hours', tone: 'green' },
+                { label: 'Payroll', hint: 'Invoice', tone: 'gold' },
               ]}
             />
           </article>
 
           <article className="section-card">
-            <h3>Recommended first week</h3>
+            <h3>First-week checklist</h3>
             <Flow
               steps={[
                 { title: 'Create staff logins', body: 'Administrator opens Staff access and creates HR / ops / payroll accounts.', to: '/hr/staff', cta: 'Staff access' },
@@ -125,56 +175,22 @@ export function SystemGuide() {
       {tab === 'accounts' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>How other HR team members get accounts</h3>
-            <p className="lede">
-              Staff do <strong>not</strong> self-register. Only an administrator (or a role with Staff access)
-              creates their login. Then they sign in on the office page.
-            </p>
-            <Flow
+            <h3>How HR teammates get accounts</h3>
+            <FlowChart
+              title="Staff account creation"
               steps={[
-                {
-                  title: 'Open Staff access',
-                  body: 'Sidebar → Staff access. You need the Staff manage permission (administrators have it).',
-                  to: '/hr/staff',
-                  cta: 'Open Staff access',
-                },
-                {
-                  title: 'Fill name, email, password, role',
-                  body: 'Roles: HR, Recruiter, PRO, Payroll, Finance, Operations, Supervisor. Each role unlocks different screens.',
-                },
-                {
-                  title: 'Tell them where to sign in',
-                  body: 'They go to /hr/login with the email and temporary password you set. They can change password later if you provide account tools.',
-                },
-                {
-                  title: 'Optional: client logins',
-                  body: 'On the same Staff page you can create a client portal login linked to a client company.',
-                },
+                { label: 'Admin', hint: 'Signed in', tone: 'gold' },
+                { label: 'Staff access', hint: 'Create form', tone: 'green' },
+                { label: 'Role + email', hint: 'Temp password', tone: 'gold' },
+                { label: '/hr/login', hint: 'Teammate signs in', tone: 'green' },
               ]}
             />
-          </article>
-
-          <article className="section-card">
-            <h3>Worker logins (different path)</h3>
             <Flow
               steps={[
-                { title: 'Open the worker profile', body: 'Workers → choose person → Account / Create login.', to: '/hr/workers', cta: 'Workers' },
-                { title: 'Set email + password', body: 'This is for the Worker portal only (/me/login), not the office.' },
-                { title: 'Worker signs in', body: 'They use Clock, Attendance, Pay, Documents, Letters on their phone.' },
-              ]}
-            />
-            <Chart
-              title="Who signs where"
-              nodes={[
-                { id: 'admin', label: 'Administrator', hint: 'Creates staff + settings', tone: 'gold' },
-                { id: 'staff', label: 'HR / Ops / Payroll', hint: '/hr/login', tone: 'green' },
-                { id: 'worker', label: 'Worker', hint: '/me/login', tone: 'green' },
-                { id: 'client', label: 'Client user', hint: '/client/login', tone: 'gold' },
-              ]}
-              edges={[
-                'Administrator → Staff access → creates HR teammate accounts.',
-                'HR / Ops → Worker profile → creates worker app logins.',
-                'Staff access → can also create client portal users.',
+                { title: 'Open Staff access', body: 'Only administrators (Staff manage) can create office logins. Staff do not self-register.', to: '/hr/staff', cta: 'Open Staff access' },
+                { title: 'Name, email, password, role', body: 'Roles: HR, Recruiter, PRO, Payroll, Finance, Operations, Supervisor.' },
+                { title: 'Teammate signs in', body: 'They use /hr/login. Same person can stay signed in on up to two browsers/devices.' },
+                { title: 'Worker logins are separate', body: 'Create those from the worker profile → Account, then they use /me/login.' },
               ]}
             />
           </article>
@@ -184,28 +200,22 @@ export function SystemGuide() {
       {tab === 'hire' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Recruitment flow</h3>
-            <Chart
-              title="From website vacancy to worker"
-              nodes={[
-                { id: 'v', label: 'Vacancies', hint: 'Publish open roles', tone: 'green' },
-                { id: 'c', label: 'Candidates', hint: 'Website or manual', tone: 'gold' },
-                { id: 's', label: 'Screen / hold', hint: 'Update status', tone: 'green' },
-                { id: 'w', label: 'Convert → Worker', hint: 'Own or supplied', tone: 'gold' },
-                { id: 'o', label: 'Onboarding', hint: 'Checklist + docs', tone: 'green' },
-              ]}
-              edges={[
-                'Vacancies open on the public site.',
-                'Candidates arrive (sync from website or add manually).',
-                'Move status: new → screening → hold / placed / rejected.',
-                'Convert creates a worker profile; finish onboarding before they are “Ready”.',
+            <h3>Recruitment flow chart</h3>
+            <FlowChart
+              title="Vacancy → Worker"
+              steps={[
+                { label: 'Vacancy', hint: 'Publish', tone: 'green' },
+                { label: 'Candidate', hint: 'Website/manual', tone: 'gold' },
+                { label: 'Screen', hint: 'Status', tone: 'green' },
+                { label: 'Convert', hint: 'Worker', tone: 'gold' },
+                { label: 'Onboard', hint: 'Docs ready', tone: 'green' },
               ]}
             />
             <Flow
               steps={[
-                { title: 'Publish a vacancy', body: 'Recruitment → Vacancies → Publish.', to: '/hr/vacancies', cta: 'Vacancies' },
-                { title: 'Review candidates', body: 'Open each lead, set status, convert when ready.', to: '/hr/candidates', cta: 'Candidates' },
-                { title: 'Complete worker profile', body: 'Identity, immigration, pay, documents, placements.', to: '/hr/workers', cta: 'Workers' },
+                { title: 'Publish a vacancy', body: 'Recruitment → Vacancies.', to: '/hr/vacancies', cta: 'Vacancies' },
+                { title: 'Review candidates', body: 'Update status, convert when ready.', to: '/hr/candidates', cta: 'Candidates' },
+                { title: 'Finish worker profile', body: 'Identity, immigration, pay, documents.', to: '/hr/workers', cta: 'Workers' },
               ]}
             />
           </article>
@@ -215,28 +225,23 @@ export function SystemGuide() {
       {tab === 'clients' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Commercial setup</h3>
-            <Chart
-              title="Client ready to receive labour"
-              nodes={[
-                { id: 'cl', label: 'Client', hint: 'KYC + status', tone: 'green' },
-                { id: 'doc', label: 'Documents', hint: 'Licence + TRN', tone: 'gold' },
-                { id: 'site', label: 'Site + map pin', hint: 'GPS fence', tone: 'green' },
-                { id: 'con', label: 'Contract + rates', hint: 'Active supply', tone: 'gold' },
-                { id: 'jo', label: 'Job order', hint: 'Headcount request', tone: 'green' },
-              ]}
-              edges={[
-                'Verified compliance unlocks active contracts.',
-                'Each site needs a map pin so workers can clock inside the fence.',
-                'Rate cards on the contract drive billing later.',
+            <h3>Commercial flow chart</h3>
+            <FlowChart
+              title="Client ready for labour"
+              steps={[
+                { label: 'Client', hint: 'KYC', tone: 'green' },
+                { label: 'Docs', hint: 'Licence/TRN', tone: 'gold' },
+                { label: 'Site', hint: 'Map fence', tone: 'green' },
+                { label: 'Contract', hint: 'Rates', tone: 'gold' },
+                { label: 'Job order', hint: 'Headcount', tone: 'green' },
               ]}
             />
             <Flow
               steps={[
-                { title: 'Add client', body: 'Legal name, contacts, trade licence fields.', to: '/hr/clients', cta: 'Clients' },
-                { title: 'Upload KYC docs', body: 'Trade licence + TRN certificate on the client detail page.' },
-                { title: 'Add site with fence', body: 'Click the map; set radius in metres.', to: '/hr/sites', cta: 'Sites' },
-                { title: 'Create contract', body: 'Type, dates, headcount, then rate cards.', to: '/hr/contracts', cta: 'Contracts' },
+                { title: 'Add client', body: 'Legal name and contacts.', to: '/hr/clients', cta: 'Clients' },
+                { title: 'Upload KYC', body: 'Trade licence + TRN on the client page.' },
+                { title: 'Add site fence', body: 'Click the map; set radius.', to: '/hr/sites', cta: 'Sites' },
+                { title: 'Contract + rates', body: 'Activate when compliance is verified.', to: '/hr/contracts', cta: 'Contracts' },
               ]}
             />
           </article>
@@ -246,28 +251,22 @@ export function SystemGuide() {
       {tab === 'ops' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Daily operations</h3>
-            <Chart
-              title="Shift → clock → hours"
-              nodes={[
-                { id: 'r', label: 'Roster', hint: 'Assign date/time', tone: 'gold' },
-                { id: 'ck', label: 'Worker clock', hint: 'Face + GPS', tone: 'green' },
-                { id: 'a', label: 'Attendance', hint: 'Calendar + punches', tone: 'green' },
-                { id: 't', label: 'Timesheets', hint: 'Approve / lock', tone: 'gold' },
-              ]}
-              edges={[
-                'Roster tells the system who should be where.',
-                'Worker signs in once per day inside the site fence.',
-                'Office reviews exceptions on Attendance → Punches.',
-                'Timesheets turn punches into billable / payable hours.',
+            <h3>Daily operations flow chart</h3>
+            <FlowChart
+              title="Roster → Clock → Hours"
+              steps={[
+                { label: 'Roster', hint: 'Assign', tone: 'gold' },
+                { label: 'Clock in', hint: 'Face+GPS', tone: 'green' },
+                { label: 'Attendance', hint: 'Review', tone: 'gold' },
+                { label: 'Timesheet', hint: 'Approve', tone: 'green' },
+                { label: 'Lock', hint: 'Ready for pay', tone: 'gold' },
               ]}
             />
             <Flow
               steps={[
-                { title: 'Build the week roster', body: 'Pick site + week, add shifts, assign workers.', to: '/hr/roster', cta: 'Roster' },
-                { title: 'Watch attendance', body: 'Month matrix for everyone; Punches tab for exceptions.', to: '/hr/attendance', cta: 'Attendance' },
-                { title: 'Approve timesheets', body: 'Draft → approve → lock before payroll/invoice.', to: '/hr/timesheets', cta: 'Timesheets' },
-                { title: 'Handle leave / requests', body: 'Workers ask from their app; office decides here.', to: '/hr/leave', cta: 'Leave' },
+                { title: 'Build roster', body: 'Site + week + shifts.', to: '/hr/roster', cta: 'Roster' },
+                { title: 'Watch attendance', body: 'Month matrix and punch exceptions.', to: '/hr/attendance', cta: 'Attendance' },
+                { title: 'Approve timesheets', body: 'Draft → approve → lock.', to: '/hr/timesheets', cta: 'Timesheets' },
               ]}
             />
           </article>
@@ -277,27 +276,22 @@ export function SystemGuide() {
       {tab === 'money' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Pay & billing</h3>
-            <Chart
+            <h3>Pay & billing flow chart</h3>
+            <FlowChart
               title="Hours become money"
-              nodes={[
-                { id: 'h', label: 'Locked hours', hint: 'Timesheets', tone: 'green' },
-                { id: 'pr', label: 'Payroll run', hint: 'Payslips', tone: 'gold' },
-                { id: 'inv', label: 'Invoice', hint: 'Client billing', tone: 'green' },
-                { id: 'ac', label: 'Accounts', hint: 'AR + balances', tone: 'gold' },
-              ]}
-              edges={[
-                'Money queue: advances, expenses, deductions.',
-                'Payroll uses worker pay profile (+ optional site rates).',
-                'Invoices bill the client from locked hours / contract rates.',
+              steps={[
+                { label: 'Locked hrs', hint: 'Timesheets', tone: 'green' },
+                { label: 'Money Q', hint: 'Advances', tone: 'gold' },
+                { label: 'Payroll', hint: 'Payslips', tone: 'green' },
+                { label: 'Invoice', hint: 'Client bill', tone: 'gold' },
+                { label: 'Accounts', hint: 'Balances', tone: 'green' },
               ]}
             />
             <Flow
               steps={[
-                { title: 'Review money queues', body: 'Advances and expenses waiting for decision.', to: '/hr/money', cta: 'Money' },
-                { title: 'Run payroll', body: 'Build the month, check lines, issue payslips.', to: '/hr/payroll', cta: 'Payroll' },
-                { title: 'Generate invoices', body: 'From client page or Invoices list.', to: '/hr/invoices', cta: 'Invoices' },
-                { title: 'Check Accounts hub', body: 'Totals, series, client and worker balances.', to: '/hr/accounts', cta: 'Accounts' },
+                { title: 'Money queues', body: 'Advances and expenses.', to: '/hr/money', cta: 'Money' },
+                { title: 'Run payroll', body: 'Issue payslips.', to: '/hr/payroll', cta: 'Payroll' },
+                { title: 'Invoices + Accounts', body: 'Bill clients and check AR.', to: '/hr/accounts', cta: 'Accounts' },
               ]}
             />
           </article>
@@ -307,26 +301,19 @@ export function SystemGuide() {
       {tab === 'worker' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>What workers do in their app</h3>
-            <Chart
-              title="Worker portal map"
-              nodes={[
-                { id: 'h', label: 'Home', hint: 'Today status', tone: 'green' },
-                { id: 'c', label: 'Clock', hint: 'Sign in / out', tone: 'gold' },
-                { id: 'a', label: 'Attendance', hint: 'Month P/A', tone: 'green' },
-                { id: 't', label: 'Timesheet', hint: 'Hours', tone: 'green' },
-                { id: 'p', label: 'Pay', hint: 'Leave · advances · slip', tone: 'gold' },
-                { id: 'd', label: 'Docs / Letters', hint: 'Uploads & requests', tone: 'green' },
-              ]}
-              edges={[
-                'Sign in once per day with face + GPS at the rostered site.',
-                'After sign-in only Sign out is available until the next day.',
-                'Profile changes and letter requests go to the office for approval.',
+            <h3>Worker app flow chart</h3>
+            <FlowChart
+              title="What workers do each day"
+              steps={[
+                { label: 'Home', hint: 'Status', tone: 'green' },
+                { label: 'Clock', hint: 'In / out', tone: 'gold' },
+                { label: 'Attendance', hint: 'Month', tone: 'green' },
+                { label: 'Hours', hint: 'Timesheet', tone: 'gold' },
+                { label: 'Pay', hint: 'Leave/slip', tone: 'green' },
+                { label: 'Docs', hint: 'Letters', tone: 'gold' },
               ]}
             />
-            <p className="hint">
-              Workers sign in at <code>/me/login</code>. On phones, the bottom bar jumps to Home, Clock, Timesheet, Pay, and More.
-            </p>
+            <p className="hint">Workers sign in at <code>/me/login</code>. On phones use the bottom bar: Home, Clock, Hours, Pay, More.</p>
           </article>
         </div>
       ) : null}
@@ -334,7 +321,7 @@ export function SystemGuide() {
       <p className="hint guide-foot">
         Viewing: <strong>{chapter.label}</strong>
         {' · '}
-        Need access help? Go to <Link to="/hr/staff">Staff access</Link>.
+        Need access help? <Link to="/hr/staff">Staff access</Link>.
       </p>
     </ListShell>
   );

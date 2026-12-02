@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { ListShell } from '../components/ListShell';
+import { SectionCard } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -37,21 +39,32 @@ export function MeAttendance() {
     return [...Array(pad).fill(null), ...days];
   }, [days]);
 
+  const present = useMemo(() => (days || []).filter((d) => d.mark === 'P').length, [days]);
+  const absent = useMemo(() => (days || []).filter((d) => d.mark === 'A').length, [days]);
+
   if (error && !days) return <p className="page banner banner-bad">{error}</p>;
   if (!days) return <PageSkeleton rows={6} />;
 
   return (
-    <section className="page me-page">
-      <p className="eyebrow">Attendance</p>
-      <h1>Month calendar</h1>
-      <p className="lede">P = present · A = absent on a rostered day</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      <div className="section-card me-card">
-        <div className="cal-toolbar">
+    <ListShell
+      eyebrow="Attendance"
+      title="Month calendar"
+      lede="P = present · A = absent on a rostered day"
+      stats={[
+        { key: 'p', label: 'Present days', value: present, tone: 'green', icon: 'P' },
+        { key: 'a', label: 'Absent days', value: absent, tone: 'gold', icon: 'A' },
+        { key: 'm', label: 'Month', value: monthLabel(month).split(' ')[0], tone: 'green', icon: 'M' },
+      ]}
+      toolbar={(
+        <div className="cal-toolbar att-month-nav">
           <button className="button button-quiet" type="button" onClick={() => setMonth((current) => shiftMonth(current, -1))}>Previous</button>
           <strong>{monthLabel(month)}</strong>
           <button className="button button-quiet" type="button" onClick={() => setMonth((current) => shiftMonth(current, 1))}>Next</button>
         </div>
+      )}
+    >
+      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <SectionCard title="Calendar">
         <div className="cal-grid">
           {weekdays.map((day) => <div key={day} className="cal-head">{day}</div>)}
           {cells.map((day, index) => (
@@ -65,7 +78,7 @@ export function MeAttendance() {
             </div>
           ))}
         </div>
-      </div>
-    </section>
+      </SectionCard>
+    </ListShell>
   );
 }

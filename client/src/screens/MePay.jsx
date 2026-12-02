@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { ListShell } from '../components/ListShell';
+import { SectionCard } from '../components/DetailShell';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
@@ -15,6 +17,7 @@ export function MePay() {
   const [expenses, setExpenses] = useState([]);
   const [ledger, setLedger] = useState(null);
   const [pdfPreview, setPdfPreview] = useState(null);
+  const [tab, setTab] = useState('overview');
 
   function load(nextMonth = month) {
     api.myPay(nextMonth || undefined).then((payload) => {
@@ -49,18 +52,25 @@ export function MePay() {
   const slip = data.payslip;
 
   return (
-    <section className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">Pay & leave</p>
-          <h1>Pay</h1>
-          <p className="lede">Leave, advances, expenses, and branded payslip PDFs issued by office payroll.</p>
-        </div>
-      </div>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
-
-      <div className="filters">
+    <ListShell
+      eyebrow="Pay & leave"
+      title="Pay"
+      lede="Leave, advances, expenses, and payslip PDFs from office payroll."
+      stats={[
+        { key: 'allowed', label: 'Paid leave allowed', value: data.leave.paidAllowed, tone: 'green', icon: 'L' },
+        { key: 'taken', label: 'Paid taken', value: data.leave.paidTaken, tone: 'gold', icon: 'T' },
+        { key: 'unpaid', label: 'Unpaid taken', value: data.leave.unpaidTaken, tone: 'green', icon: 'U' },
+        { key: 'net', label: 'This month net', value: slip ? `${slip.net}` : '—', hint: slip ? slip.currency : 'No slip yet', tone: 'gold', icon: 'AED' },
+      ]}
+      tabs={[
+        { value: 'overview', label: 'Overview' },
+        { value: 'payslip', label: 'Payslip' },
+        { value: 'requests', label: 'Requests' },
+        { value: 'leave', label: 'Leave' },
+      ]}
+      tab={tab}
+      onTab={setTab}
+      toolbar={(
         <label>Month
           <input
             type="month"
@@ -71,215 +81,215 @@ export function MePay() {
             }}
           />
         </label>
-      </div>
+      )}
+    >
+      {error ? <p className="banner banner-bad">{error}</p> : null}
+      {message ? <p className="banner">{message}</p> : null}
 
-      <div className="facts">
-        <article className="fact">
-          <span>Paid leave allowed</span>
-          <strong>{data.leave.paidAllowed} days</strong>
-        </article>
-        <article className="fact">
-          <span>Paid leave taken</span>
-          <strong>{data.leave.paidTaken} days</strong>
-        </article>
-        <article className="fact">
-          <span>Unpaid leave taken</span>
-          <strong>{data.leave.unpaidTaken} days</strong>
-        </article>
-        <article className="fact">
-          <span>Basic salary</span>
-          <strong>{data.pay.basic || '—'} AED</strong>
-        </article>
-        <article className="fact">
-          <span>Allowances</span>
-          <strong>
-            {[
-              data.pay.allowHousing && `Housing ${data.pay.allowHousing}`,
-              data.pay.allowTransport && `Transport ${data.pay.allowTransport}`,
-              data.pay.allowFood && `Food ${data.pay.allowFood}`,
-              data.pay.allowOther && `Other ${data.pay.allowOther}`,
-            ].filter(Boolean).join(' · ') || 'None set'}
-          </strong>
-        </article>
-        <article className="fact">
-          <span>This month net</span>
-          <strong>{slip ? `${slip.net} ${slip.currency}` : 'Receipt not issued yet'}</strong>
-        </article>
-      </div>
-
-      {slip ? (
-        <div className="panel form-card">
-          <div className="page-head">
-            <h2>Pay receipt · {slip.period}</h2>
-            <div className="actions">
-              <button
-                className="button button-quiet"
-                type="button"
-                onClick={() => setPdfPreview({
-                  title: `Payslip · ${slip.period}`,
-                  src: api.payslipPdfUrl(slip.id),
-                  downloadHref: api.payslipPdfUrl(slip.id, { download: true }),
-                })}
-              >
-                Preview PDF
-              </button>
-              <a className="button" href={api.payslipPdfUrl(slip.id, { download: true })}>Download PDF</a>
+      {tab === 'overview' ? (
+        <>
+          <SectionCard title="Pay profile">
+            <div className="stat-grid">
+              <article className="stat-card">
+                <div className="stat-card-top"><span className="stat-label">Basic</span></div>
+                <strong className="stat-value me-stat-text">{data.pay.basic || '—'} AED</strong>
+              </article>
+              <article className="stat-card">
+                <div className="stat-card-top"><span className="stat-label">Allowances</span></div>
+                <strong className="stat-value me-stat-text">
+                  {[
+                    data.pay.allowHousing && `H ${data.pay.allowHousing}`,
+                    data.pay.allowTransport && `T ${data.pay.allowTransport}`,
+                    data.pay.allowFood && `F ${data.pay.allowFood}`,
+                    data.pay.allowOther && `O ${data.pay.allowOther}`,
+                  ].filter(Boolean).join(' · ') || 'None'}
+                </strong>
+              </article>
             </div>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Line</th><th>Amount</th></tr></thead>
-              <tbody>
-                {(slip.lines || []).map((line) => (
-                  <tr key={line.label}><td>{line.label}</td><td>{line.amount}</td></tr>
-                ))}
-                <tr><td><strong>Net</strong></td><td><strong>{slip.net} {slip.currency}</strong></td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+          </SectionCard>
+          {ledger ? (
+            <SectionCard title="Salary ledger">
+              <div className="stat-grid">
+                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Paid out</span></div><strong className="stat-value me-stat-text">{ledger.summary.paidOut}</strong></article>
+                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Recovered</span></div><strong className="stat-value me-stat-text">{ledger.summary.recovered}</strong></article>
+                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Outstanding</span></div><strong className="stat-value me-stat-text">{ledger.summary.outstanding}</strong></article>
+                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Pending</span></div><strong className="stat-value me-stat-text">{ledger.summary.pending}</strong></article>
+              </div>
+              {ledger.entries.length ? (
+                <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
+                  <table>
+                    <thead><tr><th>When</th><th>Entry</th><th>Amount</th><th>Status</th></tr></thead>
+                    <tbody>
+                      {ledger.entries.slice(0, 12).map((row) => (
+                        <tr key={row.id}>
+                          <td>{row.date ? new Date(row.date).toLocaleDateString() : '—'}</td>
+                          <td>{row.label}</td>
+                          <td>{row.direction === 'in' ? '+' : '−'}{row.amount}</td>
+                          <td><span className="pill">{row.status}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <p className="hint">No advance or recovery entries yet.</p>}
+            </SectionCard>
+          ) : null}
+        </>
       ) : null}
 
-      {(data.payslips || []).length > 1 ? (
-        <div className="panel">
-          <h2>Earlier receipts</h2>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Period</th><th>Net</th><th /></tr></thead>
-              <tbody>
-                {data.payslips.filter((row) => row.id !== slip?.id).map((row) => (
-                  <tr key={row.id}>
-                    <td>{row.period}</td>
-                    <td>{row.net} {row.currency}</td>
-                    <td className="row-actions">
-                      <button
-                        className="button button-quiet"
-                        type="button"
-                        onClick={() => setPdfPreview({
-                          title: `Payslip · ${row.period}`,
-                          src: api.payslipPdfUrl(row.id),
-                          downloadHref: api.payslipPdfUrl(row.id, { download: true }),
-                        })}
-                      >
-                        Preview
-                      </button>
-                      <a className="button button-quiet" href={api.payslipPdfUrl(row.id, { download: true })}>Download</a>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : null}
-
-      {ledger ? (
-        <div className="panel">
-          <h2>Salary ledger</h2>
-          <div className="facts">
-            <article className="fact"><span>Paid out</span><strong>{ledger.summary.paidOut} AED</strong></article>
-            <article className="fact"><span>Recovered from salary</span><strong>{ledger.summary.recovered} AED</strong></article>
-            <article className="fact"><span>Outstanding</span><strong>{ledger.summary.outstanding} AED</strong></article>
-            <article className="fact"><span>Pending</span><strong>{ledger.summary.pending} AED</strong></article>
-          </div>
-          {ledger.entries.length ? (
+      {tab === 'payslip' ? (
+        <SectionCard title={slip ? `Pay receipt · ${slip.period}` : 'Payslip'} actions={slip ? (
+          <>
+            <button className="button button-quiet" type="button" onClick={() => setPdfPreview({
+              title: `Payslip · ${slip.period}`,
+              src: api.payslipPdfUrl(slip.id),
+              downloadHref: api.payslipPdfUrl(slip.id, { download: true }),
+            })}>Preview PDF</button>
+            <a className="button" href={api.payslipPdfUrl(slip.id, { download: true })}>Download</a>
+          </>
+        ) : null}>
+          {!slip ? <div className="empty-card">Receipt not issued yet for this month.</div> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>When</th><th>Entry</th><th>Amount</th><th>Status</th></tr></thead>
+                <thead><tr><th>Line</th><th>Amount</th></tr></thead>
                 <tbody>
-                  {ledger.entries.slice(0, 12).map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.date ? new Date(row.date).toLocaleDateString() : '—'}</td>
-                      <td>{row.label}</td>
-                      <td>{row.direction === 'in' ? '+' : '−'}{row.amount}</td>
-                      <td><span className="pill">{row.status}</span></td>
-                    </tr>
+                  {(slip.lines || []).map((line) => (
+                    <tr key={line.label}><td>{line.label}</td><td>{line.amount}</td></tr>
                   ))}
+                  <tr><td><strong>Net</strong></td><td><strong>{slip.net} {slip.currency}</strong></td></tr>
                 </tbody>
               </table>
             </div>
-          ) : <p className="hint">No advance or recovery entries yet.</p>}
-        </div>
+          )}
+          {(data.payslips || []).length > 1 ? (
+            <div style={{ marginTop: '1rem' }}>
+              <h3>Earlier receipts</h3>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Period</th><th>Net</th><th /></tr></thead>
+                  <tbody>
+                    {data.payslips.filter((row) => row.id !== slip?.id).map((row) => (
+                      <tr key={row.id}>
+                        <td>{row.period}</td>
+                        <td>{row.net} {row.currency}</td>
+                        <td className="row-actions">
+                          <button className="button button-quiet" type="button" onClick={() => setPdfPreview({
+                            title: `Payslip · ${row.period}`,
+                            src: api.payslipPdfUrl(row.id),
+                            downloadHref: api.payslipPdfUrl(row.id, { download: true }),
+                          })}>Preview</button>
+                          <a className="button button-quiet" href={api.payslipPdfUrl(row.id, { download: true })}>Download</a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+        </SectionCard>
       ) : null}
 
-      <form className="panel form-card" onSubmit={async (event) => {
-        event.preventDefault();
-        try {
-          await api.requestAdvance(advance);
-          setMessage('Advance requested.');
-          setAdvance({ amount: '', note: '' });
-          load();
-          window.dispatchEvent(new Event('egbe-queues'));
-        } catch (err) {
-          setError(err.message);
-        }
-      }}>
-        <h2>Request advance / loan</h2>
-        <div className="grid">
-          <label>Amount<input required value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} /></label>
-          <label>Note<input value={advance.note} onChange={(e) => setAdvance({ ...advance, note: e.target.value })} /></label>
-        </div>
-        <div className="actions"><button className="button" type="submit">Send advance request</button></div>
-        {advances.length ? <ul className="plain">{advances.slice(0, 5).map((row) => <li key={row.id}>{row.amount} · {row.status}</li>)}</ul> : null}
-      </form>
+      {tab === 'requests' ? (
+        <>
+          <SectionCard title="Request advance / loan">
+            <form onSubmit={async (event) => {
+              event.preventDefault();
+              try {
+                await api.requestAdvance(advance);
+                setMessage('Advance requested.');
+                setAdvance({ amount: '', note: '' });
+                load();
+                window.dispatchEvent(new Event('egbe-queues'));
+              } catch (err) {
+                setError(err.message);
+              }
+            }}>
+              <div className="grid">
+                <label>Amount<input required value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} /></label>
+                <label>Note<input value={advance.note} onChange={(e) => setAdvance({ ...advance, note: e.target.value })} /></label>
+              </div>
+              <div className="form-actions"><button className="button" type="submit">Send advance request</button></div>
+            </form>
+            {advances.length ? (
+              <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
+                <table>
+                  <thead><tr><th>Amount</th><th>Status</th></tr></thead>
+                  <tbody>{advances.slice(0, 8).map((row) => <tr key={row.id}><td>{row.amount}</td><td><span className="pill">{row.status}</span></td></tr>)}</tbody>
+                </table>
+              </div>
+            ) : null}
+          </SectionCard>
+          <SectionCard title="Claim expense">
+            <form onSubmit={async (event) => {
+              event.preventDefault();
+              try {
+                await api.requestExpense(expense);
+                setMessage('Expense claimed.');
+                setExpense({ amount: '', note: '' });
+                load();
+                window.dispatchEvent(new Event('egbe-queues'));
+              } catch (err) {
+                setError(err.message);
+              }
+            }}>
+              <div className="grid">
+                <label>Amount<input required value={expense.amount} onChange={(e) => setExpense({ ...expense, amount: e.target.value })} /></label>
+                <label>Note<input value={expense.note} onChange={(e) => setExpense({ ...expense, note: e.target.value })} /></label>
+              </div>
+              <div className="form-actions"><button className="button" type="submit">Send claim</button></div>
+            </form>
+            {expenses.length ? (
+              <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
+                <table>
+                  <thead><tr><th>Amount</th><th>Status</th></tr></thead>
+                  <tbody>{expenses.slice(0, 8).map((row) => <tr key={row.id}><td>{row.amount}</td><td><span className="pill">{row.status}</span></td></tr>)}</tbody>
+                </table>
+              </div>
+            ) : null}
+          </SectionCard>
+        </>
+      ) : null}
 
-      <form className="panel form-card" onSubmit={async (event) => {
-        event.preventDefault();
-        try {
-          await api.requestExpense(expense);
-          setMessage('Expense claimed.');
-          setExpense({ amount: '', note: '' });
-          load();
-          window.dispatchEvent(new Event('egbe-queues'));
-        } catch (err) {
-          setError(err.message);
-        }
-      }}>
-        <h2>Claim expense</h2>
-        <div className="grid">
-          <label>Amount<input required value={expense.amount} onChange={(e) => setExpense({ ...expense, amount: e.target.value })} /></label>
-          <label>Note<input value={expense.note} onChange={(e) => setExpense({ ...expense, note: e.target.value })} /></label>
-        </div>
-        <div className="actions"><button className="button" type="submit">Send claim</button></div>
-        {expenses.length ? <ul className="plain">{expenses.slice(0, 5).map((row) => <li key={row.id}>{row.amount} · {row.status}</li>)}</ul> : null}
-      </form>
-
-      <form className="panel form-card" onSubmit={requestLeave}>
-        <h2>Request leave</h2>
-        <div className="grid">
-          <label>Type
-            <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
-              <option value="paid">Paid</option>
-              <option value="unpaid">Unpaid</option>
-            </select>
-          </label>
-          <label>From<input type="date" required value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value, endDate: draft.endDate || e.target.value })} /></label>
-          <label>To<input type="date" required value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
-          <label>Note<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
-        </div>
-        <div className="actions"><button className="button" type="submit">Send to HR</button></div>
-      </form>
-
-      <div className="panel">
-        <h2>Leave history</h2>
-        {data.requests?.length ? (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Dates</th><th>Type</th><th>Days</th><th>Status</th></tr></thead>
-              <tbody>
-                {data.requests.map((row) => (
-                  <tr key={row.id}>
-                    <td>{row.startDate} → {row.endDate}</td>
-                    <td>{row.kind}</td>
-                    <td>{row.days}</td>
-                    <td><span className="pill">{row.status}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <p>No leave recorded yet.</p>}
-      </div>
+      {tab === 'leave' ? (
+        <>
+          <SectionCard title="Request leave">
+            <form onSubmit={requestLeave}>
+              <div className="grid">
+                <label>Type
+                  <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
+                    <option value="paid">Paid</option>
+                    <option value="unpaid">Unpaid</option>
+                  </select>
+                </label>
+                <label>From<input type="date" required value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value, endDate: draft.endDate || e.target.value })} /></label>
+                <label>To<input type="date" required value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
+                <label>Note<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
+              </div>
+              <div className="form-actions"><button className="button" type="submit">Send to HR</button></div>
+            </form>
+          </SectionCard>
+          <SectionCard title="Leave history">
+            {data.requests?.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Dates</th><th>Type</th><th>Days</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {data.requests.map((row) => (
+                      <tr key={row.id}>
+                        <td>{row.startDate} → {row.endDate}</td>
+                        <td>{row.kind}</td>
+                        <td>{row.days}</td>
+                        <td><span className="pill">{row.status}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <div className="empty-card">No leave recorded yet.</div>}
+          </SectionCard>
+        </>
+      ) : null}
 
       <PdfPreviewModal
         title={pdfPreview?.title}
@@ -287,6 +297,6 @@ export function MePay() {
         downloadHref={pdfPreview?.downloadHref}
         onClose={() => setPdfPreview(null)}
       />
-    </section>
+    </ListShell>
   );
 }

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { ListShell } from '../components/ListShell';
+import { SectionCard } from '../components/DetailShell';
 import { descriptorFromImage } from '../face';
 import { PageSkeleton } from './Skeleton';
 
@@ -16,6 +18,7 @@ export function MeProfile() {
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [tab, setTab] = useState('overview');
 
   useEffect(() => {
     api.myProfile().then((data) => {
@@ -45,6 +48,7 @@ export function MeProfile() {
       const pending = await api.requestProfileChange(body);
       setProfile({ ...profile, pending });
       setMessage('Sent to HR. Your profile stays as it is until they approve it.');
+      setTab('overview');
     } catch (err) {
       setError(err.message);
     }
@@ -59,73 +63,104 @@ export function MeProfile() {
   ];
 
   return (
-    <section className="page">
-      <p className="eyebrow">Your record</p>
-      <h1>{profile.name}</h1>
-      {profile.nameAr ? <p className="lede">{profile.nameAr}</p> : null}
+    <ListShell
+      eyebrow="Your record"
+      title={profile.name}
+      lede={profile.nameAr || 'Contact details and face photo for clock.'}
+      stats={[
+        { key: 'trade', label: 'Trade', value: profile.trade || '—', tone: 'green', icon: 'T' },
+        { key: 'site', label: 'Assignment', value: profile.assignment ? 'Placed' : 'None', tone: 'gold', icon: 'S' },
+        { key: 'pending', label: 'HR review', value: profile.pending ? 'Waiting' : 'Clear', tone: profile.pending ? 'gold' : 'green', icon: 'H' },
+      ]}
+      tabs={[
+        { value: 'overview', label: 'Overview' },
+        { value: 'face', label: 'Face photo' },
+        { value: 'change', label: 'Ask HR' },
+      ]}
+      tab={tab}
+      onTab={setTab}
+    >
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
-      <div className="facts">
-        <article className="fact"><span>Phone</span><strong>{profile.phone || '—'}</strong></article>
-        <article className="fact"><span>Nationality</span><strong>{profile.nationality || '—'}</strong></article>
-        <article className="fact"><span>Trade</span><strong>{profile.trade || '—'}</strong></article>
-        <article className="fact"><span>Skills</span><strong>{profile.skills || '—'}</strong></article>
-        <article className="fact"><span>Address</span><strong>{profile.address || '—'}</strong></article>
-        <article className="fact"><span>Emergency contact</span><strong>{profile.emergencyName || '—'} {profile.emergencyPhone}</strong></article>
-        <article className="fact"><span>Contract</span><strong>{profile.contractStart || '—'} to {profile.contractEnd || '—'}</strong></article>
-        <article className="fact"><span>Current assignment</span><strong>{profile.assignment || 'No current site'}</strong></article>
-        {pay.map(([label, value]) => (
-          <article className="fact" key={label}><span>{label}</span><strong>{value === '' || value === null ? '—' : `AED ${value}`}</strong></article>
-        ))}
-      </div>
-      <section className="panel">
-        <h2>Face photo for clock</h2>
-        <p className="hint">Used only for attendance matching on the clock page.</p>
-        <img className="thumb" src="/api/me/face-photo" alt="" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
-        <label>Upload face photo
-          <input type="file" accept="image/*" onChange={async (event) => {
-            const file = event.target.files?.[0];
-            if (!file) return;
-            setError('');
-            setMessage('');
-            try {
-              const bitmap = await createImageBitmap(file);
-              const canvas = document.createElement('canvas');
-              canvas.width = bitmap.width;
-              canvas.height = bitmap.height;
-              canvas.getContext('2d').drawImage(bitmap, 0, 0);
-              const descriptor = await descriptorFromImage(canvas);
-              if (!descriptor) throw new Error('No face found in that photo. Try again in better light.');
-              await api.uploadMyFace({ photo: canvas.toDataURL('image/jpeg', 0.85), descriptor });
-              setMessage('Face photo saved for clock.');
-            } catch (err) {
-              setError(err.message);
-            } finally {
-              event.target.value = '';
-            }
-          }} />
-        </label>
-      </section>
-      {profile.pending ? (
-        <section className="panel">
-          <h2>Waiting for HR</h2>
-          <ul className="plain">
-            {Object.entries(profile.pending.fields).map(([key, value]) => (
-              <li key={key}><strong>{labels[key] || key}</strong> · {value || '—'}</li>
+
+      {tab === 'overview' ? (
+        <SectionCard title="Profile facts">
+          <div className="stat-grid">
+            {[
+              ['Phone', profile.phone],
+              ['Nationality', profile.nationality],
+              ['Trade', profile.trade],
+              ['Skills', profile.skills],
+              ['Address', profile.address],
+              ['Emergency', [profile.emergencyName, profile.emergencyPhone].filter(Boolean).join(' ')],
+              ['Contract', `${profile.contractStart || '—'} to ${profile.contractEnd || '—'}`],
+              ['Assignment', profile.assignment || 'No current site'],
+              ...pay.map(([label, value]) => [label, value === '' || value === null ? '—' : `AED ${value}`]),
+            ].map(([label, value]) => (
+              <article className="stat-card" key={label}>
+                <div className="stat-card-top"><span className="stat-label">{label}</span></div>
+                <strong className="stat-value me-stat-text">{value || '—'}</strong>
+              </article>
             ))}
-          </ul>
-        </section>
-      ) : (
-        <form className="grid" onSubmit={send}>
-          <h2>Ask HR to change a detail</h2>
-          {Object.entries(labels).map(([key, label]) => (
-            <label key={key}>{label}
-              <input value={draft[key]} onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))} />
-            </label>
-          ))}
-          <button className="button" type="submit">Send to HR</button>
-        </form>
-      )}
-    </section>
+          </div>
+          {profile.pending ? (
+            <div className="banner" style={{ marginTop: '0.75rem' }}>
+              Waiting for HR:
+              <ul className="plain">
+                {Object.entries(profile.pending.fields).map(([key, value]) => (
+                  <li key={key}><strong>{labels[key] || key}</strong> · {value || '—'}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </SectionCard>
+      ) : null}
+
+      {tab === 'face' ? (
+        <SectionCard title="Face photo for clock" lede="Used only for attendance matching on the clock page.">
+          <img className="thumb" src="/api/me/face-photo" alt="" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+          <label>Upload face photo
+            <input type="file" accept="image/*" onChange={async (event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              setError('');
+              setMessage('');
+              try {
+                const bitmap = await createImageBitmap(file);
+                const canvas = document.createElement('canvas');
+                canvas.width = bitmap.width;
+                canvas.height = bitmap.height;
+                canvas.getContext('2d').drawImage(bitmap, 0, 0);
+                const descriptor = await descriptorFromImage(canvas);
+                if (!descriptor) throw new Error('No face found in that photo. Try again in better light.');
+                await api.uploadMyFace({ photo: canvas.toDataURL('image/jpeg', 0.85), descriptor });
+                setMessage('Face photo saved for clock.');
+              } catch (err) {
+                setError(err.message);
+              } finally {
+                event.target.value = '';
+              }
+            }} />
+          </label>
+        </SectionCard>
+      ) : null}
+
+      {tab === 'change' ? (
+        <SectionCard title="Ask HR to change a detail">
+          {profile.pending ? (
+            <p className="hint">A change is already waiting for HR. You cannot send another until they decide.</p>
+          ) : (
+            <form className="grid" onSubmit={send}>
+              {Object.entries(labels).map(([key, label]) => (
+                <label key={key}>{label}
+                  <input value={draft[key]} onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))} />
+                </label>
+              ))}
+              <div className="form-actions"><button className="button" type="submit">Send to HR</button></div>
+            </form>
+          )}
+        </SectionCard>
+      ) : null}
+    </ListShell>
   );
 }

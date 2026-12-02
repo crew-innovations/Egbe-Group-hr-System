@@ -16,7 +16,7 @@ export function Deductions() {
       setRows(data.deductions || []);
       setCategories(data.categories || []);
     }).catch((err) => setError(err.message));
-    api.workers().then((data) => setWorkers(data.workers || [])).catch(() => {});
+    api.workers({ basic: '1' }).then((data) => setWorkers(data.workers || [])).catch(() => {});
   }
 
   useEffect(() => {

@@ -1,6 +1,11 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth';
+import { Home } from './screens/Home';
+import { Login } from './screens/Login';
+import { MeHome } from './screens/MeHome';
+import { MeShell } from './screens/MeShell';
+import { Shell } from './screens/Shell';
 import { BootSkeleton, PageSkeleton } from './screens/Skeleton';
 
 const Apply = lazy(() => import('./screens/Apply').then((m) => ({ default: m.Apply })));
@@ -21,7 +26,6 @@ const ClientTimesheets = lazy(() => import('./screens/ClientTimesheets').then((m
 const Contract = lazy(() => import('./screens/Contract').then((m) => ({ default: m.Contract })));
 const Contracts = lazy(() => import('./screens/Contracts').then((m) => ({ default: m.Contracts })));
 const Forbidden = lazy(() => import('./screens/Forbidden').then((m) => ({ default: m.Forbidden })));
-const Home = lazy(() => import('./screens/Home').then((m) => ({ default: m.Home })));
 const Invoice = lazy(() => import('./screens/Invoice').then((m) => ({ default: m.Invoice })));
 const Invoices = lazy(() => import('./screens/Invoices').then((m) => ({ default: m.Invoices })));
 const JobOrder = lazy(() => import('./screens/JobOrder').then((m) => ({ default: m.JobOrder })));
@@ -30,16 +34,13 @@ const Onboarding = lazy(() => import('./screens/Onboarding').then((m) => ({ defa
 const LetterPage = lazy(() => import('./screens/LetterPage').then((m) => ({ default: m.LetterPage })));
 const Leave = lazy(() => import('./screens/Leave').then((m) => ({ default: m.Leave })));
 const Letters = lazy(() => import('./screens/Letters').then((m) => ({ default: m.Letters })));
-const Login = lazy(() => import('./screens/Login').then((m) => ({ default: m.Login })));
 const MeAccount = lazy(() => import('./screens/MeAccount').then((m) => ({ default: m.MeAccount })));
 const MeAttendance = lazy(() => import('./screens/MeAttendance').then((m) => ({ default: m.MeAttendance })));
 const MeClock = lazy(() => import('./screens/MeClock').then((m) => ({ default: m.MeClock })));
 const MeDocuments = lazy(() => import('./screens/MeDocuments').then((m) => ({ default: m.MeDocuments })));
-const MeHome = lazy(() => import('./screens/MeHome').then((m) => ({ default: m.MeHome })));
 const MeLetters = lazy(() => import('./screens/MeLetters').then((m) => ({ default: m.MeLetters })));
 const MePay = lazy(() => import('./screens/MePay').then((m) => ({ default: m.MePay })));
 const MeProfile = lazy(() => import('./screens/MeProfile').then((m) => ({ default: m.MeProfile })));
-const MeShell = lazy(() => import('./screens/MeShell').then((m) => ({ default: m.MeShell })));
 const MeTimesheets = lazy(() => import('./screens/MeTimesheets').then((m) => ({ default: m.MeTimesheets })));
 const Money = lazy(() => import('./screens/Money').then((m) => ({ default: m.Money })));
 const Payroll = lazy(() => import('./screens/Payroll').then((m) => ({ default: m.Payroll })));
@@ -48,7 +49,6 @@ const Register = lazy(() => import('./screens/Register').then((m) => ({ default:
 const Requests = lazy(() => import('./screens/Requests').then((m) => ({ default: m.Requests })));
 const Roster = lazy(() => import('./screens/Roster').then((m) => ({ default: m.Roster })));
 const Settings = lazy(() => import('./screens/Settings').then((m) => ({ default: m.Settings })));
-const Shell = lazy(() => import('./screens/Shell').then((m) => ({ default: m.Shell })));
 const Site = lazy(() => import('./screens/Site').then((m) => ({ default: m.Site })));
 const Sites = lazy(() => import('./screens/Sites').then((m) => ({ default: m.Sites })));
 const Staff = lazy(() => import('./screens/Staff').then((m) => ({ default: m.Staff })));

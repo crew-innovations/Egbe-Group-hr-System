@@ -1,10 +1,50 @@
 const base = '/api';
+const getCache = new Map();
+const GET_CACHE_TTL_MS = 15000;
 
-async function request(path, { method = 'GET', body } = {}) {
+function currentPortal() {
+  const path = typeof window !== 'undefined' ? window.location.pathname : '';
+  if (path.startsWith('/me')) return 'me';
+  if (path.startsWith('/client')) return 'client';
+  if (path.startsWith('/hr')) return 'hr';
+  return 'hr';
+}
+
+function cacheKey(path, portal) {
+  return `${portal || currentPortal()}:${path}`;
+}
+
+function readGetCache(path, portal) {
+  const hit = getCache.get(cacheKey(path, portal));
+  if (!hit) return null;
+  if (Date.now() - hit.at > GET_CACHE_TTL_MS) {
+    getCache.delete(cacheKey(path, portal));
+    return null;
+  }
+  return hit.data;
+}
+
+function writeGetCache(path, portal, data) {
+  getCache.set(cacheKey(path, portal), { at: Date.now(), data });
+}
+
+function bustGetCache() {
+  getCache.clear();
+}
+
+async function request(path, { method = 'GET', body, portal, cache = false } = {}) {
+  const headers = {
+    'X-EGBE-Portal': portal || currentPortal(),
+  };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (method === 'GET' && cache) {
+    const cached = readGetCache(path, headers['X-EGBE-Portal']);
+    if (cached) return cached;
+  }
   const response = await fetch(`${base}${path}`, {
     method,
     credentials: 'include',
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
@@ -13,16 +53,23 @@ async function request(path, { method = 'GET', body } = {}) {
     error.status = response.status;
     throw error;
   }
+  if (method === 'GET' && cache) writeGetCache(path, headers['X-EGBE-Portal'], data);
+  if (method !== 'GET') bustGetCache();
   return data;
 }
 
 export const api = {
   register: (body) => request('/auth/register', { method: 'POST', body }),
   setup: () => request('/auth/setup'),
-  login: (email, password, portal) => request('/auth/login', { method: 'POST', body: { email, password, portal } }),
+  login: (email, password, portal) => request('/auth/login', {
+    method: 'POST',
+    body: { email, password, portal },
+    portal: portal === 'me' || portal === 'client' ? portal : 'hr',
+  }),
   logout: () => request('/auth/logout', { method: 'POST', body: {} }),
   me: () => request('/auth/me'),
-  stats: () => request('/stats'),
+  stats: () => request('/stats', { cache: true }),
+  statsNav: () => request('/stats/nav', { cache: true }),
   onboarding: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
@@ -36,7 +83,7 @@ export const api = {
   workers: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
-      if (value) query.set(key, value);
+      if (value !== undefined && value !== null && value !== '') query.set(key, value);
     });
     const suffix = query.toString() ? `?${query}` : '';
     return request(`/workers${suffix}`);
@@ -110,6 +157,7 @@ export const api = {
     return request(`/me/shifts${suffix}`);
   },
   notifications: () => request('/notifications'),
+  notificationsUnread: () => request('/notifications/unread', { cache: true }),
   readNotifications: (body = {}) => request('/notifications/read', { method: 'POST', body }),
   leaveQueue: () => request('/leave'),
   decideLeave: (id, body) => request(`/leave/${id}`, { method: 'POST', body }),
@@ -118,33 +166,51 @@ export const api = {
   requestLeave: (body) => request('/me/leave', { method: 'POST', body }),
   payroll: (month) => request(month ? `/payroll?month=${encodeURIComponent(month)}` : '/payroll'),
   issuePayslip: (body) => request('/payroll', { method: 'POST', body }),
+  payslipPrefill: (body) => request('/payslips/prefill', { method: 'POST', body }),
+  generatePayslip: (body) => request('/payslips/generate', { method: 'POST', body }),
+  payslipPdfUrl: (id, { download = false } = {}) => (
+    `/api/payslips/${id}/pdf${download ? '?download=1' : ''}`
+  ),
   myPay: (month) => request(month ? `/me/pay?month=${encodeURIComponent(month)}` : '/me/pay'),
-  myPayslip: (id) => request(`/me/payslips/${id}`),
-  settings: () => request('/settings'),
-  saveSettings: (body) => request('/settings', { method: 'PATCH', body }),
-  advances: () => request('/advances'),
-  decideAdvance: (id, body) => request(`/advances/${id}`, { method: 'POST', body }),
   myAdvances: () => request('/me/advances'),
   requestAdvance: (body) => request('/me/advances', { method: 'POST', body }),
-  deductions: () => request('/deductions'),
-  createDeduction: (body) => request('/deductions', { method: 'POST', body }),
-  confirmDeduction: (id) => request(`/deductions/${id}/confirm`, { method: 'POST', body: {} }),
-  expenses: () => request('/expenses'),
-  decideExpense: (id, body) => request(`/expenses/${id}`, { method: 'POST', body }),
   myExpenses: () => request('/me/expenses'),
   requestExpense: (body) => request('/me/expenses', { method: 'POST', body }),
-  payrollRuns: () => request('/payroll/runs'),
-  payrollProfilePay: () => request('/payroll/profile-pay'),
-  payrollBalances: (period) => request(`/payroll/balances?period=${encodeURIComponent(period || '')}`),
+  myLedger: () => request('/me/ledger'),
+  advances: () => request('/advances'),
+  decideAdvance: (id, body) => request(`/advances/${id}`, { method: 'POST', body }),
+  expenses: () => request('/expenses'),
+  decideExpense: (id, body) => request(`/expenses/${id}`, { method: 'POST', body }),
+  deductions: () => request('/deductions'),
+  createDeduction: (body) => request('/deductions', { method: 'POST', body }),
+  decideDeduction: (id, body) => request(`/deductions/${id}`, { method: 'POST', body }),
+  payrollRuns: (month) => request(month ? `/payroll/runs?month=${encodeURIComponent(month)}` : '/payroll/runs'),
   createPayrollRun: (body) => request('/payroll/runs', { method: 'POST', body }),
   payrollRun: (id) => request(`/payroll/runs/${id}`),
-  advancePayrollRun: (id, body) => request(`/payroll/runs/${id}/advance`, { method: 'POST', body }),
+  updatePayrollRun: (id, body) => request(`/payroll/runs/${id}`, { method: 'PATCH', body }),
+  invoices: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value) query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/invoices${suffix}`);
+  },
+  invoice: (id) => request(`/invoices/${id}`),
+  invoicePrefill: (body) => request('/invoices/prefill', { method: 'POST', body }),
+  generateInvoice: (body) => request('/invoices', { method: 'POST', body }),
+  updateInvoice: (id, body) => request(`/invoices/${id}`, { method: 'PATCH', body }),
+  invoicePdfUrl: (id, { download = false } = {}) => (
+    `/api/invoices/${id}/pdf${download ? '?download=1' : ''}`
+  ),
+  accounts: () => request('/accounts', { cache: true }),
+  accountsSeries: () => request('/accounts/series'),
+  accountsTotals: () => request('/accounts/totals'),
   workerLedger: (id) => request(`/workers/${id}/ledger`),
-  myLedger: () => request('/me/ledger'),
   attendanceReport: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
-      if (value !== undefined && value !== null && value !== '') query.set(key, value);
+      if (value) query.set(key, value);
     });
     const suffix = query.toString() ? `?${query}` : '';
     return request(`/reports/attendance${suffix}`);
@@ -152,51 +218,18 @@ export const api = {
   attendanceReportCsvUrl: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
-      if (value !== undefined && value !== null && value !== '') query.set(key, value);
+      if (value) query.set(key, value);
     });
     query.set('format', 'csv');
     return `/api/reports/attendance?${query}`;
   },
-  payrollWpsUrl: (id) => `/api/payroll/runs/${id}/wps`,
-  issuePayslipOne: (body) => request('/payroll/issue-one', { method: 'POST', body }),
-  payslipPrefill: (params) => {
-    const query = new URLSearchParams();
-    Object.entries(params || {}).forEach(([key, value]) => {
-      if (value) query.set(key, value);
-    });
-    return request(`/payslips/prefill?${query}`);
-  },
-  generatePayslip: (body) => request('/payslips/generate', { method: 'POST', body }),
-  payslipPdfUrl: (id, { download = false } = {}) => (
-    `/api/payslips/${id}/pdf${download ? '?download=1' : ''}`
-  ),
-  invoices: () => request('/invoices'),
-  invoicesAged: () => request('/invoices/aged'),
-  marginReport: (period) => request(period ? `/reports/margin?period=${encodeURIComponent(period)}` : '/reports/margin'),
-  createInvoice: (body) => request('/invoices', { method: 'POST', body }),
-  invoice: (id) => request(`/invoices/${id}`),
-  invoicePrefill: (params) => {
-    const query = new URLSearchParams();
-    Object.entries(params || {}).forEach(([key, value]) => {
-      if (value) query.set(key, value);
-    });
-    return request(`/invoices/prefill?${query}`);
-  },
-  generateInvoice: (body) => request('/invoices/generate', { method: 'POST', body }),
-  invoicePdfUrl: (id, { download = false } = {}) => (
-    `/api/invoices/${id}/pdf${download ? '?download=1' : ''}`
-  ),
-  finaliseInvoice: (id) => request(`/invoices/${id}/finalise`, { method: 'POST', body: {} }),
-  payInvoice: (id, body) => request(`/invoices/${id}/payments`, { method: 'POST', body }),
   jobOrders: () => request('/job-orders'),
   jobOrder: (id) => request(`/job-orders/${id}`),
   createJobOrder: (body) => request('/job-orders', { method: 'POST', body }),
   updateJobOrder: (id, body) => request(`/job-orders/${id}`, { method: 'PATCH', body }),
   rosterJobOrder: (id) => request(`/job-orders/${id}/roster`, { method: 'POST', body: {} }),
-  accountsSummary: () => request('/accounts/summary'),
   accountsClient: (id) => request(`/accounts/clients/${id}`),
   accountsWorker: (id) => request(`/accounts/workers/${id}`),
-  audit: () => request('/audit'),
   crewPunch: (body) => request('/attendance/crew-punch', { method: 'POST', body }),
   setWorkerDevice: (id, body) => request(`/workers/${id}/device`, { method: 'PATCH', body }),
   createClientLogin: (body) => request('/staff/client-login', { method: 'POST', body }),

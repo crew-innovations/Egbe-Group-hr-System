@@ -29,7 +29,7 @@ export function Reports() {
 
   useEffect(() => {
     if (!can) return;
-    api.workers().then((data) => setWorkers(data.workers || [])).catch(() => {});
+    api.workers({ basic: '1' }).then((data) => setWorkers(data.workers || [])).catch(() => {});
     api.sites().then((data) => setSites(data.sites || [])).catch(() => {});
   }, [can]);
 
