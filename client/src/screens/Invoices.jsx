@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 
 function monthNow() {
@@ -37,6 +38,7 @@ function totalsFromLines(lines, vatValue = '0') {
 
 export function Invoices() {
   const { user } = useAuth();
+  const toast = useToast();
   const [rows, setRows] = useState([]);
   const [clients, setClients] = useState([]);
   const [draft, setDraft] = useState({
@@ -49,7 +51,8 @@ export function Invoices() {
     total: '0.00',
   });
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  const [jobOrderSummaries, setJobOrderSummaries] = useState([]);
+  const [billingMode, setBillingMode] = useState('');
   const [pdfPreview, setPdfPreview] = useState(null);
   const [aged, setAged] = useState(null);
   const [margin, setMargin] = useState(null);
@@ -82,11 +85,14 @@ export function Invoices() {
   async function prefill() {
     if (!draft.clientId) {
       setError('Choose a client first.');
+      toast.error('Choose a client first.');
       return;
     }
     setError('');
     try {
       const data = await api.invoicePrefill({ clientId: draft.clientId, period: draft.period });
+      setBillingMode(data.billingMode || '');
+      setJobOrderSummaries(data.jobOrders || []);
       setDraft(applyTotals({
         ...draft,
         clientId: String(data.clientId),
@@ -98,15 +104,20 @@ export function Invoices() {
             billRate: line.billRate,
             amount: line.amount,
             timesheetLineId: line.timesheetLineId,
+            jobOrderId: line.jobOrderId,
+            sourceKey: line.sourceKey,
             payCost: line.payCost,
           }))
           : [emptyLine()],
         vat: draft.vat || '',
         notes: draft.notes,
       }));
-      setMessage(data.lines.length ? `Prefillied ${data.lines.length} unbilled line(s).` : 'No unbilled locked hours — add lines manually.');
+      toast.success(data.lines.length
+        ? `Prefillied ${data.lines.length} line(s) (${data.billingMode === 'job_orders' ? 'job orders' : 'hours'}).`
+        : 'No billable lines — add manually.');
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -143,12 +154,14 @@ export function Invoices() {
             billRate: line.billRate,
             amount: moneyText(lineAmount(line)),
             timesheetLineId: line.timesheetLineId || null,
+            jobOrderId: line.jobOrderId || null,
+            sourceKey: line.sourceKey || '',
             payCost: line.payCost || '0',
           })),
         vat: draft.vat === '' || draft.vat === undefined ? '' : totals.vat,
       };
       const created = await api.generateInvoice(body);
-      setMessage(`Draft ${created.number} created · total ${created.total} AED.`);
+      toast.success(`Draft ${created.number} created · total ${created.total} AED.`);
       load();
       if (preview) {
         setPdfPreview({
@@ -159,6 +172,7 @@ export function Invoices() {
       }
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -168,11 +182,21 @@ export function Invoices() {
         <div>
           <p className="eyebrow">Finance</p>
           <h1>Invoices</h1>
-          <p className="lede">Line amounts drive the invoice total. Company address and bank details come from Settings.</p>
+          <p className="lede">Prefers job-order worker-days; falls back to locked hours. Company details come from Settings.</p>
         </div>
       </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      {billingMode ? <p className="hint">Last prefill mode: <strong>{billingMode === 'job_orders' ? 'Job orders' : 'Hours'}</strong></p> : null}
+      {jobOrderSummaries.length ? (
+        <div className="facts">
+          {jobOrderSummaries.map((jo) => (
+            <article className="fact" key={jo.jobOrderId}>
+              <span>JO#{jo.jobOrderId} · {jo.trade || 'trade'}</span>
+              <strong>{jo.workersSupplied} workers · {jo.lineCount} days</strong>
+            </article>
+          ))}
+        </div>
+      ) : null}
       {aged?.buckets ? (
         <div className="facts">
           <article className="fact"><span>AR 0–30</span><strong>{aged.buckets.d0_30}</strong></article>
@@ -273,6 +297,9 @@ export function Invoices() {
                 <td>{row.balance}</td>
                 <td><span className="pill">{row.status}</span></td>
                 <td className="row-actions">
+                  {row.status === 'final' && Number(row.balance) > 0 ? (
+                    <Link className="button" to={`/hr/invoices/${row.id}`}>Record payment</Link>
+                  ) : null}
                   <button
                     className="button button-quiet"
                     type="button"

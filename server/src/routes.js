@@ -17,9 +17,18 @@ import {
   publishVacancy, pullWebsiteCandidates, pushCandidateStatus, removeWebsiteVacancy,
   upsertWebsiteCandidate, websiteSyncKey,
 } from './website.js';
+import { postLedgerEntry, removeLedgerRef } from './ledger.js';
 import { registerMoneyRoutes } from './moneyRoutes.js';
-import { buildContractPdf, sendPdf } from './pdfDocs.js';
-import { companyFromSettings, getSettings, isSummerMidday, shiftHours } from './settings.js';
+import { buildContractPdf, buildLetterPdf, sendPdf } from './pdfDocs.js';
+import {
+  LETTER_TEMPLATE_VERSION,
+  amountInWords,
+  buildLetterPrefill,
+  letterPayloadFromRow,
+  nextLetterDocumentNumber,
+  validateLetterFields,
+} from './letters.js';
+import { companyFromSettings, getSettings, isSummerMidday, money, moneyText, shiftHours } from './settings.js';
 import { writeAudit } from './audit.js';
 
 const uploadDir = process.env.UPLOAD_DIR
@@ -187,6 +196,10 @@ function publicUser(user, portal) {
 function blankPay() {
   return {
     basic: '', allowHousing: '', allowTransport: '', allowFood: '', allowOther: '',
+    allowHousingEnabled: false,
+    allowTransportEnabled: false,
+    allowFoodEnabled: false,
+    allowOtherEnabled: false,
     paidLeavePerMonth: '2',
     payBasis: 'monthly', overtime: false, iban: '', wpsId: '', gratuity: 'basic', emirati: false,
     siteRates: [],
@@ -909,7 +922,44 @@ function publicLetter(row) {
     hasFile: Boolean(row.file_stored || row.file_name),
     fileName: row.file_name || '',
     documentId: row.document_id || '',
+    documentNumber: row.document_number || '',
+    templateVersion: row.template_version || LETTER_TEMPLATE_VERSION,
+    issued: Boolean(row.issued_snapshot),
+    fields: row.fields && typeof row.fields === 'object' ? row.fields : {},
   };
+}
+
+function mergeLetterFields(row, body = {}) {
+  const fields = { ...(row.fields || {}), ...(body || {}) };
+  delete fields.fileName;
+  delete fields.fileData;
+  delete fields.markReady;
+  return fields;
+}
+
+async function renderLetterBuffer(row, fields, company, { allocateNumber = false } = {}) {
+  const nextFields = { ...fields };
+  if (allocateNumber && !String(nextFields.document_number || row.document_number || '').trim()) {
+    nextFields.document_number = await nextLetterDocumentNumber(row.type);
+  } else if (!nextFields.document_number && row.document_number) {
+    nextFields.document_number = row.document_number;
+  } else if (!nextFields.document_number) {
+    nextFields.document_number = `PREVIEW-${row.type || 'letter'}-${row.id}`.toUpperCase();
+  }
+  if (row.type === 'salary' && !String(nextFields.salary_in_words || '').trim() && nextFields.gross_salary) {
+    nextFields.salary_in_words = amountInWords(nextFields.gross_salary, nextFields.currency || 'AED');
+  }
+  const errors = validateLetterFields(row.type, nextFields);
+  if (errors.length) {
+    throw new HttpError(400, errors[0]);
+  }
+  try {
+    const buffer = await buildLetterPdf(letterPayloadFromRow(row, nextFields, company));
+    return { buffer, fields: nextFields };
+  } catch (error) {
+    if (error?.code === 'LETTER_OVERFLOW') throw new HttpError(400, error.message);
+    throw error;
+  }
 }
 
 function publicAnnouncement(row) {
@@ -922,15 +972,6 @@ function publicAnnouncement(row) {
     createdAt: row.created_at,
     expiresAt: row.expires_at || '',
   };
-}
-
-function money(value) {
-  const n = Number(String(value ?? '').replace(/,/g, '').replace(/[^\d.-]/g, ''));
-  return Number.isFinite(n) ? n : 0;
-}
-
-function moneyText(value) {
-  return money(value).toFixed(2);
 }
 
 function inclusiveDays(start, end) {
@@ -2563,7 +2604,7 @@ export function registerRoutes(app) {
   app.get('/api/letters/:id', async (req, res) => {
     if (!req.user) throw new HttpError(401, 'Sign in required.');
     const found = await query(
-      `SELECT r.*, w.name AS worker_name, w.identity, w.contract, w.pay
+      `SELECT r.*, w.name AS worker_name, w.identity, w.immigration, w.contract, w.pay
        FROM letter_requests r JOIN workers w ON w.id = r.worker_id WHERE r.id = $1`,
       [req.params.id],
     );
@@ -2571,17 +2612,134 @@ export function registerRoutes(app) {
     const row = found.rows[0];
     const own = req.user.caps.me && Number(req.user.workerId) === Number(row.worker_id);
     if (!own && !req.user.caps.requestManage) throw new HttpError(404, 'That letter was not found.');
+    const settings = await getSettings();
+    const company = companyFromSettings(settings);
     const letter = publicLetter(row);
+    letter.prefill = buildLetterPrefill(row, company, settings);
     if (row.status === 'approved') {
+      const snap = row.issued_snapshot && typeof row.issued_snapshot === 'object' ? row.issued_snapshot : null;
+      const fields = snap?.fields || letter.fields || letter.prefill;
       letter.certificate = {
-        name: row.worker_name,
-        trade: row.identity?.trade || '',
-        basic: row.pay?.basic ?? '',
-        contractStart: row.contract?.contractStart || '',
-        contractEnd: row.contract?.contractEnd || '',
+        name: fields.employee_full_name || row.worker_name,
+        trade: fields.job_title || row.identity?.trade || '',
+        basic: fields.basic_salary || row.pay?.basic || '',
+        contractStart: fields.joining_date || row.contract?.contractStart || '',
+        contractEnd: fields.last_working_date || row.contract?.contractEnd || '',
+        documentNumber: row.document_number || fields.document_number || '',
       };
     }
     res.json(letter);
+  });
+
+  app.post('/api/letters/:id/preview', async (req, res) => {
+    requireRequestManage(req.user);
+    const found = await query(
+      `SELECT r.*, w.name AS worker_name, w.identity, w.immigration, w.contract, w.pay
+       FROM letter_requests r JOIN workers w ON w.id = r.worker_id WHERE r.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That letter was not found.');
+    const row = found.rows[0];
+    if (row.status === 'refused') throw new HttpError(409, 'This letter was refused.');
+    const settings = await getSettings();
+    const company = companyFromSettings(settings);
+    const fields = mergeLetterFields(row, req.body);
+    const { buffer, fields: renderedFields } = await renderLetterBuffer(row, fields, company, { allocateNumber: false });
+    await writeAudit({
+      actorId: req.user.id,
+      action: 'letter.preview',
+      entityType: 'letter',
+      entityId: row.id,
+      after: { type: row.type, document_number: renderedFields.document_number || row.document_number || '' },
+    });
+    sendPdf(res, buffer, {
+      filename: `${row.type || 'letter'}-${row.id}-preview.pdf`,
+      download: false,
+    });
+  });
+
+  app.post('/api/letters/:id/generate', async (req, res) => {
+    requireRequestManage(req.user);
+    const found = await query(
+      `SELECT r.*, w.name AS worker_name, w.identity, w.immigration, w.contract, w.pay
+       FROM letter_requests r JOIN workers w ON w.id = r.worker_id WHERE r.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That letter was not found.');
+    const row = found.rows[0];
+    if (row.status === 'refused') throw new HttpError(409, 'This letter was refused.');
+    const settings = await getSettings();
+    const company = companyFromSettings(settings);
+    const fields = mergeLetterFields(row, req.body);
+    const markReady = req.body.markReady !== false && row.status === 'pending';
+    const allocateNumber = Boolean(markReady || !row.document_number);
+    const { buffer, fields: renderedFields } = await renderLetterBuffer(row, fields, company, { allocateNumber });
+    const originalName = `${renderedFields.document_number || row.type || 'letter'}.pdf`;
+    const stored = `${randomBytes(12).toString('hex')}.pdf`;
+    fs.writeFileSync(path.join(uploadDir, stored), buffer);
+    if (row.file_stored) {
+      const old = path.resolve(uploadDir, path.basename(row.file_stored));
+      if (old.startsWith(`${uploadDir}${path.sep}`) && fs.existsSync(old)) fs.unlinkSync(old);
+    }
+    const documentId = await syncLetterDocument(row, stored, originalName);
+    const documentNumber = String(renderedFields.document_number || row.document_number || '').trim();
+    const issuedSnapshot = markReady
+      ? {
+          fields: renderedFields,
+          company,
+          templateVersion: LETTER_TEMPLATE_VERSION,
+          issuedAt: renderedFields.issue_date || new Date().toISOString().slice(0, 10),
+          documentNumber,
+        }
+      : null;
+    await query(
+      `UPDATE letter_requests
+       SET file_stored = $2, file_name = $3, document_id = $4, fields = $5::jsonb,
+           document_number = CASE WHEN $6 <> '' THEN $6 ELSE document_number END,
+           template_version = $7,
+           issued_snapshot = COALESCE($8::jsonb, issued_snapshot)
+       WHERE id = $1`,
+      [
+        row.id,
+        stored,
+        originalName,
+        documentId,
+        JSON.stringify(renderedFields),
+        documentNumber,
+        LETTER_TEMPLATE_VERSION,
+        issuedSnapshot ? JSON.stringify(issuedSnapshot) : null,
+      ],
+    );
+    if (markReady) {
+      await query(
+        `UPDATE letter_requests SET status = 'approved', decided_by = $2, decided_at = now() WHERE id = $1`,
+        [row.id, req.user.id],
+      );
+      await notifyWorkerUsers(row.worker_id, {
+        title: 'Letter ready',
+        body: `Your ${letterTypes[row.type] || 'letter'} is ready to download.`,
+        link: `/me/letters/${row.id}`,
+        kind: 'letter',
+      });
+    }
+    await writeAudit({
+      actorId: req.user.id,
+      action: markReady ? 'letter.approve' : 'letter.generate',
+      entityType: 'letter',
+      entityId: row.id,
+      before: { status: row.status, document_number: row.document_number || '' },
+      after: {
+        status: markReady ? 'approved' : row.status,
+        document_number: documentNumber,
+        fileName: originalName,
+        markReady,
+      },
+    });
+    const fresh = await query(
+      `SELECT r.*, w.name AS worker_name FROM letter_requests r JOIN workers w ON w.id = r.worker_id WHERE r.id = $1`,
+      [row.id],
+    );
+    res.json(publicLetter({ ...fresh.rows[0], worker_name: row.worker_name }));
   });
 
   async function syncLetterDocument(letterRow, stored, originalName) {
@@ -2648,7 +2806,14 @@ export function registerRoutes(app) {
     if (!row.file_stored) throw new HttpError(404, 'No file has been uploaded for this letter yet.');
     const file = path.resolve(uploadDir, path.basename(row.file_stored));
     if (!file.startsWith(`${uploadDir}${path.sep}`) || !fs.existsSync(file)) throw new HttpError(404, 'That file was not found.');
-    res.download(file, row.file_name || 'letter.pdf');
+    const download = String(req.query.download || '') === '1';
+    if (download) {
+      res.download(file, row.file_name || 'letter.pdf');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${row.file_name || 'letter.pdf'}"`);
+    fs.createReadStream(file).pipe(res);
   });
 
   app.post('/api/letters/:id', async (req, res) => {
@@ -2658,29 +2823,73 @@ export function registerRoutes(app) {
     const reason = String(req.body.reason || '').trim();
     if (status === 'refused' && !reason) throw new HttpError(400, 'Enter a reason.');
     const found = await query(
-      `SELECT r.*, w.name AS worker_name FROM letter_requests r JOIN workers w ON w.id = r.worker_id WHERE r.id = $1`,
+      `SELECT r.*, w.name AS worker_name, w.identity, w.immigration, w.contract, w.pay
+       FROM letter_requests r JOIN workers w ON w.id = r.worker_id WHERE r.id = $1`,
       [req.params.id],
     );
     if (!found.rowCount) throw new HttpError(404, 'That letter was not found.');
-    if (found.rows[0].status !== 'pending') throw new HttpError(409, 'This letter has already been decided.');
-    if (status === 'approved' && !found.rows[0].file_stored) {
-      throw new HttpError(400, 'Upload the letter document before marking it ready.');
+    const row = found.rows[0];
+    if (row.status !== 'pending') throw new HttpError(409, 'This letter has already been decided.');
+    if (status === 'approved' && !row.file_stored) {
+      throw new HttpError(400, 'Upload or generate the letter document before marking it ready.');
+    }
+    let documentNumber = row.document_number || '';
+    let issuedSnapshot = row.issued_snapshot || null;
+    if (status === 'approved' && !issuedSnapshot) {
+      const settings = await getSettings();
+      const company = companyFromSettings(settings);
+      const fields = {
+        ...buildLetterPrefill(row, company, settings),
+        ...(row.fields && typeof row.fields === 'object' ? row.fields : {}),
+      };
+      if (!documentNumber) {
+        documentNumber = await nextLetterDocumentNumber(row.type);
+        fields.document_number = documentNumber;
+      } else {
+        fields.document_number = documentNumber;
+      }
+      issuedSnapshot = {
+        fields,
+        company,
+        templateVersion: LETTER_TEMPLATE_VERSION,
+        issuedAt: fields.issue_date || new Date().toISOString().slice(0, 10),
+        documentNumber,
+      };
     }
     const saved = await query(
       `UPDATE letter_requests
-       SET status = $2, reason = $3, decided_by = $4, decided_at = now()
+       SET status = $2, reason = $3, decided_by = $4, decided_at = now(),
+           document_number = CASE WHEN $5 <> '' THEN $5 ELSE document_number END,
+           issued_snapshot = COALESCE($6::jsonb, issued_snapshot),
+           template_version = COALESCE(NULLIF(template_version, ''), $7)
        WHERE id = $1 RETURNING *`,
-      [req.params.id, status, reason, req.user.id],
+      [
+        req.params.id,
+        status,
+        reason,
+        req.user.id,
+        documentNumber,
+        issuedSnapshot ? JSON.stringify(issuedSnapshot) : null,
+        LETTER_TEMPLATE_VERSION,
+      ],
     );
-    await notifyWorkerUsers(found.rows[0].worker_id, {
+    await writeAudit({
+      actorId: req.user.id,
+      action: status === 'approved' ? 'letter.approve' : 'letter.refuse',
+      entityType: 'letter',
+      entityId: row.id,
+      before: { status: row.status, document_number: row.document_number || '' },
+      after: { status, document_number: documentNumber || saved.rows[0].document_number || '', reason },
+    });
+    await notifyWorkerUsers(row.worker_id, {
       title: status === 'approved' ? 'Letter ready' : 'Letter refused',
       body: status === 'approved'
-        ? `Your ${letterTypes[found.rows[0].type] || 'letter'} is ready to download.`
+        ? `Your ${letterTypes[row.type] || 'letter'} is ready to download.`
         : (reason || 'HR refused your letter request.'),
       link: status === 'approved' ? `/me/letters/${saved.rows[0].id}` : '/me/letters',
       kind: 'letter',
     });
-    res.json(publicLetter({ ...saved.rows[0], worker_name: found.rows[0].worker_name }));
+    res.json(publicLetter({ ...saved.rows[0], worker_name: row.worker_name }));
   });
 
   app.delete('/api/letters/:id', async (req, res) => {
@@ -3494,10 +3703,53 @@ export function registerRoutes(app) {
         workerId: row.worker_id,
         workerName: row.worker_name || '',
         notes: row.notes || '',
+        payAmount: row.pay_amount || '',
+        paidAmount: row.paid_amount || '0',
+        paidAt: row.paid_at || null,
+        payNote: row.pay_note || '',
       })),
       workers,
     });
   });
+
+  async function syncShiftPayLedger(shift, createdBy) {
+    const workerId = shift.worker_id;
+    const payAmount = money(shift.pay_amount);
+    if (!workerId || payAmount <= 0) {
+      if (shift.id) {
+        await removeLedgerRef('worker', workerId || 0, 'shift_pay', 'roster_shift', shift.id).catch(() => {});
+      }
+      return;
+    }
+    await postLedgerEntry({
+      partyType: 'worker',
+      partyId: workerId,
+      kind: 'shift_pay',
+      direction: 'credit',
+      amount: payAmount,
+      refType: 'roster_shift',
+      refId: shift.id,
+      note: `Shift ${shift.work_date} pay`,
+      createdBy,
+      upsert: true,
+    });
+    const paid = money(shift.paid_amount);
+    if (paid > 0) {
+      await postLedgerEntry({
+        partyType: 'worker',
+        partyId: workerId,
+        kind: 'shift_payment',
+        direction: 'debit',
+        amount: paid,
+        refType: 'roster_shift_pay',
+        refId: shift.id,
+        note: shift.pay_note || `Shift payment ${shift.work_date}`,
+        createdBy,
+        entryDate: shift.paid_at,
+        upsert: true,
+      });
+    }
+  }
 
   app.post('/api/roster', async (req, res) => {
     requirePortal(req.user);
@@ -3516,10 +3768,13 @@ export function registerRoutes(app) {
     const workerId = req.body.workerId ? Number(req.body.workerId) : null;
     const startTime = String(req.body.startTime || '08:00');
     const endTime = String(req.body.endTime || '17:00');
+    const payAmount = req.body.payAmount !== undefined && req.body.payAmount !== ''
+      ? moneyText(money(req.body.payAmount))
+      : null;
     const check = await assertRosterAssign(req, site, workerId, workDate, startTime, endTime);
     const created = await query(
-      `INSERT INTO roster_shifts (site_id, work_date, start_time, end_time, worker_id, notes, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      `INSERT INTO roster_shifts (site_id, work_date, start_time, end_time, worker_id, notes, created_by, pay_amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
       [
         siteId,
         workDate,
@@ -3528,6 +3783,7 @@ export function registerRoutes(app) {
         workerId,
         String(req.body.notes || '').trim(),
         req.user.id,
+        payAmount,
       ],
     );
     if (workerId) {
@@ -3537,6 +3793,7 @@ export function registerRoutes(app) {
         link: '/me/timesheets',
         kind: 'roster',
       });
+      await syncShiftPayLedger(created.rows[0], req.user.id);
     }
     res.status(201).json({
       id: created.rows[0].id,
@@ -3547,6 +3804,8 @@ export function registerRoutes(app) {
       workerId,
       workerName: check.worker?.name || '',
       notes: created.rows[0].notes || '',
+      payAmount: created.rows[0].pay_amount || '',
+      paidAmount: created.rows[0].paid_amount || '0',
       warnings: check.warnings || [],
     });
   });
@@ -3570,9 +3829,12 @@ export function registerRoutes(app) {
       : row.worker_id;
     const startTime = req.body.startTime !== undefined ? String(req.body.startTime) : row.start_time;
     const endTime = req.body.endTime !== undefined ? String(req.body.endTime) : row.end_time;
+    const payAmount = req.body.payAmount !== undefined
+      ? (req.body.payAmount === '' || req.body.payAmount == null ? null : moneyText(money(req.body.payAmount)))
+      : row.pay_amount;
     const check = await assertRosterAssign(req, site, workerId, workDate, startTime, endTime);
-    await query(
-      `UPDATE roster_shifts SET work_date=$2, start_time=$3, end_time=$4, worker_id=$5, notes=$6 WHERE id=$1`,
+    const updated = await query(
+      `UPDATE roster_shifts SET work_date=$2, start_time=$3, end_time=$4, worker_id=$5, notes=$6, pay_amount=$7 WHERE id=$1 RETURNING *`,
       [
         row.id,
         workDate,
@@ -3580,6 +3842,7 @@ export function registerRoutes(app) {
         endTime,
         workerId,
         req.body.notes !== undefined ? String(req.body.notes).trim() : row.notes,
+        payAmount,
       ],
     );
     if (workerId && workerId !== row.worker_id) {
@@ -3590,6 +3853,11 @@ export function registerRoutes(app) {
         kind: 'roster',
       });
     }
+    if (row.worker_id && row.worker_id !== workerId) {
+      await removeLedgerRef('worker', row.worker_id, 'shift_pay', 'roster_shift', row.id);
+      await removeLedgerRef('worker', row.worker_id, 'shift_payment', 'roster_shift_pay', row.id);
+    }
+    await syncShiftPayLedger(updated.rows[0], req.user.id);
     res.json({
       id: row.id,
       siteId: row.site_id,
@@ -3598,8 +3866,42 @@ export function registerRoutes(app) {
       endTime,
       workerId,
       workerName: check.worker?.name || '',
-      notes: req.body.notes !== undefined ? String(req.body.notes).trim() : row.notes,
+      notes: updated.rows[0].notes || '',
+      payAmount: updated.rows[0].pay_amount || '',
+      paidAmount: updated.rows[0].paid_amount || '0',
       warnings: check.warnings || [],
+    });
+  });
+
+  app.post('/api/roster/:id/pay', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.roster && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot record shift pay.');
+    }
+    const found = await query('SELECT * FROM roster_shifts WHERE id = $1', [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That shift was not found.');
+    const row = found.rows[0];
+    if (!row.worker_id) throw new HttpError(400, 'Assign a worker before recording pay.');
+    if (!row.pay_amount || money(row.pay_amount) <= 0) {
+      throw new HttpError(400, 'Set an optional shift pay amount first.');
+    }
+    const add = money(req.body.amount);
+    if (add <= 0) throw new HttpError(400, 'Enter the amount paid.');
+    const nextPaid = money(row.paid_amount) + add;
+    if (nextPaid > money(row.pay_amount) + 0.009) {
+      throw new HttpError(400, 'Paid amount cannot exceed the shift pay.');
+    }
+    const updated = await query(
+      `UPDATE roster_shifts SET paid_amount=$2, paid_at=now(), pay_note=$3 WHERE id=$1 RETURNING *`,
+      [row.id, moneyText(nextPaid), String(req.body.note || row.pay_note || '').trim()],
+    );
+    await syncShiftPayLedger(updated.rows[0], req.user.id);
+    res.json({
+      id: updated.rows[0].id,
+      payAmount: updated.rows[0].pay_amount || '',
+      paidAmount: updated.rows[0].paid_amount || '0',
+      paidAt: updated.rows[0].paid_at,
+      payNote: updated.rows[0].pay_note || '',
     });
   });
 
@@ -3611,6 +3913,10 @@ export function registerRoutes(app) {
     const siteFound = await query('SELECT name FROM sites WHERE id = $1', [found.rows[0].site_id]);
     if (isScoped(req.user) && siteFound.rowCount && !siteAllowed(siteFound.rows[0].name, req.user.sites)) {
       throw new HttpError(403, 'You cannot roster this site.');
+    }
+    if (found.rows[0].worker_id) {
+      await removeLedgerRef('worker', found.rows[0].worker_id, 'shift_pay', 'roster_shift', found.rows[0].id);
+      await removeLedgerRef('worker', found.rows[0].worker_id, 'shift_payment', 'roster_shift_pay', found.rows[0].id);
     }
     await query('DELETE FROM roster_shifts WHERE id = $1', [req.params.id]);
     res.json({ ok: true });
@@ -3956,13 +4262,17 @@ export function registerRoutes(app) {
 
   app.post('/api/timesheets/:id/approve', async (req, res) => {
     requirePortal(req.user);
-    if (!req.user.caps.timesheetApprove) throw new HttpError(403, 'You cannot approve timesheets.');
+    if (!req.user.caps.timesheetApprove && req.user.role !== 'administrator') {
+      throw new HttpError(403, 'You cannot approve timesheets.');
+    }
     const found = await query(`${timesheetSql('WHERE t.id = $1')}`, [req.params.id]);
     if (!found.rowCount) throw new HttpError(404, 'That timesheet was not found.');
     const row = found.rows[0];
     if (isScoped(req.user) && !siteAllowed(row.site_name, req.user.sites)) throw new HttpError(403, 'You cannot approve this timesheet.');
     if (row.status !== 'draft') throw new HttpError(400, 'Only draft lines can be approved.');
-    if (!row.pay_rate || !row.bill_rate) throw new HttpError(400, 'Add a rate card before approving.');
+    if (!row.pay_rate || !row.bill_rate) {
+      throw new HttpError(400, 'Add a contract rate card (pay + bill rate) for this trade/site before approving.');
+    }
     await query(`UPDATE timesheet_lines SET status = 'approved' WHERE id = $1`, [row.id]);
     const full = await query(`${timesheetSql('WHERE t.id = $1')}`, [row.id]);
     res.json(mapTimesheet(full.rows[0]));
@@ -3970,7 +4280,9 @@ export function registerRoutes(app) {
 
   app.post('/api/timesheets/:id/lock', async (req, res) => {
     requirePortal(req.user);
-    if (!req.user.caps.timesheetLock) throw new HttpError(403, 'You cannot lock timesheets.');
+    if (!req.user.caps.timesheetLock && req.user.role !== 'administrator') {
+      throw new HttpError(403, 'You cannot lock timesheets.');
+    }
     const found = await query(`${timesheetSql('WHERE t.id = $1')}`, [req.params.id]);
     if (!found.rowCount) throw new HttpError(404, 'That timesheet was not found.');
     const row = found.rows[0];
@@ -4628,6 +4940,7 @@ export function registerRoutes(app) {
         allowTransport: pay.allowTransport ?? '',
         allowFood: pay.allowFood ?? '',
         allowOther: pay.allowOther ?? '',
+        payBasis: pay.payBasis || '',
         paidLeavePerMonth: pay.paidLeavePerMonth ?? '2',
       },
       payslip: current ? publicPayslip(current) : null,
@@ -4898,6 +5211,8 @@ export function registerRoutes(app) {
     readinessOf,
     isScoped,
     siteAllowed,
+    storeDocFile,
+    uploadDir,
   });
 
   app.use('/api', (_req, res) => {

@@ -2,16 +2,17 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
 export function Invoice() {
   const { id } = useParams();
   const { user } = useAuth();
+  const toast = useToast();
   const [invoice, setInvoice] = useState(null);
   const [pay, setPay] = useState({ amount: '', method: 'transfer', chequeDate: '', note: '' });
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   const [pdfPreview, setPdfPreview] = useState(null);
 
   function load() {
@@ -29,7 +30,6 @@ export function Invoice() {
       <h1>{invoice.number}</h1>
       <p className="lede">{invoice.clientName} · {invoice.status} · margin {invoice.margin} AED</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
       <div className="facts">
         <article className="fact"><span>Subtotal (line amounts)</span><strong>{invoice.subtotal}</strong></article>
         <article className="fact"><span>VAT</span><strong>{invoice.vat}</strong></article>
@@ -54,10 +54,11 @@ export function Invoice() {
           <button className="button" type="button" onClick={async () => {
             try {
               await api.finaliseInvoice(invoice.id);
-              setMessage('Invoice finalised.');
+              toast.success('Invoice finalised.');
               load();
             } catch (err) {
               setError(err.message);
+              toast.error(err.message);
             }
           }}>Finalise</button>
         ) : null}
@@ -77,21 +78,38 @@ export function Invoice() {
           </tbody>
         </table>
       </div>
-      {invoice.status === 'final' ? (
+      {invoice.status === 'final' && Number(invoice.balance) > 0.001 ? (
         <form className="panel form-card" onSubmit={async (event) => {
           event.preventDefault();
           try {
-            await api.payInvoice(invoice.id, pay);
-            setMessage('Payment recorded.');
+            const result = await api.payInvoice(invoice.id, {
+              ...pay,
+              amount: pay.amount || invoice.balance,
+            });
+            toast.success(result.payment?.fullyPaid
+              ? 'Full amount received — invoice cleared.'
+              : 'Client payment recorded.');
             setPay({ amount: '', method: 'transfer', chequeDate: '', note: '' });
             load();
           } catch (err) {
             setError(err.message);
+            toast.error(err.message);
           }
         }}>
-          <h2>Record payment</h2>
+          <h2>Record amount received from client</h2>
+          <p className="hint">
+            Open balance <strong>{invoice.balance}</strong> AED. This updates Accounts → Received and reduces To collect.
+            You can also do this from <Link to="/hr/accounts">Accounts → Mark paid / received</Link>.
+          </p>
           <div className="grid">
-            <label>Amount<input required value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></label>
+            <label>Amount received
+              <input
+                required
+                value={pay.amount}
+                placeholder={invoice.balance}
+                onChange={(e) => setPay({ ...pay, amount: e.target.value })}
+              />
+            </label>
             <label>Method
               <select value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })}>
                 <option value="transfer">Transfer</option>
@@ -100,10 +118,22 @@ export function Invoice() {
               </select>
             </label>
             <label>Cheque date<input type="date" value={pay.chequeDate} onChange={(e) => setPay({ ...pay, chequeDate: e.target.value })} /></label>
-            <label>Note<input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} /></label>
+            <label>Note / bank ref<input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} /></label>
           </div>
-          <div className="actions"><button className="button" type="submit">Save payment</button></div>
+          <div className="actions">
+            <button className="button" type="submit">Save client payment</button>
+            <button
+              className="button button-quiet"
+              type="button"
+              onClick={() => setPay({ ...pay, amount: invoice.balance })}
+            >
+              Fill full balance
+            </button>
+          </div>
         </form>
+      ) : null}
+      {invoice.status === 'final' && Number(invoice.balance) <= 0.001 ? (
+        <p className="banner">Fully received from client — open balance is 0.</p>
       ) : null}
       {(invoice.payments || []).length ? (
         <ul className="plain">

@@ -2,15 +2,16 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
+import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
 export function MePay() {
+  const toast = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   const [draft, setDraft] = useState({ kind: 'paid', startDate: '', endDate: '', note: '' });
-  const [advance, setAdvance] = useState({ amount: '', note: '' });
+  const [advance, setAdvance] = useState({ kind: 'advance', amount: '', note: '' });
   const [expense, setExpense] = useState({ amount: '', note: '' });
   const [month, setMonth] = useState('');
   const [advances, setAdvances] = useState([]);
@@ -34,15 +35,15 @@ export function MePay() {
   async function requestLeave(event) {
     event.preventDefault();
     setError('');
-    setMessage('');
     try {
       await api.requestLeave(draft);
-      setMessage('Leave sent to HR.');
+      toast.success('Leave sent to HR.');
       setDraft({ kind: 'paid', startDate: '', endDate: '', note: '' });
       window.dispatchEvent(new Event('egbe-queues'));
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -84,54 +85,62 @@ export function MePay() {
       )}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
 
       {tab === 'overview' ? (
         <>
           <SectionCard title="Pay profile">
-            <div className="stat-grid">
-              <article className="stat-card">
-                <div className="stat-card-top"><span className="stat-label">Basic</span></div>
-                <strong className="stat-value me-stat-text">{data.pay.basic || '—'} AED</strong>
-              </article>
-              <article className="stat-card">
-                <div className="stat-card-top"><span className="stat-label">Allowances</span></div>
-                <strong className="stat-value me-stat-text">
-                  {[
-                    data.pay.allowHousing && `H ${data.pay.allowHousing}`,
-                    data.pay.allowTransport && `T ${data.pay.allowTransport}`,
-                    data.pay.allowFood && `F ${data.pay.allowFood}`,
-                    data.pay.allowOther && `O ${data.pay.allowOther}`,
-                  ].filter(Boolean).join(' · ') || 'None'}
-                </strong>
-              </article>
-            </div>
+            {Number(data.pay?.basic || 0) > 0 ? (
+              <div className="stat-grid">
+                <article className="stat-card">
+                  <div className="stat-card-top"><span className="stat-label">Basis</span></div>
+                  <strong className="stat-value me-stat-text">{data.pay.payBasis || 'monthly'}</strong>
+                </article>
+                <article className="stat-card">
+                  <div className="stat-card-top"><span className="stat-label">Basic</span></div>
+                  <strong className="stat-value me-stat-text">{data.pay.basic} AED</strong>
+                </article>
+                <article className="stat-card">
+                  <div className="stat-card-top"><span className="stat-label">Allowances</span></div>
+                  <strong className="stat-value me-stat-text">
+                    {[
+                      data.pay.allowHousing && `H ${data.pay.allowHousing}`,
+                      data.pay.allowTransport && `T ${data.pay.allowTransport}`,
+                      data.pay.allowFood && `F ${data.pay.allowFood}`,
+                      data.pay.allowOther && `O ${data.pay.allowOther}`,
+                    ].filter(Boolean).join(' · ') || 'None'}
+                  </strong>
+                </article>
+              </div>
+            ) : (
+              <p className="hint">No fixed profile pay set. Earnings come from shifts, timesheets, and payslips.</p>
+            )}
           </SectionCard>
           {ledger ? (
-            <SectionCard title="Salary ledger">
+            <SectionCard title="Money ledger">
               <div className="stat-grid">
-                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Paid out</span></div><strong className="stat-value me-stat-text">{ledger.summary.paidOut}</strong></article>
-                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Recovered</span></div><strong className="stat-value me-stat-text">{ledger.summary.recovered}</strong></article>
-                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Outstanding</span></div><strong className="stat-value me-stat-text">{ledger.summary.outstanding}</strong></article>
-                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Pending</span></div><strong className="stat-value me-stat-text">{ledger.summary.pending}</strong></article>
+                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Credits</span></div><strong className="stat-value me-stat-text">{ledger.summary.credits || ledger.summary.paidOut}</strong></article>
+                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Debits</span></div><strong className="stat-value me-stat-text">{ledger.summary.debits || ledger.summary.recovered}</strong></article>
+                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Balance</span></div><strong className="stat-value me-stat-text">{ledger.summary.balance || ledger.summary.outstanding}</strong></article>
+                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Pending advances</span></div><strong className="stat-value me-stat-text">{ledger.summary.pending}</strong></article>
               </div>
               {ledger.entries.length ? (
                 <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
                   <table>
-                    <thead><tr><th>When</th><th>Entry</th><th>Amount</th><th>Status</th></tr></thead>
+                    <thead><tr><th>When</th><th>Entry</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
                     <tbody>
-                      {ledger.entries.slice(0, 12).map((row) => (
+                      {ledger.entries.slice(0, 20).map((row) => (
                         <tr key={row.id}>
                           <td>{row.date ? new Date(row.date).toLocaleDateString() : '—'}</td>
-                          <td>{row.label}</td>
-                          <td>{row.direction === 'in' ? '+' : '−'}{row.amount}</td>
-                          <td><span className="pill">{row.status}</span></td>
+                          <td>{row.label}{row.note ? ` · ${row.note}` : ''}</td>
+                          <td>{row.debit || (row.direction === 'debit' ? row.amount : '')}</td>
+                          <td>{row.credit || (row.direction === 'credit' ? row.amount : '')}</td>
+                          <td>{row.balance || '—'}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              ) : <p className="hint">No advance or recovery entries yet.</p>}
+              ) : <p className="hint">No ledger entries yet.</p>}
             </SectionCard>
           ) : null}
         </>
@@ -197,25 +206,32 @@ export function MePay() {
               event.preventDefault();
               try {
                 await api.requestAdvance(advance);
-                setMessage('Advance requested.');
-                setAdvance({ amount: '', note: '' });
+                toast.success(`${advance.kind === 'loan' ? 'Loan' : 'Advance'} requested.`);
+                setAdvance({ kind: 'advance', amount: '', note: '' });
                 load();
                 window.dispatchEvent(new Event('egbe-queues'));
               } catch (err) {
                 setError(err.message);
+                toast.error(err.message);
               }
             }}>
               <div className="grid">
+                <label>Type
+                  <select value={advance.kind} onChange={(e) => setAdvance({ ...advance, kind: e.target.value })}>
+                    <option value="advance">Advance</option>
+                    <option value="loan">Loan</option>
+                  </select>
+                </label>
                 <label>Amount<input required value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} /></label>
                 <label>Note<input value={advance.note} onChange={(e) => setAdvance({ ...advance, note: e.target.value })} /></label>
               </div>
-              <div className="form-actions"><button className="button" type="submit">Send advance request</button></div>
+              <div className="form-actions"><button className="button" type="submit">Send request</button></div>
             </form>
             {advances.length ? (
               <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
                 <table>
-                  <thead><tr><th>Amount</th><th>Status</th></tr></thead>
-                  <tbody>{advances.slice(0, 8).map((row) => <tr key={row.id}><td>{row.amount}</td><td><span className="pill">{row.status}</span></td></tr>)}</tbody>
+                  <thead><tr><th>Type</th><th>Amount</th><th>Status</th></tr></thead>
+                  <tbody>{advances.slice(0, 8).map((row) => <tr key={row.id}><td>{row.kind || 'advance'}</td><td>{row.amount}</td><td><span className="pill">{row.status}</span></td></tr>)}</tbody>
                 </table>
               </div>
             ) : null}
@@ -225,12 +241,13 @@ export function MePay() {
               event.preventDefault();
               try {
                 await api.requestExpense(expense);
-                setMessage('Expense claimed.');
+                toast.success('Expense claimed.');
                 setExpense({ amount: '', note: '' });
                 load();
                 window.dispatchEvent(new Event('egbe-queues'));
               } catch (err) {
                 setError(err.message);
+                toast.error(err.message);
               }
             }}>
               <div className="grid">

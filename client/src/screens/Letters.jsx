@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { ListTabs } from '../components/ListShell';
 import { IconButton } from '../icons';
+import { useToast } from '../toast';
 
 function statusText(status) {
   if (status === 'approved') return 'Ready';
@@ -27,6 +29,7 @@ function readFile(file) {
 
 export function Letters() {
   const { user } = useAuth();
+  const toast = useToast();
   const [rows, setRows] = useState([]);
   const [filter, setFilter] = useState('pending');
   const [reasons, setReasons] = useState({});
@@ -55,10 +58,12 @@ export function Letters() {
     try {
       await api.deleteLetter(row.id);
       setMessage('Letter request deleted.');
+      toast.success('Letter request deleted.');
       window.dispatchEvent(new Event('egbe-queues'));
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -69,10 +74,13 @@ export function Letters() {
     try {
       const fileData = await readFile(file);
       await api.uploadLetterFile(row.id, { fileName: file.name, fileData });
-      setMessage(`Uploaded ${file.name}. It also appears on the worker’s Documents.`);
+      const note = `Uploaded ${file.name}. It also appears on the worker’s Documents.`;
+      setMessage(note);
+      toast.success(note);
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -81,11 +89,14 @@ export function Letters() {
     setMessage('');
     try {
       await api.decideLetter(row.id, { status, reason: reasons[row.id] || '' });
-      setMessage(status === 'approved' ? 'Marked ready. The worker can download the letter.' : 'Refused. The worker can read the reason.');
+      const note = status === 'approved' ? 'Marked ready. The worker can download the letter.' : 'Refused. The worker can read the reason.';
+      setMessage(note);
+      toast.success(note);
       window.dispatchEvent(new Event('egbe-queues'));
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -96,11 +107,19 @@ export function Letters() {
       <p className="lede">Workers ask for a salary certificate, NOC, or experience letter. Upload the finished document, then mark it ready — the file is saved on the worker profile too.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
-      <div className="chips">
-        {filters.map((item) => (
-          <button key={item.id} className={filter === item.id ? 'chip chip-on' : 'chip'} type="button" onClick={() => setFilter(item.id)}>{item.label}</button>
-        ))}
-      </div>
+      <ListTabs
+        tabs={filters.map((item) => ({
+          value: item.id,
+          label: item.label,
+          count: item.id === 'pending'
+            ? rows.filter((row) => row.status === 'pending').length
+            : item.id === 'decided'
+              ? rows.filter((row) => row.status !== 'pending').length
+              : rows.length,
+        }))}
+        value={filter}
+        onChange={setFilter}
+      />
       {visible.length === 0 ? (
         <p className="empty-card">{filter === 'pending' ? 'No letters are waiting. Workers request them from their own Letters page.' : 'Nothing in this view.'}</p>
       ) : (
@@ -123,7 +142,9 @@ export function Letters() {
                 <p className="hint">
                   File: {row.fileName || 'Uploaded'}
                   {' · '}
-                  <a href={api.letterFileUrl(row.id)} target="_blank" rel="noreferrer">Download</a>
+                  <a href={api.letterFileUrl(row.id, { download: true })}>Download</a>
+                  {' · '}
+                  <Link to={`/hr/letters/${row.id}`}>Open / preview</Link>
                   {' · '}
                   <Link to={`/hr/workers/${row.workerId}`}>Open worker profile</Link>
                 </p>

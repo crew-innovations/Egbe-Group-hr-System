@@ -4,6 +4,7 @@ import { api } from '../api';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { descriptorFromImage } from '../face';
 import { IconButton } from '../icons';
+import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
@@ -94,6 +95,7 @@ export function WorkerProfile({ creating = false }) {
   const { id } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const toast = useToast();
   const [worker, setWorker] = useState(null);
   const [draft, setDraft] = useState({ name: '', relationship: 'own', trade: '', phone: '', nationality: '' });
   const [section, setSection] = useState('identity');
@@ -146,8 +148,10 @@ export function WorkerProfile({ creating = false }) {
     try {
       setWorker(await api.updateWorker(worker.id, body));
       setMessage('Saved.');
+      toast.success('Information saved.');
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -379,6 +383,15 @@ export function WorkerProfile({ creating = false }) {
             <p className="empty-card">Pay details are hidden for your role on this profile.</p>
           ) : (
           <div className="grid">
+            {String(worker.identity?.relationship || '') === 'supplied' ? (
+              <p className="hint" style={{ gridColumn: '1 / -1' }}>
+                Supplied worker — paid from Roster shifts via Payroll → Supplied pay (daily/weekly/monthly). Profile rate is used to suggest shift amounts.
+              </p>
+            ) : (
+              <p className="hint" style={{ gridColumn: '1 / -1' }}>
+                Own employee — monthly payroll includes basic + housing/transport/food/other allowances. Advances and loans are recovered on the payslip.
+              </p>
+            )}
             {!worker.can.pay ? <p className="hint" style={{ gridColumn: '1 / -1' }}>Read-only — you can view pay but not edit it.</p> : null}
             {['basic', 'allowHousing', 'allowTransport', 'allowFood', 'allowOther', 'paidLeavePerMonth', 'iban', 'wpsId'].map((key) => (
               <Text key={key} label={labels[key] || key} value={worker.pay[key] ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, [key]: value } })} />
@@ -442,8 +455,10 @@ export function WorkerProfile({ creating = false }) {
                     try {
                       const period = slipDraft?.period || monthNow();
                       setSlipDraft(await api.payslipPrefill({ workerId: worker.id, period }));
+                      toast.success('Payslip prefilled.');
                     } catch (err) {
                       setError(err.message);
+                      toast.error(err.message);
                     }
                   }}
                 >
@@ -460,6 +475,7 @@ export function WorkerProfile({ creating = false }) {
                     try {
                       const saved = await api.generatePayslip({ ...slipDraft, issue: true });
                       setMessage(`Payslip ${saved.period} issued. Net ${saved.net} AED.`);
+                      toast.success(`Payslip ${saved.period} issued.`);
                       setPdfPreview({
                         title: `Payslip · ${saved.period}`,
                         src: api.payslipPdfUrl(saved.id),
@@ -467,6 +483,7 @@ export function WorkerProfile({ creating = false }) {
                       });
                     } catch (err) {
                       setError(err.message);
+                      toast.error(err.message);
                     }
                   }}
                 >
@@ -543,8 +560,10 @@ export function WorkerProfile({ creating = false }) {
                       setError('');
                       try {
                         setSlipDraft(await api.payslipPrefill({ workerId: worker.id, period: monthNow() }));
+                        toast.success('Payslip draft ready — edit amounts, then Save & issue.');
                       } catch (err) {
                         setError(err.message);
+                        toast.error(err.message);
                       }
                     }}
                   >

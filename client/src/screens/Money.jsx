@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { ListShell } from '../components/ListShell';
+import { useToast } from '../toast';
 
 const TABS = [
   { id: 'advances', label: 'Advances' },
@@ -13,6 +14,7 @@ const TABS = [
 
 export function Money() {
   const { user } = useAuth();
+  const toast = useToast();
   const [params, setParams] = useSearchParams();
   const [advances, setAdvances] = useState([]);
   const [expenses, setExpenses] = useState([]);
@@ -24,8 +26,10 @@ export function Money() {
   const [draft, setDraft] = useState({
     workerId: '', category: 'advance_recovery', amount: '', period: '', note: '', consentAt: true, consentRef: '',
   });
+  const [loanDraft, setLoanDraft] = useState({
+    workerId: '', kind: 'advance', amount: '', note: '', markPaid: true, recoveryAmount: '',
+  });
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
 
   const canMoney = user.caps.requestManage || user.caps.workerEditPay;
   const canDeductions = user.caps.workerEditPay;
@@ -79,11 +83,33 @@ export function Money() {
     setError('');
     try {
       await api.decideAdvance(row.id, { status, reason: status === 'refused' ? window.prompt('Reason') || '' : '' });
-      setMessage('Advance updated.');
+      toast.success(`${row.kind === 'loan' ? 'Loan' : 'Advance'} updated.`);
       window.dispatchEvent(new Event('egbe-queues'));
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
+    }
+  }
+
+  async function createOfficeAdvance(event) {
+    event.preventDefault();
+    setError('');
+    try {
+      await api.createAdvance({
+        workerId: Number(loanDraft.workerId),
+        kind: loanDraft.kind,
+        amount: loanDraft.amount,
+        note: loanDraft.note,
+        markPaid: loanDraft.markPaid,
+        recoveryAmount: loanDraft.recoveryAmount || loanDraft.amount,
+      });
+      toast.success(`${loanDraft.kind === 'loan' ? 'Loan' : 'Advance'} saved.`);
+      setLoanDraft({ workerId: '', kind: 'advance', amount: '', note: '', markPaid: true, recoveryAmount: '' });
+      load();
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -92,11 +118,12 @@ export function Money() {
     setError('');
     try {
       await api.createDeduction({ ...draft, workerId: Number(draft.workerId) });
-      setMessage('Deduction saved.');
+      toast.success('Deduction saved.');
       setDraft({ workerId: '', category: 'advance_recovery', amount: '', period: '', note: '', consentAt: true, consentRef: '' });
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -128,30 +155,61 @@ export function Money() {
       onTab={(value) => setParams(value === 'advances' ? {} : { tab: value })}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
 
       {tab === 'advances' && canMoney ? (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Worker</th><th>Amount</th><th>Earned</th><th>Status</th><th /></tr></thead>
-            <tbody>
-              {advances.length ? advances.map((row) => (
-                <tr key={row.id}>
-                  <td>{row.workerName}</td>
-                  <td>{row.amount}</td>
-                  <td>{row.earnedBasis}</td>
-                  <td><span className="pill">{row.status}</span></td>
-                  <td className="row-actions">
-                    {row.status === 'requested' ? <button className="button button-quiet" type="button" onClick={() => decideAdvance(row, 'hr_ok')}>HR OK</button> : null}
-                    {['requested', 'supervisor_ok', 'hr_ok'].includes(row.status) ? <button className="button" type="button" onClick={() => decideAdvance(row, 'finance_paid')}>Mark paid</button> : null}
-                    {row.status === 'requested' ? <button className="button button-quiet" type="button" onClick={() => decideAdvance(row, 'refused')}>Refuse</button> : null}
-                  </td>
-                </tr>
-              )) : (
-                <tr><td colSpan={5}><div className="empty-card">No advances in the queue.</div></td></tr>
-              )}
-            </tbody>
-          </table>
+        <div className="stack">
+          {canDeductions || canMoney ? (
+            <form className="panel form-card" onSubmit={createOfficeAdvance}>
+              <h2>Create advance / loan (own staff)</h2>
+              <div className="grid">
+                <label>Worker
+                  <select required value={loanDraft.workerId} onChange={(e) => setLoanDraft({ ...loanDraft, workerId: e.target.value })}>
+                    <option value="">Select</option>
+                    {workers.filter((w) => String(w.identity?.relationship || w.relationship || 'own') !== 'supplied').map((w) => (
+                      <option key={w.id} value={w.id}>{w.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>Type
+                  <select value={loanDraft.kind} onChange={(e) => setLoanDraft({ ...loanDraft, kind: e.target.value })}>
+                    <option value="advance">Advance</option>
+                    <option value="loan">Loan</option>
+                  </select>
+                </label>
+                <label>Amount<input required value={loanDraft.amount} onChange={(e) => setLoanDraft({ ...loanDraft, amount: e.target.value })} /></label>
+                <label>Recovery amount<input value={loanDraft.recoveryAmount} placeholder="Same as amount" onChange={(e) => setLoanDraft({ ...loanDraft, recoveryAmount: e.target.value })} /></label>
+                <label>Note<input value={loanDraft.note} onChange={(e) => setLoanDraft({ ...loanDraft, note: e.target.value })} /></label>
+                <label className="check">
+                  <input type="checkbox" checked={loanDraft.markPaid} onChange={(e) => setLoanDraft({ ...loanDraft, markPaid: e.target.checked })} />
+                  Mark paid now (start recovery)
+                </label>
+              </div>
+              <div className="form-actions"><button className="button" type="submit">Save</button></div>
+            </form>
+          ) : null}
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Worker</th><th>Type</th><th>Amount</th><th>Earned</th><th>Status</th><th /></tr></thead>
+              <tbody>
+                {advances.length ? advances.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.workerName}</td>
+                    <td><span className="pill">{row.kind || 'advance'}</span></td>
+                    <td>{row.amount}</td>
+                    <td>{row.earnedBasis}</td>
+                    <td><span className="pill">{row.status}</span></td>
+                    <td className="row-actions">
+                      {row.status === 'requested' ? <button className="button button-quiet" type="button" onClick={() => decideAdvance(row, 'hr_ok')}>HR OK</button> : null}
+                      {['requested', 'supervisor_ok', 'hr_ok'].includes(row.status) ? <button className="button" type="button" onClick={() => decideAdvance(row, 'finance_paid')}>Mark paid</button> : null}
+                      {row.status === 'requested' ? <button className="button button-quiet" type="button" onClick={() => decideAdvance(row, 'refused')}>Refuse</button> : null}
+                    </td>
+                  </tr>
+                )) : (
+                  <tr><td colSpan={6}><div className="empty-card">No advances in the queue.</div></td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : null}
 
@@ -262,21 +320,22 @@ export function Money() {
           {ledger ? (
             <>
               <div className="facts">
-                <article className="fact"><span>Paid out</span><strong>{ledger.summary.paidOut} AED</strong></article>
-                <article className="fact"><span>Recovered from salary</span><strong>{ledger.summary.recovered} AED</strong></article>
-                <article className="fact"><span>Outstanding</span><strong>{ledger.summary.outstanding} AED</strong></article>
-                <article className="fact"><span>Pending approval</span><strong>{ledger.summary.pending} AED</strong></article>
+                <article className="fact"><span>Credits</span><strong>{ledger.summary.credits || ledger.summary.paidOut} AED</strong></article>
+                <article className="fact"><span>Debits</span><strong>{ledger.summary.debits || ledger.summary.recovered} AED</strong></article>
+                <article className="fact"><span>Balance</span><strong>{ledger.summary.balance || ledger.summary.outstanding} AED</strong></article>
+                <article className="fact"><span>Pending advances</span><strong>{ledger.summary.pending} AED</strong></article>
               </div>
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>When</th><th>Entry</th><th>Amount</th><th>Status</th></tr></thead>
+                  <thead><tr><th>When</th><th>Entry</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
                   <tbody>
                     {ledger.entries.map((row) => (
                       <tr key={row.id}>
                         <td>{row.date ? new Date(row.date).toLocaleDateString() : '—'}</td>
                         <td>{row.label}{row.note ? ` · ${row.note}` : ''}</td>
-                        <td>{row.direction === 'in' ? '+' : '−'}{row.amount}</td>
-                        <td><span className="pill">{row.status}</span></td>
+                        <td>{row.debit || (row.direction === 'debit' ? row.amount : '')}</td>
+                        <td>{row.credit || (row.direction === 'credit' ? row.amount : '')}</td>
+                        <td>{row.balance || '—'}</td>
                       </tr>
                     ))}
                   </tbody>

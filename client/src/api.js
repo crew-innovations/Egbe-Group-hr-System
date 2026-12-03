@@ -166,7 +166,13 @@ export const api = {
   requestLeave: (body) => request('/me/leave', { method: 'POST', body }),
   payroll: (month) => request(month ? `/payroll?month=${encodeURIComponent(month)}` : '/payroll'),
   issuePayslip: (body) => request('/payroll', { method: 'POST', body }),
-  payslipPrefill: (body) => request('/payslips/prefill', { method: 'POST', body }),
+  payslipPrefill: (body) => {
+    const query = new URLSearchParams();
+    if (body?.workerId) query.set('workerId', body.workerId);
+    if (body?.period) query.set('period', body.period);
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/payslips/prefill${suffix}`);
+  },
   generatePayslip: (body) => request('/payslips/generate', { method: 'POST', body }),
   payslipPdfUrl: (id, { download = false } = {}) => (
     `/api/payslips/${id}/pdf${download ? '?download=1' : ''}`
@@ -178,16 +184,32 @@ export const api = {
   requestExpense: (body) => request('/me/expenses', { method: 'POST', body }),
   myLedger: () => request('/me/ledger'),
   advances: () => request('/advances'),
+  createAdvance: (body) => request('/advances', { method: 'POST', body }),
   decideAdvance: (id, body) => request(`/advances/${id}`, { method: 'POST', body }),
+  suppliedPayPreview: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value) query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/supplied-pay/preview${suffix}`);
+  },
+  suppliedPayPay: (body) => request('/supplied-pay/pay', { method: 'POST', body }),
   expenses: () => request('/expenses'),
   decideExpense: (id, body) => request(`/expenses/${id}`, { method: 'POST', body }),
   deductions: () => request('/deductions'),
   createDeduction: (body) => request('/deductions', { method: 'POST', body }),
   decideDeduction: (id, body) => request(`/deductions/${id}`, { method: 'POST', body }),
+  payrollProfilePay: () => request('/payroll/profile-pay'),
+  payrollBalances: (period) => request(
+    period ? `/payroll/balances?period=${encodeURIComponent(period)}` : '/payroll/balances',
+  ),
   payrollRuns: (month) => request(month ? `/payroll/runs?month=${encodeURIComponent(month)}` : '/payroll/runs'),
   createPayrollRun: (body) => request('/payroll/runs', { method: 'POST', body }),
   payrollRun: (id) => request(`/payroll/runs/${id}`),
   updatePayrollRun: (id, body) => request(`/payroll/runs/${id}`, { method: 'PATCH', body }),
+  advancePayrollRun: (id, body) => request(`/payroll/runs/${id}/advance`, { method: 'POST', body }),
+  payrollWpsUrl: (id) => `/api/payroll/runs/${id}/wps`,
   invoices: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
@@ -198,15 +220,47 @@ export const api = {
   },
   invoice: (id) => request(`/invoices/${id}`),
   invoicePrefill: (body) => request('/invoices/prefill', { method: 'POST', body }),
-  generateInvoice: (body) => request('/invoices', { method: 'POST', body }),
+  generateInvoice: (body) => request('/invoices/generate', { method: 'POST', body }),
+  finaliseInvoice: (id) => request(`/invoices/${id}/finalise`, { method: 'POST', body: {} }),
+  payInvoice: (id, body) => request(`/invoices/${id}/payments`, { method: 'POST', body }),
+  invoicesAged: () => request('/invoices/aged'),
+  marginReport: (period) => request(
+    period ? `/reports/margin?period=${encodeURIComponent(period)}` : '/reports/margin',
+  ),
   updateInvoice: (id, body) => request(`/invoices/${id}`, { method: 'PATCH', body }),
   invoicePdfUrl: (id, { download = false } = {}) => (
     `/api/invoices/${id}/pdf${download ? '?download=1' : ''}`
   ),
-  accounts: () => request('/accounts', { cache: true }),
+  accounts: () => request('/accounts/summary', { cache: true }),
+  accountsSummary: () => request('/accounts/summary', { cache: true }),
   accountsSeries: () => request('/accounts/series'),
   accountsTotals: () => request('/accounts/totals'),
+  accountsClient: (id) => request(`/accounts/clients/${id}`),
+  accountsWorker: (id) => request(`/accounts/workers/${id}`),
   workerLedger: (id) => request(`/workers/${id}/ledger`),
+  clientLedger: (id) => request(`/clients/${id}/ledger`),
+  postAbsenceCharge: (id, body) => request(`/workers/${id}/ledger/absence`, { method: 'POST', body }),
+  payShift: (id, body) => request(`/roster/${id}/pay`, { method: 'POST', body }),
+  generateLetter: (id, body) => request(`/letters/${id}/generate`, { method: 'POST', body }),
+  letterPreview: async (id, body) => {
+    const response = await fetch(`${base}/letters/${id}/preview`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-EGBE-Portal': currentPortal(),
+      },
+      body: JSON.stringify(body || {}),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      const error = new Error(data.message || 'Could not preview letter.');
+      error.status = response.status;
+      throw error;
+    }
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
+  },
   attendanceReport: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
@@ -228,8 +282,6 @@ export const api = {
   createJobOrder: (body) => request('/job-orders', { method: 'POST', body }),
   updateJobOrder: (id, body) => request(`/job-orders/${id}`, { method: 'PATCH', body }),
   rosterJobOrder: (id) => request(`/job-orders/${id}/roster`, { method: 'POST', body: {} }),
-  accountsClient: (id) => request(`/accounts/clients/${id}`),
-  accountsWorker: (id) => request(`/accounts/workers/${id}`),
   crewPunch: (body) => request('/attendance/crew-punch', { method: 'POST', body }),
   setWorkerDevice: (id, body) => request(`/workers/${id}/device`, { method: 'PATCH', body }),
   createClientLogin: (body) => request('/staff/client-login', { method: 'POST', body }),
@@ -275,7 +327,9 @@ export const api = {
   createAnnouncement: (body) => request('/announcements', { method: 'POST', body }),
   deleteAnnouncement: (id) => request(`/announcements/${id}`, { method: 'DELETE' }),
   letter: (id) => request(`/letters/${id}`),
-  letterFileUrl: (id) => `/api/letters/${id}/file`,
+  letterFileUrl: (id, { download = false } = {}) => (
+    `/api/letters/${id}/file${download ? '?download=1' : ''}`
+  ),
   uploadLetterFile: (id, body) => request(`/letters/${id}/file`, { method: 'POST', body }),
   requests: () => request('/requests'),
   decideRequest: (id, body) => request(`/requests/${id}`, { method: 'POST', body }),

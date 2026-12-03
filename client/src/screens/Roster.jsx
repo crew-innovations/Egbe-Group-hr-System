@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
+import { useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 function weekdayLabel(date) {
@@ -16,10 +17,14 @@ function weekdayLabel(date) {
 
 export function Roster() {
   const { user } = useAuth();
+  const toast = useToast();
   const [params, setParams] = useSearchParams();
   const creating = params.get('new') === '1';
   const [board, setBoard] = useState(null);
-  const [draft, setDraft] = useState({ workDate: '', startTime: '08:00', endTime: '17:00', workerId: '', notes: '' });
+  const [draft, setDraft] = useState({
+    workDate: '', startTime: '08:00', endTime: '17:00', workerId: '', notes: '', payAmount: '',
+  });
+  const [payDraft, setPayDraft] = useState({});
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [warnings, setWarnings] = useState([]);
@@ -73,10 +78,15 @@ export function Roster() {
         endTime: draft.endTime,
         workerId: draft.workerId ? Number(draft.workerId) : null,
         notes: draft.notes,
+        payAmount: draft.payAmount === '' ? undefined : draft.payAmount,
       });
       setWarnings(created.warnings || []);
-      setMessage(created.workerId ? 'Shift assigned.' : 'Open shift saved.');
-      setDraft({ workDate: draft.workDate, startTime: '08:00', endTime: '17:00', workerId: '', notes: '' });
+      const note = created.workerId ? 'Shift assigned.' : 'Open shift saved.';
+      setMessage(note);
+      toast.success(note);
+      setDraft({
+        workDate: draft.workDate, startTime: '08:00', endTime: '17:00', workerId: '', notes: '', payAmount: '',
+      });
       const next = new URLSearchParams(params);
       next.delete('new');
       setParams(next, { replace: true });
@@ -154,6 +164,16 @@ export function Roster() {
                   </select>
                 </label>
                 <label>Notes<input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} /></label>
+                <label>Shift pay (optional AED)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="Leave blank if not used"
+                    value={draft.payAmount}
+                    onChange={(e) => setDraft({ ...draft, payAmount: e.target.value })}
+                  />
+                </label>
               </div>
               <div className="form-actions"><button className="button" type="submit">Save shift</button></div>
               {!allWorkers.length ? <p className="hint">No workers in the directory yet.</p> : null}
@@ -174,6 +194,12 @@ export function Roster() {
                       <strong>{shift.startTime}–{shift.endTime}</strong>
                       <p>{shift.workerName || 'Open slot'}</p>
                       {shift.notes ? <p className="hint">{shift.notes}</p> : null}
+                      {shift.payAmount ? (
+                        <p className="hint">
+                          Pay AED {shift.payAmount}
+                          {Number(shift.paidAmount || 0) > 0 ? ` · paid ${shift.paidAmount}` : ' · unpaid'}
+                        </p>
+                      ) : null}
                       <div className="row-actions">
                         <select
                           aria-label={`Assign worker for ${shift.startTime}`}
@@ -203,6 +229,54 @@ export function Roster() {
                             <option value={shift.workerId}>{shift.workerName}</option>
                           ) : null}
                         </select>
+                        <input
+                          style={{ width: '5.5rem' }}
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Pay"
+                          title="Optional shift pay"
+                          defaultValue={shift.payAmount || ''}
+                          onBlur={async (event) => {
+                            const value = event.target.value;
+                            if (String(value) === String(shift.payAmount || '')) return;
+                            try {
+                              await api.updateShift(shift.id, { payAmount: value === '' ? '' : value });
+                              load();
+                            } catch (err) {
+                              setError(err.message);
+                            }
+                          }}
+                        />
+                        {shift.workerId && shift.payAmount && Number(shift.paidAmount || 0) < Number(shift.payAmount) ? (
+                          <>
+                            <input
+                              style={{ width: '5rem' }}
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              placeholder="Paid"
+                              value={payDraft[shift.id] ?? ''}
+                              onChange={(e) => setPayDraft({ ...payDraft, [shift.id]: e.target.value })}
+                            />
+                            <button
+                              className="button button-quiet"
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await api.payShift(shift.id, { amount: payDraft[shift.id] });
+                                  setPayDraft({ ...payDraft, [shift.id]: '' });
+                                  setMessage('Shift payment recorded.');
+                                  load();
+                                } catch (err) {
+                                  setError(err.message);
+                                }
+                              }}
+                            >
+                              Mark paid
+                            </button>
+                          </>
+                        ) : null}
                         <IconButton name="trash" tone="danger" label="Delete shift" onClick={async () => {
                           if (!window.confirm('Delete this shift?')) return;
                           try {

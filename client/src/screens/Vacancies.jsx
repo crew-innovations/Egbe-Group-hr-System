@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
+import { useToast } from '../toast';
 
 const empty = {
   title: '', trade: '', location: '', description: '', employmentType: '', salary: '', openings: '',
@@ -12,6 +13,7 @@ const employmentTypes = ['Full-time', 'Part-time', 'Temporary', 'Project-based',
 
 export function Vacancies() {
   const { user } = useAuth();
+  const toast = useToast();
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') || 'open';
   const creating = params.get('new') === '1';
@@ -86,12 +88,16 @@ export function Vacancies() {
       setDraft(empty);
       setEditingId(null);
       setParam('new', '');
-      setMessage(saved.websiteError
+      const note = saved.websiteError
         ? `Saved in the office. The website did not update: ${saved.websiteError}`
-        : 'Vacancy saved. Open jobs appear on the website vacancy page.');
+        : 'Vacancy saved. Open jobs appear on the website vacancy page.';
+      setMessage(note);
+      if (saved.websiteError) toast.error(note);
+      else toast.success(note);
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 

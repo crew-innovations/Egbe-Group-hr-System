@@ -4,18 +4,51 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { ListShell, StatCard } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
+import { useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
+
+function money(value) {
+  const n = Number(String(value ?? '').replace(/,/g, '').replace(/[^\d.-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
 
 export function Accounts() {
   const { user } = useAuth();
-  const [tab, setTab] = useState('clients');
+  const toast = useToast();
+  const [tab, setTab] = useState('settle');
   const [summary, setSummary] = useState(null);
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState('');
+  const [lockedRuns, setLockedRuns] = useState([]);
+  const [openInvoices, setOpenInvoices] = useState([]);
+  const [receiptDraft, setReceiptDraft] = useState({});
+
+  const canPay = user.caps.workerEditPay;
+  const canCollect = user.caps.clientWrite || user.caps.workerEditPay;
+
+  function loadSummary() {
+    return api.accountsSummary().then(setSummary).catch((err) => setError(err.message));
+  }
+
+  function loadSettle() {
+    if (canPay) {
+      api.payrollRuns()
+        .then((data) => setLockedRuns((data.runs || []).filter((run) => run.status === 'locked')))
+        .catch(() => setLockedRuns([]));
+    }
+    if (canCollect) {
+      api.invoices()
+        .then((data) => setOpenInvoices(
+          (data.invoices || []).filter((row) => row.status === 'final' && money(row.balance) > 0.001),
+        ))
+        .catch(() => setOpenInvoices([]));
+    }
+  }
 
   useEffect(() => {
     if (!user.caps.clientRead && !user.caps.workerEditPay) return;
-    api.accountsSummary().then(setSummary).catch((err) => setError(err.message));
+    loadSummary();
+    loadSettle();
   }, [user]);
 
   const maxSeries = useMemo(() => {
@@ -43,12 +76,18 @@ export function Accounts() {
           row.legalName, row.suppliedHeadcount, row.lockedHours, row.billed, row.paid, row.openAr,
         ]),
       ]
-      : [
-        ['Worker', 'Relationship', 'Paid net', 'Advances', 'Deductions', 'Current placements'],
-        ...summary.workers.map((row) => [
-          row.name, row.relationship, row.paidNet, row.advancesOpen, row.deductionsActive, row.currentPlacements,
-        ]),
-      ];
+      : tab === 'workers'
+        ? [
+          ['Worker', 'Relationship', 'Paid net', 'Advances', 'Deductions', 'Current placements'],
+          ...summary.workers.map((row) => [
+            row.name, row.relationship, row.paidNet, row.advancesOpen, row.deductionsActive, row.currentPlacements,
+          ]),
+        ]
+        : [
+          ['Type', 'Ref', 'Amount / status'],
+          ...lockedRuns.map((run) => ['Salary run', run.period, run.status]),
+          ...openInvoices.map((inv) => ['Client invoice', inv.number, inv.balance]),
+        ];
     const csv = rows.map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -59,16 +98,54 @@ export function Accounts() {
     URL.revokeObjectURL(url);
   }
 
+  async function markSalaryPaid(runId) {
+    setError('');
+    try {
+      await api.advancePayrollRun(runId, { step: 'paid' });
+      toast.success('Worker salaries marked paid for that run.');
+      loadSettle();
+      loadSummary();
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+    }
+  }
+
+  async function recordClientReceipt(invoice, event) {
+    event.preventDefault();
+    const draft = receiptDraft[invoice.id] || {};
+    const amount = draft.amount || invoice.balance;
+    setError('');
+    try {
+      await api.payInvoice(invoice.id, {
+        amount,
+        method: draft.method || 'transfer',
+        chequeDate: draft.chequeDate || '',
+        note: draft.note || 'Client payment received',
+      });
+      toast.success(`Recorded ${amount} AED received on ${invoice.number}.`);
+      setReceiptDraft((prev) => ({ ...prev, [invoice.id]: undefined }));
+      loadSettle();
+      loadSummary();
+      if (detail?.client?.id === invoice.clientId) {
+        setDetail(await api.accountsClient(invoice.clientId));
+      }
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+    }
+  }
+
   return (
     <ListShell
       eyebrow="Finance"
       title="Accounts"
-      lede="Money in and out for supply — billed, received, open AR, worker pay and advances. Not a company general ledger."
+      lede="Mark worker salaries paid, record money received from clients, then review billed vs collected."
       secondary={<button className="button button-quiet" type="button" onClick={exportCsv}>Export</button>}
-      primary={<Link className="button" to="/hr/money">Open money queues</Link>}
+      primary={<Link className="button" to="/hr/payroll">Payroll</Link>}
       stats={[
         { key: 'billed', label: 'Billed', value: totals.billed, hint: 'Final invoices', tone: 'green', icon: 'B' },
-        { key: 'received', label: 'Received', value: totals.received, hint: 'Paid on invoices', tone: 'gold', icon: 'R' },
+        { key: 'received', label: 'Received', value: totals.received, hint: 'Client payments recorded', tone: 'gold', icon: 'R' },
         {
           key: 'ar',
           label: 'To collect',
@@ -89,6 +166,7 @@ export function Accounts() {
         },
       ]}
       tabs={[
+        { value: 'settle', label: 'Mark paid / received', count: lockedRuns.length + openInvoices.length },
         { value: 'clients', label: 'By client', count: summary.clients.length },
         { value: 'workers', label: 'By worker', count: summary.workers.length },
       ]}
@@ -98,45 +176,177 @@ export function Accounts() {
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
       <div className="hub-links">
-        <Link className="hub-link" to="/hr/money">
-          <strong>Money queues</strong>
-          <span>Advances, expenses, deductions · {moneyWaiting} waiting</span>
+        <Link className="hub-link" to="/hr/payroll">
+          <strong>Payroll</strong>
+          <span>Own pay runs → Lock → Mark salary paid</span>
         </Link>
         <Link className="hub-link" to="/hr/invoices">
           <strong>Invoices</strong>
-          <span>Client billing and collections</span>
+          <span>Finalise → Record payment received from client</span>
         </Link>
-        {user.caps.workerEditPay ? (
-          <Link className="hub-link" to="/hr/payroll">
-            <strong>Payroll</strong>
-            <span>Profile pay, runs, balances</span>
-          </Link>
-        ) : null}
-        <Link className="hub-link" to="/hr/reports">
-          <strong>Reports</strong>
-          <span>Attendance CSV exports</span>
+        <Link className="hub-link" to="/hr/money">
+          <strong>Money queues</strong>
+          <span>Advances, expenses · {moneyWaiting} waiting</span>
         </Link>
       </div>
 
-      <SectionCard title="Revenue vs pay cost" lede="Last 12 months — billed invoices vs payslip net.">
-        <div className="series-bars" aria-hidden="true">
-          {(summary.series || []).map((row) => {
-            const height = Math.round(((row.billed || 0) / maxSeries) * 100);
-            return (
-              <div className="series-bar" key={row.period} title={`${row.period}: billed ${row.billed}, pay ${row.payCost}`}>
-                <span style={{ height: `${Math.max(4, height)}%` }} />
-                <small>{row.period.slice(5)}</small>
+      {tab === 'settle' ? (
+        <div className="stack">
+          <SectionCard
+            title="1. Mark worker salaries paid"
+            lede="After WPS/bank transfer is done, mark the locked payroll run as paid. This updates payslips to paid."
+          >
+            {!canPay ? (
+              <p className="hint">You need payroll access to mark salaries paid.</p>
+            ) : lockedRuns.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Period</th><th>Type</th><th>Status</th><th /></tr>
+                  </thead>
+                  <tbody>
+                    {lockedRuns.map((run) => (
+                      <tr key={run.id}>
+                        <td>{run.period}</td>
+                        <td>{run.runType || 'monthly'}</td>
+                        <td><span className="pill pill-warn">locked — ready to pay</span></td>
+                        <td className="row-actions">
+                          <Link className="button button-quiet" to="/hr/payroll">Open run</Link>
+                          <button className="button" type="button" onClick={() => markSalaryPaid(run.id)}>
+                            Mark salary paid
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            );
-          })}
+            ) : (
+              <div className="empty-card">
+                No locked pay runs waiting. Go to Payroll → Own pay runs → calculate → approve → Lock & publish slips, then return here (or mark paid on Payroll).
+              </div>
+            )}
+            <p className="hint" style={{ marginTop: '0.75rem' }}>
+              Supplied workers: pay them under Payroll → Supplied pay (that already records payment when you click Pay period).
+            </p>
+          </SectionCard>
+
+          <SectionCard
+            title="2. Record amount received from client"
+            lede="Final invoices with an open balance. Enter what the client paid — Accounts “Received” and open AR update immediately."
+          >
+            {!canCollect ? (
+              <p className="hint">You need finance/client write access to record receipts.</p>
+            ) : openInvoices.length ? (
+              <div className="stack">
+                {openInvoices.map((invoice) => {
+                  const draft = receiptDraft[invoice.id] || {
+                    amount: invoice.balance,
+                    method: 'transfer',
+                    chequeDate: '',
+                    note: '',
+                  };
+                  return (
+                    <form
+                      key={invoice.id}
+                      className="panel form-card"
+                      onSubmit={(event) => recordClientReceipt(invoice, event)}
+                    >
+                      <div className="page-head">
+                        <div>
+                          <h3>
+                            <Link to={`/hr/invoices/${invoice.id}`}>{invoice.number}</Link>
+                            {' · '}
+                            {invoice.clientName}
+                          </h3>
+                          <p className="hint">
+                            Total {invoice.total} · already paid {invoice.paidTotal} · balance <strong>{invoice.balance}</strong> AED
+                          </p>
+                        </div>
+                      </div>
+                      <div className="grid">
+                        <label>Amount received
+                          <input
+                            required
+                            value={draft.amount}
+                            onChange={(e) => setReceiptDraft((prev) => ({
+                              ...prev,
+                              [invoice.id]: { ...draft, amount: e.target.value },
+                            }))}
+                          />
+                        </label>
+                        <label>Method
+                          <select
+                            value={draft.method}
+                            onChange={(e) => setReceiptDraft((prev) => ({
+                              ...prev,
+                              [invoice.id]: { ...draft, method: e.target.value },
+                            }))}
+                          >
+                            <option value="transfer">Transfer</option>
+                            <option value="cheque">Cheque</option>
+                            <option value="cash">Cash</option>
+                          </select>
+                        </label>
+                        <label>Cheque date
+                          <input
+                            type="date"
+                            value={draft.chequeDate}
+                            onChange={(e) => setReceiptDraft((prev) => ({
+                              ...prev,
+                              [invoice.id]: { ...draft, chequeDate: e.target.value },
+                            }))}
+                          />
+                        </label>
+                        <label>Note
+                          <input
+                            value={draft.note}
+                            placeholder="Bank ref / receipt no."
+                            onChange={(e) => setReceiptDraft((prev) => ({
+                              ...prev,
+                              [invoice.id]: { ...draft, note: e.target.value },
+                            }))}
+                          />
+                        </label>
+                      </div>
+                      <div className="form-actions">
+                        <button className="button" type="submit">Save client payment</button>
+                        <Link className="button button-quiet" to={`/hr/invoices/${invoice.id}`}>Open invoice</Link>
+                      </div>
+                    </form>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="empty-card">
+                No open client balances. Finalise an invoice first (Invoices → open draft → Finalise), then record payment here.
+              </div>
+            )}
+          </SectionCard>
         </div>
-        <div className="stat-grid" style={{ marginTop: '1rem' }}>
-          <StatCard label="Pay out (slips)" value={totals.payOut || '0.00'} hint="Worker net paid" tone="gold" icon="P" />
-          <StatCard label="Received" value={totals.received} hint="Invoice paid total" tone="green" icon="+" />
-          <StatCard label="Open AR" value={totals.openAr} to="/hr/invoices" tone="warn" icon="!" />
-          <StatCard label="Queues" value={moneyWaiting} to="/hr/money" hint="Pending advances + expenses" tone={moneyWaiting ? 'bad' : 'green'} icon="Q" />
-        </div>
-      </SectionCard>
+      ) : null}
+
+      {tab !== 'settle' ? (
+        <SectionCard title="Revenue vs pay cost" lede="Last 12 months — billed invoices vs payslip net.">
+          <div className="series-bars" aria-hidden="true">
+            {(summary.series || []).map((row) => {
+              const height = Math.round(((row.billed || 0) / maxSeries) * 100);
+              return (
+                <div className="series-bar" key={row.period} title={`${row.period}: billed ${row.billed}, pay ${row.payCost}`}>
+                  <span style={{ height: `${Math.max(4, height)}%` }} />
+                  <small>{row.period.slice(5)}</small>
+                </div>
+              );
+            })}
+          </div>
+          <div className="stat-grid" style={{ marginTop: '1rem' }}>
+            <StatCard label="Pay out (slips)" value={totals.payOut || '0.00'} hint="Worker net paid" tone="gold" icon="P" />
+            <StatCard label="Received" value={totals.received} hint="Invoice paid total" tone="green" icon="+" />
+            <StatCard label="Open AR" value={totals.openAr} to="/hr/invoices" tone="warn" icon="!" />
+            <StatCard label="Queues" value={moneyWaiting} to="/hr/money" hint="Pending advances + expenses" tone={moneyWaiting ? 'bad' : 'green'} icon="Q" />
+          </div>
+        </SectionCard>
+      ) : null}
 
       {tab === 'clients' ? (
         <div className="table-wrap">
@@ -169,7 +379,9 @@ export function Accounts() {
             </tbody>
           </table>
         </div>
-      ) : (
+      ) : null}
+
+      {tab === 'workers' ? (
         <div className="table-wrap">
           <table>
             <thead>
@@ -205,20 +417,24 @@ export function Accounts() {
             </tbody>
           </table>
         </div>
-      )}
+      ) : null}
 
       {detail?.client ? (
         <SectionCard title={`${detail.client.legalName} · supply & invoices`}>
-          <h3>Placements</h3>
-          <ul className="plain">
-            {detail.placements.map((row) => (
-              <li key={row.id}>{row.workerName} · {row.siteName || '—'} · {row.status}</li>
-            ))}
-          </ul>
+          {detail.ledger ? (
+            <>
+              <h3>Client ledger</h3>
+              <div className="facts">
+                <article className="fact"><span>Billed (debit)</span><strong>{detail.ledger.summary.debits} AED</strong></article>
+                <article className="fact"><span>Received (credit)</span><strong>{detail.ledger.summary.credits} AED</strong></article>
+                <article className="fact"><span>AR balance</span><strong>{detail.ledger.summary.balance} AED</strong></article>
+              </div>
+            </>
+          ) : null}
           <h3>Invoices</h3>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Number</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th></tr></thead>
+              <thead><tr><th>Number</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th><th /></tr></thead>
               <tbody>
                 {detail.invoices.map((row) => (
                   <tr key={row.id}>
@@ -227,6 +443,11 @@ export function Accounts() {
                     <td>{row.paidTotal}</td>
                     <td>{row.balance}</td>
                     <td>{row.status}</td>
+                    <td>
+                      {row.status === 'final' && money(row.balance) > 0 ? (
+                        <Link className="button button-quiet" to={`/hr/invoices/${row.id}`}>Record payment</Link>
+                      ) : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -240,21 +461,10 @@ export function Accounts() {
           <h3>Payslips</h3>
           <ul className="plain">
             {detail.payslips.map((row) => (
-              <li key={row.id}>{row.period} · net {row.net}</li>
+              <li key={row.id}>{row.period} · net {row.net} · {row.status || 'issued'}</li>
             ))}
           </ul>
-          <h3>Placements</h3>
-          <ul className="plain">
-            {detail.placements.map((row) => (
-              <li key={row.id}>{row.clientName || '—'} / {row.siteName || '—'} · {row.status}</li>
-            ))}
-          </ul>
-          <h3>Advances</h3>
-          <ul className="plain">
-            {detail.advances.map((row) => (
-              <li key={row.id}>{row.amount} · {row.status}</li>
-            ))}
-          </ul>
+          <p className="hint">Salary is marked paid on Accounts → Mark paid / received (or Payroll after lock).</p>
         </SectionCard>
       ) : null}
     </ListShell>

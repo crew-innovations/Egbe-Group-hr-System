@@ -213,9 +213,9 @@ export function SystemGuide() {
             />
             <Flow
               steps={[
-                { title: 'Publish a vacancy', body: 'Recruitment → Vacancies.', to: '/hr/vacancies', cta: 'Vacancies' },
-                { title: 'Review candidates', body: 'Update status, convert when ready.', to: '/hr/candidates', cta: 'Candidates' },
-                { title: 'Finish worker profile', body: 'Identity, immigration, pay, documents.', to: '/hr/workers', cta: 'Workers' },
+                { title: 'Publish a vacancy', body: 'Recruitment → Vacancies. WP_USER must be able to edit egbe_vacancy posts (Admin/Editor + Application Password).', to: '/hr/vacancies', cta: 'Vacancies' },
+                { title: 'Review candidates', body: 'Needs EGBE HR Candidate Bridge plugin + Permalinks Save + WEBSITE_SYNC_KEY. Sync URL: /wp-json/egbe/v1/candidates.', to: '/hr/candidates', cta: 'Candidates' },
+                { title: 'Finish worker profile', body: 'Identity, immigration, optional pay, documents.', to: '/hr/workers', cta: 'Workers' },
               ]}
             />
           </article>

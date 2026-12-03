@@ -100,7 +100,7 @@ export function MeLetters() {
                       <td><span className={letter.status === 'refused' ? 'pill pill-bad' : letter.status === 'approved' ? 'pill' : 'pill pill-warn'}>{statusText(letter.status)}</span></td>
                       <td>
                         {letter.status === 'approved' && letter.hasFile
-                          ? <a href={api.letterFileUrl(letter.id)} target="_blank" rel="noreferrer">Download</a>
+                          ? <Link to={`/me/letters/${letter.id}`}>Preview / download</Link>
                           : '—'}
                         {letter.reason ? <div className="hint">{letter.reason}</div> : null}
                       </td>

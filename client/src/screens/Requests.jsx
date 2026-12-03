@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { ListTabs } from '../components/ListShell';
 import { IconButton } from '../icons';
+import { useToast } from '../toast';
 
 const labels = {
   phone: 'Phone',
@@ -20,6 +22,7 @@ const filters = [
 
 export function Requests() {
   const { user } = useAuth();
+  const toast = useToast();
   const [rows, setRows] = useState([]);
   const [filter, setFilter] = useState('pending');
   const [reasons, setReasons] = useState({});
@@ -48,10 +51,12 @@ export function Requests() {
     try {
       await api.deleteRequest(row.id);
       setMessage('Request deleted.');
+      toast.success('Request deleted.');
       window.dispatchEvent(new Event('egbe-queues'));
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -60,11 +65,14 @@ export function Requests() {
     setMessage('');
     try {
       await api.decideRequest(row.id, { status, reason: reasons[row.id] || '' });
-      setMessage(status === 'approved' ? 'Approved. The worker profile now uses these details.' : 'Refused. The worker profile was left unchanged.');
+      const note = status === 'approved' ? 'Approved. The worker profile now uses these details.' : 'Refused. The worker profile was left unchanged.';
+      setMessage(note);
+      toast.success(note);
       window.dispatchEvent(new Event('egbe-queues'));
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -75,11 +83,19 @@ export function Requests() {
       <p className="lede">A worker asks here to change their own phone, address, emergency contact, or skills. Nothing on the profile changes until you approve it. Refusing needs a reason the worker can read.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
-      <div className="chips">
-        {filters.map((item) => (
-          <button key={item.id} className={filter === item.id ? 'chip chip-on' : 'chip'} type="button" onClick={() => setFilter(item.id)}>{item.label}</button>
-        ))}
-      </div>
+      <ListTabs
+        tabs={filters.map((item) => ({
+          value: item.id,
+          label: item.label,
+          count: item.id === 'pending'
+            ? rows.filter((row) => row.status === 'pending').length
+            : item.id === 'decided'
+              ? rows.filter((row) => row.status !== 'pending').length
+              : rows.length,
+        }))}
+        value={filter}
+        onChange={setFilter}
+      />
       {visible.length === 0 ? (
         <p className="empty-card">{filter === 'pending' ? 'No profile changes are waiting. Workers send these from their own profile page.' : 'Nothing in this view.'}</p>
       ) : (

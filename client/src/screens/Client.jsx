@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { IconButton } from '../icons';
+import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
@@ -29,6 +30,7 @@ function complianceLabel(status) {
 export function Client() {
   const { id } = useParams();
   const { user } = useAuth();
+  const toast = useToast();
   const navigate = useNavigate();
   const [client, setClient] = useState(null);
   const [docDraft, setDocDraft] = useState(blankDoc);
@@ -37,10 +39,14 @@ export function Client() {
   const [invoicePeriod, setInvoicePeriod] = useState(monthNow());
   const [pdfPreview, setPdfPreview] = useState(null);
   const [tab, setTab] = useState('details');
+  const [jobOrders, setJobOrders] = useState([]);
   const canInvoice = user.caps.clientWrite || user.caps.workerEditPay;
 
   function load() {
     api.client(id).then(setClient).catch((err) => setError(err.message));
+    api.jobOrders().then((data) => {
+      setJobOrders((data.jobOrders || data.orders || []).filter((row) => Number(row.clientId) === Number(id)));
+    }).catch(() => setJobOrders([]));
   }
 
   useEffect(() => { load(); }, [id]);
@@ -56,9 +62,11 @@ export function Client() {
       const saved = await api.updateClient(client.id, client);
       setClient({ ...saved, sites: client.sites, contracts: client.contracts, documents: client.documents });
       setMessage('Saved.');
+      toast.success('Client updated.');
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -71,9 +79,11 @@ export function Client() {
       setDocDraft(blankDoc);
       setClient({ ...client, documents: result.documents, complianceStatus: result.complianceStatus });
       setMessage('Document uploaded.');
+      toast.success('Document uploaded.');
       load();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -115,6 +125,7 @@ export function Client() {
         { value: 'documents', label: 'Documents', count: (client.documents || []).length },
         { value: 'sites', label: 'Sites', count: (client.sites || []).length },
         { value: 'contracts', label: 'Contracts', count: (client.contracts || []).length },
+        { value: 'operations', label: 'Operations', count: jobOrders.length },
         canInvoice ? { value: 'invoice', label: 'Invoice' } : null,
       ].filter(Boolean)}
       tab={tab}
@@ -259,8 +270,28 @@ export function Client() {
         </SectionCard>
       ) : null}
 
+      {tab === 'operations' ? (
+        <SectionCard title="Operations hub" lede="Job orders drive who was supplied; invoices charge worker-days under those orders." actions={<Link className="button button-quiet" to={`/hr/job-orders?clientId=${client.id}`}>Job orders</Link>}>
+          <div className="facts">
+            <article className="fact"><span>Sites</span><strong>{(client.sites || []).length}</strong></article>
+            <article className="fact"><span>Contracts</span><strong>{(client.contracts || []).length}</strong></article>
+            <article className="fact"><span>Job orders</span><strong>{jobOrders.length}</strong></article>
+          </div>
+          <ul className="plain">
+            {jobOrders.slice(0, 8).map((order) => (
+              <li key={order.id}>
+                <Link to={`/hr/job-orders/${order.id}`}>JO#{order.id}</Link>
+                {' · '}
+                {order.trade || 'Trade'} · headcount {order.headcount} · {order.status}
+              </li>
+            ))}
+          </ul>
+          {!jobOrders.length ? <div className="empty-card">No job orders yet for this client.</div> : null}
+        </SectionCard>
+      ) : null}
+
       {tab === 'invoice' && canInvoice ? (
-        <SectionCard title="Generate invoice" lede="Prefills unbilled locked hours for the selected period.">
+        <SectionCard title="Generate invoice" lede="Prefers job-order worker-days; falls back to locked hours × bill rate when no JO roster coverage.">
           <div className="grid">
             <label>Period
               <input type="month" value={invoicePeriod} onChange={(e) => setInvoicePeriod(e.target.value)} />
@@ -281,6 +312,7 @@ export function Client() {
                     lines: prefill.lines,
                   });
                   setMessage(`Draft ${created.number} created.`);
+                  toast.success(`Draft ${created.number} created (${prefill.billingMode === 'job_orders' ? 'job orders' : 'hours'}).`);
                   setPdfPreview({
                     title: created.number,
                     src: api.invoicePdfUrl(created.id),
@@ -288,6 +320,7 @@ export function Client() {
                   });
                 } catch (err) {
                   setError(err.message);
+                  toast.error(err.message);
                 }
               }}
             >

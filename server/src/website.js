@@ -17,16 +17,47 @@ export function websiteConfigured() {
   return Boolean(site() && process.env.WP_USER && process.env.WP_APP_PASSWORD);
 }
 
+export function websiteSyncReady() {
+  return Boolean(site() && (syncKey() || websiteConfigured()));
+}
+
 function authHeader() {
-  const password = String(process.env.WP_APP_PASSWORD).replace(/\s+/g, '');
+  const password = String(process.env.WP_APP_PASSWORD || '').replace(/\s+/g, '');
   return `Basic ${Buffer.from(`${process.env.WP_USER}:${password}`).toString('base64')}`;
 }
 
-function cleanMessage(data) {
-  const raw = data?.message || 'The website did not accept this vacancy.';
+function syncKey() {
+  return String(process.env.WEBSITE_SYNC_KEY || '').trim();
+}
+
+function vacancyHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  if (websiteConfigured()) {
+    const auth = authHeader();
+    headers.Authorization = auth;
+    // Hostinger often strips Authorization; theme restores this backup header.
+    headers['X-Egbe-Authorization'] = auth;
+  }
+  const key = syncKey();
+  if (key) headers['X-EGBE-Sync-Key'] = key;
+  return headers;
+}
+
+function cleanMessage(data, { context = 'vacancy' } = {}) {
+  const raw = data?.message || 'The website did not accept this request.';
   const text = String(raw).replace(/<[^>]+>/g, '');
   if (/no route was found/i.test(text) || data?.code === 'rest_no_route') {
-    return 'Candidate bridge missing. Install/activate the “EGBE HR Candidate Bridge” plugin, then Settings → Permalinks → Save. Sync uses /wp-json/egbe/v1/candidates (not the wp-admin list URL).';
+    return 'Candidate bridge missing. Install/activate the “EGBE HR Candidate Bridge” plugin (folder egbe-candidate-rest), then Settings → Permalinks → Save. Sync uses /wp-json/egbe/v1/candidates (not the wp-admin list URL). Match WEBSITE_SYNC_KEY to the plugin sync key.';
+  }
+  if (
+    context === 'vacancy'
+    && (/not allowed to (edit|create)/i.test(text)
+      || data?.code === 'rest_cannot_edit'
+      || data?.code === 'rest_cannot_create'
+      || data?.code === 'rest_forbidden'
+      || data?.code === 'rest_not_logged_in')
+  ) {
+    return `${text} — Hostinger often blocks Application Password auth. Deploy the updated EGBE theme (rest-bridge), set the same key in WP EGBE → Settings → HR sync key and HR WEBSITE_SYNC_KEY, then re-save the vacancy.`;
   }
   return text;
 }
@@ -72,7 +103,7 @@ async function downloadCv(files) {
 }
 
 export async function pushVacancy(row) {
-  if (!websiteConfigured()) return { wpId: row.wp_id || null, skipped: true };
+  if (!websiteConfigured() && !syncKey()) return { wpId: row.wp_id || null, skipped: true };
   const payload = {
     title: row.title,
     content: row.description || '',
@@ -86,31 +117,89 @@ export async function pushVacancy(row) {
       _egbe_openings: row.openings || '',
     },
   };
+  const headers = vacancyHeaders();
+
+  // Prefer theme bridge (sync key) — Hostinger often blocks Application Password auth.
+  if (syncKey()) {
+    const bridgeUrl = row.wp_id
+      ? `${site()}/wp-json/egbe/v1/vacancies/${row.wp_id}`
+      : `${site()}/wp-json/egbe/v1/vacancies`;
+    let bridge = await fetch(bridgeUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (row.wp_id && (bridge.status === 404 || bridge.status === 401 || bridge.status === 403)) {
+      bridge = await fetch(`${site()}/wp-json/egbe/v1/vacancies`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+    }
+    if (bridge.ok) {
+      const data = await bridge.json().catch(() => ({}));
+      return { wpId: data.id, skipped: false };
+    }
+    const bridgeData = await bridge.json().catch(() => ({}));
+    if (bridge.status === 404 || bridgeData?.code === 'rest_no_route') {
+      throw new Error(
+        'Vacancy bridge missing on the WordPress site. Upload/activate plugin folder egbe-candidate-rest (EGBE HR Bridge v1.2+), then Settings → EGBE HR Bridge → set Sync key to match WEBSITE_SYNC_KEY, then Settings → Permalinks → Save. Local HR still pushes to WP_URL (egbegroup.com).'
+      );
+    }
+    throw new Error(cleanMessage(bridgeData, { context: 'vacancy' }));
+  }
+
+  if (!websiteConfigured()) {
+    throw new Error('Set WP_USER/WP_APP_PASSWORD or WEBSITE_SYNC_KEY (and install EGBE HR Bridge on WordPress).');
+  }
+
   const target = row.wp_id
     ? `${site()}/wp-json/wp/v2/egbe_vacancy/${row.wp_id}`
     : `${site()}/wp-json/wp/v2/egbe_vacancy`;
   let response = await fetch(target, {
     method: 'POST',
-    headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(payload),
   });
-  if (row.wp_id && response.status === 404) {
+  if (row.wp_id && (response.status === 404 || response.status === 401 || response.status === 403)) {
     response = await fetch(`${site()}/wp-json/wp/v2/egbe_vacancy`, {
       method: 'POST',
-      headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
+  } else if (row.wp_id && !response.ok) {
+    const probe = await response.clone().json().catch(() => ({}));
+    const blocked = probe?.code === 'rest_cannot_edit'
+      || probe?.code === 'rest_cannot_create'
+      || probe?.code === 'rest_forbidden'
+      || /not allowed to (edit|create)/i.test(String(probe?.message || ''));
+    if (blocked) {
+      response = await fetch(`${site()}/wp-json/wp/v2/egbe_vacancy`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+    }
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(cleanMessage(data));
+  if (!response.ok) throw new Error(cleanMessage(data, { context: 'vacancy' }));
   return { wpId: data.id, skipped: false };
 }
 
 export async function removeWebsiteVacancy(wpId) {
-  if (!wpId || !websiteConfigured()) return;
+  if (!wpId) return;
+  const headers = vacancyHeaders();
+  if (syncKey()) {
+    const bridge = await fetch(`${site()}/wp-json/egbe/v1/vacancies/${wpId}`, {
+      method: 'DELETE',
+      headers,
+    });
+    if (bridge.ok || bridge.status === 404) return;
+  }
+  if (!websiteConfigured()) return;
   const response = await fetch(`${site()}/wp-json/wp/v2/egbe_vacancy/${wpId}?force=true`, {
     method: 'DELETE',
-    headers: { Authorization: authHeader() },
+    headers,
   });
   if (!response.ok && response.status !== 404) {
     const data = await response.json().catch(() => ({}));
@@ -130,17 +219,20 @@ export async function publishVacancy(row) {
 export async function syncStoredVacancies() {
   if (!websiteConfigured()) return;
   const result = await query('SELECT * FROM vacancies ORDER BY id');
+  const seen = new Set();
   for (const row of result.rows) {
     try {
       await publishVacancy(row);
     } catch (error) {
+      const key = error.message || 'error';
+      if (seen.has(key)) continue;
+      seen.add(key);
       console.error(`Website vacancy ${row.id} was not updated: ${error.message}`);
+      if (result.rows.length > 1) {
+        console.error(`(Further identical vacancy sync errors for this boot are suppressed.)`);
+      }
     }
   }
-}
-
-function syncKey() {
-  return String(process.env.WEBSITE_SYNC_KEY || '').trim();
 }
 
 function candidateListHeaders() {

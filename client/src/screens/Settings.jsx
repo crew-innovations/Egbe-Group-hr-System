@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 const companyFields = [
@@ -11,6 +12,9 @@ const companyFields = [
   { key: 'companyTrn', label: 'Company TRN' },
   { key: 'companyPhone', label: 'Phone' },
   { key: 'companyEmail', label: 'Email' },
+  { key: 'companyWebsite', label: 'Website' },
+  { key: 'defaultSignatoryName', label: 'Default letter signatory name' },
+  { key: 'defaultSignatoryTitle', label: 'Default letter signatory title' },
   { key: 'bankName', label: 'Bank name' },
   { key: 'bankAccountName', label: 'Account name' },
   { key: 'bankIban', label: 'IBAN' },
@@ -31,9 +35,9 @@ const attendanceFields = [
 
 export function Settings() {
   const { user } = useAuth();
+  const toast = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   const canOpen = user.caps.staffManage || user.caps.workerEditPay || user.caps.clientWrite;
   const canEditCompany = user.caps.staffManage || user.caps.clientWrite;
   const canEditPayroll = user.caps.staffManage;
@@ -56,7 +60,6 @@ export function Settings() {
       <h1>Company & payroll settings</h1>
       <p className="lede">Your company address and bank details appear on tax invoices and contract PDFs.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
 
       <form className="panel form-card" onSubmit={async (event) => {
         event.preventDefault();
@@ -71,9 +74,10 @@ export function Settings() {
             ]);
           }
           setData(await api.saveSettings(payload));
-          setMessage('Settings saved.');
+          toast.success('Settings saved.');
         } catch (err) {
           setError(err.message);
+          toast.error(err.message);
         }
       }}>
         <h2>Company profile</h2>

@@ -2,9 +2,26 @@ import pg from 'pg';
 
 const { Pool } = pg;
 
+/** Drop URL sslmode so Pool ssl wins and pg does not warn about require→verify-full. */
+function connectionStringWithoutSslMode(url) {
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('ssl');
+    return parsed.toString();
+  } catch {
+    return String(url)
+      .replace(/([?&])sslmode=[^&]*/gi, '$1')
+      .replace(/[?&]$/, '')
+      .replace(/\?&/, '?');
+  }
+}
+
 export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false },
+  connectionString: connectionStringWithoutSslMode(process.env.DATABASE_URL),
+  // Neon needs TLS; local Node often lacks the CA bundle, so we do not verify peer certs.
+  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : undefined,
 });
 
 const schema = `
@@ -221,6 +238,42 @@ CREATE TABLE IF NOT EXISTS roster_shifts (
   created_by INTEGER,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS pay_amount TEXT;
+ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS paid_amount TEXT NOT NULL DEFAULT '0';
+ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS pay_note TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS ledger_entries (
+  id SERIAL PRIMARY KEY,
+  party_type TEXT NOT NULL,
+  party_id INTEGER NOT NULL,
+  entry_date TIMESTAMPTZ NOT NULL DEFAULT now(),
+  kind TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  balance_after TEXT NOT NULL DEFAULT '0',
+  ref_type TEXT NOT NULL DEFAULT '',
+  ref_id TEXT NOT NULL DEFAULT '',
+  period TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ledger_entries_party ON ledger_entries (party_type, party_id, entry_date, id);
+CREATE UNIQUE INDEX IF NOT EXISTS ledger_entries_ref_unique
+  ON ledger_entries (party_type, party_id, kind, ref_type, ref_id)
+  WHERE ref_type <> '' AND ref_id <> '';
+ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS fields JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS document_number TEXT NOT NULL DEFAULT '';
+ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS template_version TEXT NOT NULL DEFAULT 'v1';
+ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS issued_snapshot JSONB;
+CREATE UNIQUE INDEX IF NOT EXISTS letter_requests_document_number_uq
+  ON letter_requests (document_number) WHERE document_number <> '';
+CREATE TABLE IF NOT EXISTS letter_doc_counters (
+  prefix TEXT NOT NULL,
+  year INTEGER NOT NULL,
+  last_seq INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (prefix, year)
+);
 ALTER TABLE sites ADD COLUMN IF NOT EXISTS outside_fence TEXT NOT NULL DEFAULT 'flag';
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS face_photo TEXT NOT NULL DEFAULT '';
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS face_descriptor JSONB;
@@ -343,6 +396,7 @@ CREATE TABLE IF NOT EXISTS advances (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   decided_at TIMESTAMPTZ
 );
+ALTER TABLE advances ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'advance';
 CREATE TABLE IF NOT EXISTS deductions (
   id SERIAL PRIMARY KEY,
   worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
@@ -438,6 +492,10 @@ CREATE TABLE IF NOT EXISTS invoice_lines (
   amount TEXT NOT NULL DEFAULT '0',
   pay_cost TEXT NOT NULL DEFAULT '0'
 );
+ALTER TABLE invoice_lines ADD COLUMN IF NOT EXISTS job_order_id INTEGER;
+ALTER TABLE invoice_lines ADD COLUMN IF NOT EXISTS source_key TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS invoice_lines_source_key_uq
+  ON invoice_lines (source_key) WHERE source_key <> '';
 CREATE TABLE IF NOT EXISTS invoice_payments (
   id SERIAL PRIMARY KEY,
   invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
@@ -463,6 +521,7 @@ CREATE TABLE IF NOT EXISTS job_orders (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE job_orders ADD COLUMN IF NOT EXISTS client_request_ref TEXT NOT NULL DEFAULT '';
+ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS job_order_id INTEGER REFERENCES job_orders(id) ON DELETE SET NULL;
 CREATE TABLE IF NOT EXISTS audit_log (
   id SERIAL PRIMARY KEY,
   actor_id INTEGER,
@@ -484,6 +543,45 @@ CREATE TABLE IF NOT EXISTS announcements (
   expires_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS announcements_created ON announcements (created_at DESC);
+CREATE TABLE IF NOT EXISTS allowance_claims (
+  id SERIAL PRIMARY KEY,
+  worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  period TEXT NOT NULL,
+  amount TEXT NOT NULL DEFAULT '0',
+  note TEXT NOT NULL DEFAULT '',
+  proof_stored TEXT NOT NULL DEFAULT '',
+  proof_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'requested',
+  reason TEXT NOT NULL DEFAULT '',
+  decided_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS allowance_claims_worker_period ON allowance_claims (worker_id, period, kind);
+CREATE TABLE IF NOT EXISTS supplied_pay_batches (
+  id SERIAL PRIMARY KEY,
+  period_mode TEXT NOT NULL,
+  period_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'paid',
+  note TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (period_mode, period_key)
+);
+CREATE TABLE IF NOT EXISTS supplied_pay_lines (
+  id SERIAL PRIMARY KEY,
+  batch_id INTEGER NOT NULL REFERENCES supplied_pay_batches(id) ON DELETE CASCADE,
+  worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  amount TEXT NOT NULL DEFAULT '0',
+  shift_ids JSONB NOT NULL DEFAULT '[]',
+  shift_count INTEGER NOT NULL DEFAULT 0,
+  hours DOUBLE PRECISION NOT NULL DEFAULT 0,
+  suggested_amount TEXT NOT NULL DEFAULT '0',
+  payslip_id INTEGER,
+  UNIQUE (batch_id, worker_id)
+);
+ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS receipt_name TEXT NOT NULL DEFAULT '';
 `;
 
 export async function migrate() {

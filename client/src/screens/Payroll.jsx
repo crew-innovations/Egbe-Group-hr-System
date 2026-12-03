@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { ListTabs } from '../components/ListShell';
+import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 
 function monthNow() {
@@ -9,8 +11,21 @@ function monthNow() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function mondayOf(dateIso) {
+  const d = new Date(`${dateIso}T12:00:00`);
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return d.toISOString().slice(0, 10);
+}
+
 export function Payroll() {
   const { user } = useAuth();
+  const toast = useToast();
   const [view, setView] = useState('profile');
   const [period, setPeriod] = useState(monthNow);
   const [runType, setRunType] = useState('monthly');
@@ -20,8 +35,10 @@ export function Payroll() {
   const [profilePay, setProfilePay] = useState([]);
   const [balances, setBalances] = useState([]);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   const [pdfPreview, setPdfPreview] = useState(null);
+  const [suppliedMode, setSuppliedMode] = useState('weekly');
+  const [suppliedPeriod, setSuppliedPeriod] = useState(mondayOf(todayIso()));
+  const [suppliedPreview, setSuppliedPreview] = useState(null);
 
   function loadRuns() {
     api.payrollRuns().then((data) => setRuns(data.runs || [])).catch((err) => setError(err.message));
@@ -33,6 +50,17 @@ export function Payroll() {
 
   function loadBalances() {
     api.payrollBalances(period).then((data) => setBalances(data.workers || [])).catch((err) => setError(err.message));
+  }
+
+  async function loadSuppliedPreview() {
+    setError('');
+    try {
+      const data = await api.suppliedPayPreview({ mode: suppliedMode, period: suppliedPeriod });
+      setSuppliedPreview(data);
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+    }
   }
 
   async function openRun(id) {
@@ -57,18 +85,22 @@ export function Payroll() {
     if (user.caps.workerEditPay && view === 'balances') loadBalances();
   }, [user.caps.workerEditPay, view, period]);
 
+  useEffect(() => {
+    if (user.caps.workerEditPay && view === 'supplied') loadSuppliedPreview();
+  }, [user.caps.workerEditPay, view, suppliedMode, suppliedPeriod]);
+
   if (!user.caps.workerEditPay) return <p className="page">You do not have access to this screen.</p>;
 
   async function calculate() {
     setError('');
-    setMessage('');
     try {
       const created = await api.createPayrollRun({ period, runType });
-      setMessage(`Draft ${created.run.runType} run for ${created.run.period} calculated (${created.lines.length} workers).`);
+      toast.success(`Draft ${created.run.runType} run for ${created.run.period} calculated (${created.lines.length} workers).`);
       loadRuns();
       await openRun(created.run.id);
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -77,12 +109,32 @@ export function Payroll() {
     setError('');
     try {
       await api.advancePayrollRun(active.run.id, { step: action });
-      setMessage(`Run moved to ${action.replace(/_/g, ' ')}.`);
+      toast.success(`Run moved to ${action.replace(/_/g, ' ')}.`);
       loadRuns();
       await openRun(active.run.id);
       window.dispatchEvent(new Event('egbe-queues'));
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
+    }
+  }
+
+  async function paySupplied() {
+    setError('');
+    try {
+      const result = await api.suppliedPayPay({
+        mode: suppliedMode,
+        period: suppliedPeriod,
+        lines: (suppliedPreview?.lines || []).map((line) => ({
+          workerId: line.workerId,
+          amount: line.amount || line.suggestedAmount,
+        })),
+      });
+      toast.success(`Paid ${result.lines.length} supplied worker(s) for ${result.periodKey}.`);
+      await loadSuppliedPreview();
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
     }
   }
 
@@ -93,18 +145,23 @@ export function Payroll() {
           <p className="eyebrow">Payroll</p>
           <h1>Payroll</h1>
           <p className="lede">
-            Profile salaries for every worker, then run OT/leave payslips. Money queues: <Link to="/hr/money">Money</Link>.
+            Own staff: monthly pay runs with profile allowances. Supplied staff: period pay from shifts.
+            Money queues: <Link to="/hr/money">Money</Link>.
           </p>
         </div>
       </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
 
-      <div className="chips">
-        <button type="button" className={view === 'profile' ? 'chip chip-on' : 'chip'} onClick={() => setView('profile')}>Profile pay</button>
-        <button type="button" className={view === 'balances' ? 'chip chip-on' : 'chip'} onClick={() => setView('balances')}>Balances</button>
-        <button type="button" className={view === 'runs' ? 'chip chip-on' : 'chip'} onClick={() => setView('runs')}>Pay runs</button>
-      </div>
+      <ListTabs
+        tabs={[
+          { value: 'profile', label: 'Profile pay', count: profilePay.length || undefined },
+          { value: 'balances', label: 'Balances' },
+          { value: 'runs', label: 'Own pay runs', count: runs.length || undefined },
+          { value: 'supplied', label: 'Supplied pay' },
+        ]}
+        value={view}
+        onChange={setView}
+      />
 
       {view === 'profile' ? (
         <div className="table-wrap">
@@ -201,119 +258,201 @@ export function Payroll() {
 
       {view === 'runs' ? (
         <>
-      <div className="filters">
-        <label>Period
-          <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} />
-        </label>
-        <label>Run type
-          <select value={runType} onChange={(e) => setRunType(e.target.value)}>
-            <option value="monthly">Monthly</option>
-            <option value="final">Final settlement</option>
-          </select>
-        </label>
-        <button className="button" type="button" onClick={calculate}>Calculate / refresh draft</button>
-      </div>
-
-      <div className="table-wrap">
-        <table>
-          <thead><tr><th>Period</th><th>Type</th><th>Status</th><th /></tr></thead>
-          <tbody>
-            {runs.map((run) => (
-              <tr key={run.id}>
-                <td>{run.period}</td>
-                <td>{run.runType}</td>
-                <td><span className="pill">{run.status}</span></td>
-                <td><button className="button button-quiet" type="button" onClick={() => openRun(run.id)}>Open</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {active ? (
-        <div className="panel form-card">
-          <h2>{active.run.period} · {active.run.runType} · {active.run.status}</h2>
-          <p className="hint">
-            WPS bank/ID ready: {active.wpsReady ? 'yes' : `no (${active.wpsFailCount} missing)`}
-            {' · '}target pay-by-1st {active.wpsOnTimeTarget}%
-            {active.priorOnTimePercent != null
-              ? ` · prior period on-time runs ${active.priorOnTimePercent}%`
-              : ' · prior on-time % not available yet'}
-          </p>
-          <div className="actions">
-            {active.run.status === 'draft' ? <button className="button" type="button" onClick={() => step('hr_checked')}>HR check</button> : null}
-            {active.run.status === 'hr_checked' ? <button className="button" type="button" onClick={() => step('finance_approved')}>Finance approve</button> : null}
-            {active.run.status === 'finance_approved' ? <button className="button" type="button" onClick={() => step('director_approved')}>Director approve</button> : null}
-            {['director_approved', 'finance_approved'].includes(active.run.status) ? <button className="button" type="button" onClick={() => step('locked')}>Lock & publish slips</button> : null}
-            {active.run.status === 'locked' ? (
-              <>
-                <a className="button" href={api.payrollWpsUrl(active.run.id)}>Download WPS SIF</a>
-                <button className="button" type="button" onClick={() => step('paid')}>Mark paid</button>
-              </>
-            ) : null}
+          <div className="filters">
+            <label>Period
+              <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} />
+            </label>
+            <label>Run type
+              <select value={runType} onChange={(e) => setRunType(e.target.value)}>
+                <option value="monthly">Monthly</option>
+                <option value="final">Final settlement</option>
+              </select>
+            </label>
+            <button className="button" type="button" onClick={calculate}>Calculate / refresh draft</button>
           </div>
+
           <div className="table-wrap">
             <table>
-              <thead>
-                <tr>
-                  <th>Worker</th>
-                  <th>Gross</th>
-                  <th>Net</th>
-                  <th>Prior ({active.priorPeriod})</th>
-                  <th>Δ</th>
-                  <th>WPS</th>
-                </tr>
-              </thead>
+              <thead><tr><th>Period</th><th>Type</th><th>Status</th><th /></tr></thead>
               <tbody>
-                {(active.lines || []).map((line) => (
-                  <tr key={line.id || line.workerId}>
-                    <td>{line.workerName}</td>
-                    <td>{line.gross}</td>
-                    <td>{line.net}</td>
-                    <td>{line.priorNet ?? '—'}</td>
-                    <td>{line.netDelta ?? '—'}</td>
-                    <td>{line.wpsOk ? 'OK' : 'Missing'}</td>
+                {runs.map((run) => (
+                  <tr key={run.id}>
+                    <td>{run.period}</td>
+                    <td>{run.runType}</td>
+                    <td><span className="pill">{run.status}</span></td>
+                    <td><button className="button button-quiet" type="button" onClick={() => openRun(run.id)}>Open</button></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {slips.length ? (
-            <>
-              <h3>Published payslips</h3>
+
+          {active ? (
+            <div className="panel form-card">
+              <h2>{active.run.period} · {active.run.runType} · {active.run.status}</h2>
+              <p className="hint">
+                WPS bank/ID ready: {active.wpsReady ? 'yes' : `no (${active.wpsFailCount} missing)`}
+                {' · '}target pay-by-1st {active.wpsOnTimeTarget}%
+              </p>
+              <div className="actions">
+                {active.run.status === 'draft' ? <button className="button" type="button" onClick={() => step('hr_checked')}>HR check</button> : null}
+                {active.run.status === 'hr_checked' ? <button className="button" type="button" onClick={() => step('finance_approved')}>Finance approve</button> : null}
+                {active.run.status === 'finance_approved' ? <button className="button" type="button" onClick={() => step('director_approved')}>Director approve</button> : null}
+                {['director_approved', 'finance_approved'].includes(active.run.status) ? <button className="button" type="button" onClick={() => step('locked')}>Lock & publish slips</button> : null}
+                {active.run.status === 'locked' ? (
+                  <>
+                    <a className="button" href={api.payrollWpsUrl(active.run.id)}>Download WPS SIF</a>
+                    <button className="button" type="button" onClick={() => step('paid')}>
+                      Mark salary paid
+                    </button>
+                  </>
+                ) : null}
+                {active.run.status === 'paid' ? (
+                  <p className="hint">Salaries for this run are marked paid. Also available under Accounts → Mark paid / received.</p>
+                ) : null}
+              </div>
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Worker</th><th>Net</th><th /></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>Worker</th>
+                      <th>Gross</th>
+                      <th>Net</th>
+                      <th>Prior ({active.priorPeriod})</th>
+                      <th>Δ</th>
+                      <th>WPS</th>
+                    </tr>
+                  </thead>
                   <tbody>
-                    {slips.map((slip) => (
-                      <tr key={slip.id}>
-                        <td>{slip.workerName}</td>
-                        <td>{slip.net} {slip.currency}</td>
-                        <td className="row-actions">
-                          <button
-                            className="button button-quiet"
-                            type="button"
-                            onClick={() => setPdfPreview({
-                              title: `Payslip · ${slip.workerName} · ${slip.period}`,
-                              src: api.payslipPdfUrl(slip.id),
-                              downloadHref: api.payslipPdfUrl(slip.id, { download: true }),
-                            })}
-                          >
-                            Preview
-                          </button>
-                          <a className="button button-quiet" href={api.payslipPdfUrl(slip.id, { download: true })}>Download</a>
-                        </td>
+                    {(active.lines || []).map((line) => (
+                      <tr key={line.id || line.workerId}>
+                        <td>{line.workerName}</td>
+                        <td>{line.gross}</td>
+                        <td>{line.net}</td>
+                        <td>{line.priorNet ?? '—'}</td>
+                        <td>{line.netDelta ?? '—'}</td>
+                        <td>{line.wpsOk ? 'OK' : 'Missing'}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </>
+              {slips.length ? (
+                <>
+                  <h3>Published payslips</h3>
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Worker</th><th>Net</th><th /></tr></thead>
+                      <tbody>
+                        {slips.map((slip) => (
+                          <tr key={slip.id}>
+                            <td>{slip.workerName}</td>
+                            <td>{slip.net} {slip.currency}</td>
+                            <td className="row-actions">
+                              <button
+                                className="button button-quiet"
+                                type="button"
+                                onClick={() => setPdfPreview({
+                                  title: `Payslip · ${slip.workerName} · ${slip.period}`,
+                                  src: api.payslipPdfUrl(slip.id),
+                                  downloadHref: api.payslipPdfUrl(slip.id, { download: true }),
+                                })}
+                              >
+                                Preview
+                              </button>
+                              <a className="button button-quiet" href={api.payslipPdfUrl(slip.id, { download: true })}>Download</a>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : null}
+            </div>
           ) : null}
-        </div>
-      ) : null}
         </>
       ) : null}
+
+      {view === 'supplied' ? (
+        <>
+          <p className="hint">Pays supplied workers from unpaid roster shifts (daily / weekly / monthly). Own staff stay on Own pay runs.</p>
+          <div className="filters">
+            <label>Mode
+              <select
+                value={suppliedMode}
+                onChange={(e) => {
+                  const mode = e.target.value;
+                  setSuppliedMode(mode);
+                  if (mode === 'monthly') setSuppliedPeriod(monthNow());
+                  else if (mode === 'weekly') setSuppliedPeriod(mondayOf(todayIso()));
+                  else setSuppliedPeriod(todayIso());
+                }}
+              >
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+            </label>
+            <label>Period
+              {suppliedMode === 'monthly' ? (
+                <input type="month" value={suppliedPeriod} onChange={(e) => setSuppliedPeriod(e.target.value)} />
+              ) : (
+                <input type="date" value={suppliedPeriod} onChange={(e) => setSuppliedPeriod(e.target.value)} />
+              )}
+            </label>
+            <button className="button button-quiet" type="button" onClick={loadSuppliedPreview}>Refresh</button>
+            <button className="button" type="button" onClick={paySupplied} disabled={!suppliedPreview?.lines?.length}>Pay period</button>
+          </div>
+          {suppliedPreview ? (
+            <p className="hint">{suppliedPreview.from} → {suppliedPreview.to} · {suppliedPreview.lines.length} worker(s)</p>
+          ) : null}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Worker</th>
+                  <th>Basis</th>
+                  <th>Rate</th>
+                  <th>Shifts</th>
+                  <th>Hours</th>
+                  <th>Suggested</th>
+                  <th>Pay amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {suppliedPreview?.lines?.length ? suppliedPreview.lines.map((line) => (
+                  <tr key={line.workerId}>
+                    <td><Link to={`/hr/workers/${line.workerId}`}>{line.workerName}</Link></td>
+                    <td>{line.payBasis}</td>
+                    <td>{line.rateAmount}</td>
+                    <td>{line.shiftCount}</td>
+                    <td>{line.hours}</td>
+                    <td>{line.suggestedAmount}</td>
+                    <td>
+                      <input
+                        value={line.amount}
+                        onChange={(e) => {
+                          const amount = e.target.value;
+                          setSuppliedPreview((prev) => ({
+                            ...prev,
+                            lines: prev.lines.map((row) => (
+                              row.workerId === line.workerId ? { ...row, amount } : row
+                            )),
+                          }));
+                        }}
+                      />
+                    </td>
+                  </tr>
+                )) : (
+                  <tr><td colSpan={7}><div className="empty-card">No unpaid supplied shifts in this period.</div></td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+
       <PdfPreviewModal
         title={pdfPreview?.title}
         src={pdfPreview?.src}

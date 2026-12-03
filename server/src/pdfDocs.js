@@ -429,6 +429,267 @@ export function buildContractPdf(payload) {
   });
 }
 
+function letterContactLine(company) {
+  return [company.address, company.contact || [company.phone, company.email].filter(Boolean).join(' · '), company.website]
+    .filter(Boolean)
+    .join('  |  ');
+}
+
+function drawLetterhead(doc, company) {
+  const brand = resolveCompany(company);
+  const logo = findLogo();
+  const top = 32;
+  if (logo) {
+    try {
+      doc.image(logo, 50, top, { fit: [34, 34] });
+    } catch {
+      drawBrandMark(doc, 50, top, 34);
+    }
+  } else {
+    drawBrandMark(doc, 50, top, 34);
+  }
+  doc.fillColor(GREEN_DEEP).font('Helvetica-Bold').fontSize(13).text(brand.legal || brand.name, 94, top + 1, { width: 430 });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5)
+    .text(letterContactLine(brand), 94, top + 18, { width: 430 });
+  doc.rect(50, top + 40, 495, 2.5).fill(GREEN);
+  doc.rect(50, top + 42.5, 96, 1.5).fill(GOLD);
+  return top + 52;
+}
+
+function writePara(doc, text, y, opts = {}) {
+  if (!text) return y;
+  doc.fillColor(opts.color || INK).font(opts.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(opts.size || 9)
+    .text(String(text), 50, y, {
+      width: 495,
+      align: opts.align || 'justify',
+      lineGap: opts.lineGap ?? 1,
+    });
+  return doc.y + (opts.gap ?? 5);
+}
+
+/**
+ * One-page A4 Experience / NOC / Salary certificates matching HR template spec.
+ * Throws Error with code LETTER_OVERFLOW if content does not fit one page.
+ */
+export async function buildLetterPdf(payload) {
+  const type = String(payload.type || 'experience');
+  const titles = {
+    salary: 'SALARY CERTIFICATE',
+    noc: 'NO OBJECTION CERTIFICATE',
+    experience: 'EXPERIENCE LETTER',
+  };
+  const title = titles[type] || 'EMPLOYMENT LETTER';
+  const company = resolveCompany(payload.company);
+  const fields = payload.fields || {};
+  const worker = payload.worker || {};
+  const issuedAt = fields.issue_date || payload.issuedAt || new Date().toISOString().slice(0, 10);
+  const docNo = fields.document_number || payload.number || '';
+  const name = fields.employee_full_name || worker.name || 'the employee';
+  const empId = fields.employee_id || worker.employeeId || '';
+  const job = fields.job_title || worker.trade || '';
+  const dept = fields.department || worker.department || '';
+  const joining = fields.joining_date || worker.joiningDate || '';
+  const currency = fields.currency || 'AED';
+
+  async function render(fontSize, gaps) {
+    const doc = new PDFDocument({ size: 'A4', margin: 36, bufferPages: true, autoFirstPage: true });
+    const buffers = [];
+    doc.on('data', (chunk) => buffers.push(chunk));
+    let pages = 1;
+    doc.on('pageAdded', () => { pages += 1; });
+
+    let y = drawLetterhead(doc, company);
+    y = writePara(doc, title, y + 2, { bold: true, size: Math.max(11, fontSize + 3), align: 'center', gap: gaps.title, color: GREEN_DEEP });
+
+    const meta = [
+      docNo ? `Document No.: ${docNo}` : '',
+      `Date of Issue: ${issuedAt}`,
+    ].filter(Boolean).join('     ');
+    y = writePara(doc, meta, y, { size: fontSize - 0.5, align: 'left', gap: gaps.meta, color: MUTED });
+    y = writePara(doc, 'TO WHOM IT MAY CONCERN', y, { bold: true, size: fontSize + 0.5, align: 'center', gap: gaps.meta });
+
+    if (type === 'experience') {
+      const end = fields.last_working_date || '';
+      const former = Boolean(end);
+      const verb = former ? 'was employed' : 'is employed';
+      const period = former ? `from ${joining} to ${end}` : `from ${joining} to present`;
+      y = writePara(
+        doc,
+        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} ${verb} with ${company.legal} as ${job} in the ${dept} department ${period}.`,
+        y,
+        { size: fontSize, gap: gaps.body },
+      );
+      y = writePara(doc, 'During this period, the employee\'s principal duties and responsibilities included:', y, { size: fontSize, gap: gaps.tight });
+      y = writePara(doc, fields.job_responsibilities, y, { size: fontSize, gap: gaps.body });
+      y = writePara(
+        doc,
+        `During their employment, ${name} carried out the assigned responsibilities in accordance with the requirements of the position.${fields.performance_remark ? ` ${fields.performance_remark}` : ''}`,
+        y,
+        { size: fontSize, gap: gaps.body },
+      );
+      y = writePara(
+        doc,
+        'This letter is issued at the employee\'s request for whatever lawful and legitimate purpose it may serve. The information stated above is based on the employment records maintained by the company.',
+        y,
+        { size: fontSize, gap: gaps.body },
+      );
+      y = writePara(
+        doc,
+        `We thank ${name} for their services and wish them success in their future professional endeavors.`,
+        y,
+        { size: fontSize, gap: gaps.sign },
+      );
+    } else if (type === 'noc') {
+      y = writePara(
+        doc,
+        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} is employed with ${company.legal} as ${job} in the ${dept} department. The employee has been associated with the organization since ${joining}. Their current employment status is ${fields.employment_status || worker.employmentStatus || 'Currently employed'}.`,
+        y,
+        { size: fontSize, gap: gaps.body },
+      );
+      y = writePara(
+        doc,
+        'At the employee\'s request, the company hereby confirms that it has no objection to the employee\'s stated request for the following purpose:',
+        y,
+        { size: fontSize, gap: gaps.tight },
+      );
+      y = writePara(doc, `Purpose: ${fields.noc_purpose}`, y, { bold: true, size: fontSize, gap: gaps.tight });
+      if (fields.recipient_organization) {
+        y = writePara(doc, `Recipient Organization: ${fields.recipient_organization}`, y, { size: fontSize, gap: gaps.tight });
+      }
+      if (fields.request_details) {
+        y = writePara(doc, `Relevant Details: ${fields.request_details}`, y, { size: fontSize, gap: gaps.tight });
+      }
+      if (fields.validity_period) {
+        y = writePara(doc, `Validity: ${fields.validity_period}`, y, { size: fontSize, gap: gaps.tight });
+      }
+      if (fields.conditions) {
+        y = writePara(doc, fields.conditions, y, { size: fontSize, gap: gaps.body });
+      } else {
+        y += gaps.tight;
+      }
+      y = writePara(
+        doc,
+        'This certificate is issued solely for the purpose stated above and for submission to the concerned organization, where applicable. It is based on the information available in the company\'s records and is subject to the terms of the employee\'s employment agreement and applicable company policies.',
+        y,
+        { size: fontSize, gap: gaps.body },
+      );
+      y = writePara(
+        doc,
+        'For verification, the recipient may contact the company through its official contact details stated above.',
+        y,
+        { size: fontSize, gap: gaps.sign },
+      );
+    } else {
+      y = writePara(
+        doc,
+        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} is currently employed with ${company.legal} as ${job} in the ${dept} department. The employee joined the organization on ${joining} and is currently recorded as ${fields.employment_status || 'Currently employed'}.`,
+        y,
+        { size: fontSize, gap: gaps.body },
+      );
+      y = writePara(doc, 'As per the company\'s approved payroll records, the employee\'s salary is as follows:', y, { size: fontSize, gap: gaps.tight });
+
+      const rows = [
+        ['Basic Salary', fields.basic_salary],
+        ['House Rent Allowance', fields.house_rent_allowance],
+        ['Medical Allowance', fields.medical_allowance],
+        ['Transport Allowance', fields.transport_allowance],
+        ['Other Allowances', fields.other_allowances],
+        ['Gross Monthly Salary', fields.gross_salary, true],
+      ];
+      if (fields.show_deductions || money(fields.total_deductions) > 0) {
+        rows.push(['Total Deductions', fields.total_deductions]);
+        rows.push(['Net Monthly Salary', fields.net_salary, true]);
+      }
+
+      doc.rect(50, y, 495, 16).fill('#eef6ea');
+      doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.5)
+        .text('Salary Component', 56, y + 4, { width: 280 })
+        .text(`Amount (${currency})`, 340, y + 4, { width: 195, align: 'right' });
+      y += 18;
+      for (const [label, amount, strong] of rows) {
+        if (amount === '' || amount == null) continue;
+        doc.fillColor(INK).font(strong ? 'Helvetica-Bold' : 'Helvetica').fontSize(fontSize - 0.5)
+          .text(label, 56, y, { width: 280 })
+          .text(moneyText(amount), 340, y, { width: 195, align: 'right' });
+        y += 12;
+      }
+      y += 4;
+      if (fields.salary_in_words) {
+        y = writePara(doc, `Salary in Words: ${fields.salary_in_words}`, y, { size: fontSize, gap: gaps.tight });
+      }
+      if (fields.salary_effective_date) {
+        y = writePara(doc, `Salary Effective From: ${fields.salary_effective_date}`, y, { size: fontSize, gap: gaps.body });
+      }
+      const purpose = fields.certificate_purpose || 'official purposes';
+      const recipient = fields.recipient_organization
+        ? ` and, where specified, for submission to ${fields.recipient_organization}`
+        : '';
+      y = writePara(
+        doc,
+        `This certificate is issued upon the employee's request for ${purpose}${recipient}. The figures stated above reflect the company's payroll records as of the issue date and do not constitute a guarantee of future salary, continued employment, or any additional financial commitment by the company.`,
+        y,
+        { size: fontSize, gap: gaps.body },
+      );
+      y = writePara(doc, 'For verification, please contact the company using its official contact details.', y, { size: fontSize, gap: gaps.sign });
+    }
+
+    const footerY = doc.page.height - 40;
+    const sigBlock = 78;
+    if (y > footerY - sigBlock) {
+      pages = Math.max(pages, 2);
+    } else {
+      y = writePara(doc, 'Sincerely,', y, { size: fontSize, gap: 14 });
+      const sigName = fields.authorized_person_name || company.defaultSignatoryName || 'Authorised Human Resources';
+      const sigTitle = fields.authorized_person_designation || company.defaultSignatoryTitle || '';
+      y = writePara(doc, sigName, y, { bold: true, size: fontSize, gap: 2 });
+      if (sigTitle) y = writePara(doc, sigTitle, y, { size: fontSize - 0.5, gap: 2, color: MUTED });
+      y = writePara(doc, `For and on behalf of ${company.legal}`, y, { size: fontSize - 0.5, gap: 12, color: MUTED });
+      doc.fillColor(MUTED).font('Helvetica').fontSize(8)
+        .text('Authorized Signature: ____________________', 50, y, { lineBreak: false })
+        .text('Company Stamp', 320, y, { lineBreak: false });
+    }
+
+    // Footer sits in the margin band — temporarily clear bottom margin so PDFKit
+    // does not auto-add a blank second page while drawing it.
+    doc.switchToPage(0);
+    const bottomMargin = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+    doc.moveTo(50, footerY).lineTo(545, footerY).strokeColor(LINE).stroke();
+    doc.fillColor(MUTED).font('Helvetica').fontSize(7)
+      .text(`${company.legal} · Official ${title} · Generated by EGBE HR`, 50, footerY + 6, {
+        width: 495,
+        align: 'center',
+        lineBreak: false,
+      });
+    doc.page.margins.bottom = bottomMargin;
+
+    const range = doc.bufferedPageRange();
+    pages = Math.max(pages, range.count || 1);
+    doc.end();
+    const buffer = await new Promise((resolve, reject) => {
+      doc.on('end', () => resolve(Buffer.concat(buffers)));
+      doc.on('error', reject);
+    });
+    return { buffer, pages };
+  }
+
+  const attempts = [
+    { fontSize: 9.5, gaps: { title: 6, meta: 7, body: 6, tight: 3, sign: 10 } },
+    { fontSize: 9, gaps: { title: 5, meta: 6, body: 5, tight: 2, sign: 8 } },
+    { fontSize: 8.5, gaps: { title: 4, meta: 5, body: 4, tight: 2, sign: 6 } },
+  ];
+  let last;
+  for (const attempt of attempts) {
+    last = await render(attempt.fontSize, attempt.gaps);
+    if (last.pages <= 1) return last.buffer;
+  }
+  const err = new Error(
+    'This letter does not fit on one A4 page. Shorten job responsibilities, NOC details, or conditions, then preview again.',
+  );
+  err.code = 'LETTER_OVERFLOW';
+  throw err;
+}
+
 export function sendPdf(res, buffer, { filename, download = false }) {
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader(
