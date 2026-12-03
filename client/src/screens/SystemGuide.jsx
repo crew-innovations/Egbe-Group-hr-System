@@ -289,9 +289,9 @@ export function SystemGuide() {
             />
             <Flow
               steps={[
-                { title: 'Money queues', body: 'Advances and expenses.', to: '/hr/money', cta: 'Money' },
-                { title: 'Run payroll', body: 'Issue payslips.', to: '/hr/payroll', cta: 'Payroll' },
-                { title: 'Invoices + Accounts', body: 'Bill clients and check AR.', to: '/hr/accounts', cta: 'Accounts' },
+                { title: 'Finance · Own', body: 'Worker ledgers, advances, payslips.', to: '/hr/finance?tab=own', cta: 'Own' },
+                { title: 'Finance · Supplied', body: 'Shift pay ledger and period pay.', to: '/hr/finance?tab=supplied', cta: 'Supplied' },
+                { title: 'Finance · Clients', body: 'AR ledger and payments received.', to: '/hr/finance?tab=clients', cta: 'Clients' },
               ]}
             />
           </article>

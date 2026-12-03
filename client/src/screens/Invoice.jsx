@@ -98,8 +98,7 @@ export function Invoice() {
         }}>
           <h2>Record amount received from client</h2>
           <p className="hint">
-            Open balance <strong>{invoice.balance}</strong> AED. This updates Accounts → Received and reduces To collect.
-            You can also do this from <Link to="/hr/accounts">Accounts → Mark paid / received</Link>.
+            Open balance <strong>{invoice.balance}</strong> AED. Recording payment reduces open AR for this client.
           </p>
           <div className="grid">
             <label>Amount received

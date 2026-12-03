@@ -151,11 +151,14 @@ export const api = {
     if (typeof params === 'string') return request(`/me/shifts?week=${encodeURIComponent(params)}`);
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
-      if (value) query.set(key, value);
+      if (value === 0 || value) query.set(key, value);
     });
     const suffix = query.toString() ? `?${query}` : '';
     return request(`/me/shifts${suffix}`);
   },
+  respondMyShift: (id, body) => request(`/me/shifts/${id}/respond`, { method: 'POST', body }),
+  myShift: (id) => request(`/me/shifts/${id}`),
+  workerShifts: (id) => request(`/workers/${id}/shifts`),
   notifications: () => request('/notifications'),
   notificationsUnread: () => request('/notifications/unread', { cache: true }),
   readNotifications: (body = {}) => request('/notifications/read', { method: 'POST', body }),
@@ -182,10 +185,25 @@ export const api = {
   requestAdvance: (body) => request('/me/advances', { method: 'POST', body }),
   myExpenses: () => request('/me/expenses'),
   requestExpense: (body) => request('/me/expenses', { method: 'POST', body }),
+  myAllowanceClaims: (period) => request(
+    period ? `/me/allowance-claims?period=${encodeURIComponent(period)}` : '/me/allowance-claims',
+  ),
+  requestAllowanceClaim: (body) => request('/me/allowance-claims', { method: 'POST', body }),
   myLedger: () => request('/me/ledger'),
   advances: () => request('/advances'),
   createAdvance: (body) => request('/advances', { method: 'POST', body }),
   decideAdvance: (id, body) => request(`/advances/${id}`, { method: 'POST', body }),
+  allowanceClaims: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value) query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/allowance-claims${suffix}`);
+  },
+  decideAllowanceClaim: (id, body) => request(`/allowance-claims/${id}`, { method: 'POST', body }),
+  allowanceClaimProofUrl: (id) => `/api/allowance-claims/${id}/proof`,
+  expenseReceiptUrl: (id) => `/api/expenses/${id}/receipt`,
   suppliedPayPreview: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
@@ -209,6 +227,8 @@ export const api = {
   payrollRun: (id) => request(`/payroll/runs/${id}`),
   updatePayrollRun: (id, body) => request(`/payroll/runs/${id}`, { method: 'PATCH', body }),
   advancePayrollRun: (id, body) => request(`/payroll/runs/${id}/advance`, { method: 'POST', body }),
+  issueOnePayslip: (body) => request('/payroll/issue-one', { method: 'POST', body }),
+  markPayrollPaid: (body) => request('/payroll/mark-paid', { method: 'POST', body }),
   payrollWpsUrl: (id) => `/api/payroll/runs/${id}/wps`,
   invoices: (params) => {
     const query = new URLSearchParams();
@@ -237,8 +257,19 @@ export const api = {
   accountsTotals: () => request('/accounts/totals'),
   accountsClient: (id) => request(`/accounts/clients/${id}`),
   accountsWorker: (id) => request(`/accounts/workers/${id}`),
-  workerLedger: (id) => request(`/workers/${id}/ledger`),
+  workerLedger: (id, period) => request(
+    period ? `/workers/${id}/ledger?period=${encodeURIComponent(period)}` : `/workers/${id}/ledger`,
+  ),
   clientLedger: (id) => request(`/clients/${id}/ledger`),
+  financeWorkers: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value) query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/finance/workers${suffix}`);
+  },
+  financeClients: () => request('/finance/clients'),
   postAbsenceCharge: (id, body) => request(`/workers/${id}/ledger/absence`, { method: 'POST', body }),
   payShift: (id, body) => request(`/roster/${id}/pay`, { method: 'POST', body }),
   generateLetter: (id, body) => request(`/letters/${id}/generate`, { method: 'POST', body }),
@@ -277,11 +308,20 @@ export const api = {
     query.set('format', 'csv');
     return `/api/reports/attendance?${query}`;
   },
-  jobOrders: () => request('/job-orders'),
+  jobOrders: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value) query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/job-orders${suffix}`);
+  },
   jobOrder: (id) => request(`/job-orders/${id}`),
   createJobOrder: (body) => request('/job-orders', { method: 'POST', body }),
   updateJobOrder: (id, body) => request(`/job-orders/${id}`, { method: 'PATCH', body }),
-  rosterJobOrder: (id) => request(`/job-orders/${id}/roster`, { method: 'POST', body: {} }),
+  rosterJobOrder: (id, body = {}) => request(`/job-orders/${id}/roster`, { method: 'POST', body }),
+  createJobOrderContract: (id, body = {}) => request(`/job-orders/${id}/contract`, { method: 'POST', body }),
+  invoiceFromJobOrders: (body) => request('/invoices/from-job-orders', { method: 'POST', body }),
   crewPunch: (body) => request('/attendance/crew-punch', { method: 'POST', body }),
   setWorkerDevice: (id, body) => request(`/workers/${id}/device`, { method: 'PATCH', body }),
   createClientLogin: (body) => request('/staff/client-login', { method: 'POST', body }),
@@ -380,6 +420,7 @@ export const api = {
   createShift: (body) => request('/roster', { method: 'POST', body }),
   updateShift: (id, body) => request(`/roster/${id}`, { method: 'PATCH', body }),
   deleteShift: (id) => request(`/roster/${id}`, { method: 'DELETE' }),
+  reassignShift: (id, body) => request(`/roster/${id}`, { method: 'PATCH', body: { ...body, reassign: true } }),
   apply: async (form) => {
     const response = await fetch(`${base}/apply`, { method: 'POST', body: form });
     const data = await response.json().catch(() => ({}));

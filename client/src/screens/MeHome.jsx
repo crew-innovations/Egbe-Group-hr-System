@@ -6,6 +6,7 @@ import {
   formatClockTime, formatLiveTime, formatLongDate, isPresentToday, quickSignOut, signedInPunch,
 } from '../clockState';
 import { Icon } from '../icons';
+import { PendingShifts } from './PendingShifts';
 import { PageSkeleton } from './Skeleton';
 
 function greeting() {
@@ -123,6 +124,8 @@ export function MeHome() {
           <span className="clock-pill">One sign-in per day</span>
         </div>
       </div>
+
+      <PendingShifts />
 
       {(home.announcements || []).length ? (
         <div className="section-card me-card">

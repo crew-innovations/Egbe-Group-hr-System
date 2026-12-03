@@ -22,6 +22,7 @@ export function Timesheets() {
   const [rows, setRows] = useState([]);
   const [counts, setCounts] = useState({ draft: 0, approved: 0, locked: 0, all: 0 });
   const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState(null);
 
   const canOpen = user.caps.attendance || user.caps.timesheetApprove || user.caps.timesheetLock;
   const canApprove = user.caps.timesheetApprove || user.role === 'administrator';
@@ -30,22 +31,21 @@ export function Timesheets() {
   function load() {
     const statusFilter = tab === 'all' ? undefined : tab;
     api.timesheets(statusFilter ? { status: statusFilter } : {})
-      .then((data) => setRows(data.timesheets || []))
+      .then((data) => {
+        const list = data.timesheets || [];
+        setRows(list);
+        if (tab === 'all') {
+          setCounts({
+            draft: list.filter((row) => row.status === 'draft').length,
+            approved: list.filter((row) => row.status === 'approved').length,
+            locked: list.filter((row) => row.status === 'locked').length,
+            all: list.length,
+          });
+        } else {
+          setCounts((current) => ({ ...current, [tab]: list.length }));
+        }
+      })
       .catch((err) => setError(err.message));
-    // Lightweight counts for tabs
-    Promise.all([
-      api.timesheets({ status: 'draft' }),
-      api.timesheets({ status: 'approved' }),
-      api.timesheets({ status: 'locked' }),
-      api.timesheets({}),
-    ]).then(([draft, approved, locked, all]) => {
-      setCounts({
-        draft: (draft.timesheets || []).length,
-        approved: (approved.timesheets || []).length,
-        locked: (locked.timesheets || []).length,
-        all: (all.timesheets || []).length,
-      });
-    }).catch(() => {});
   }
 
   useEffect(() => {
@@ -62,27 +62,48 @@ export function Timesheets() {
     return <p className="page">You do not have access to this screen.</p>;
   }
 
+  function applyStatusLocal(row, nextStatus) {
+    setRows((current) => {
+      if (tab !== 'all' && tab !== nextStatus) {
+        return current.filter((item) => item.id !== row.id);
+      }
+      return current.map((item) => (item.id === row.id ? { ...item, status: nextStatus } : item));
+    });
+    setCounts((current) => {
+      const next = { ...current };
+      if (current[row.status] > 0) next[row.status] = current[row.status] - 1;
+      next[nextStatus] = (current[nextStatus] || 0) + 1;
+      return next;
+    });
+  }
+
   async function approve(row) {
     setError('');
+    setBusyId(row.id);
     try {
       await api.approveTimesheet(row.id);
       toast.success(`Approved · ${row.workerName} · ${row.workDate}`);
-      load();
+      applyStatusLocal(row, 'approved');
     } catch (err) {
       setError(err.message);
       toast.error(err.message);
+    } finally {
+      setBusyId(null);
     }
   }
 
   async function lock(row) {
     setError('');
+    setBusyId(row.id);
     try {
       await api.lockTimesheet(row.id);
       toast.success(`Locked · ${row.workerName} · ${row.workDate}`);
-      load();
+      applyStatusLocal(row, 'locked');
     } catch (err) {
       setError(err.message);
       toast.error(err.message);
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -121,8 +142,6 @@ export function Timesheets() {
                 <th>Worker</th>
                 <th>Site</th>
                 <th>Hours</th>
-                <th>OT</th>
-                <th>Rates</th>
                 <th>Status</th>
                 <th />
               </tr>
@@ -131,26 +150,22 @@ export function Timesheets() {
               {rows.map((row) => (
                 <tr key={row.id}>
                   <td>{row.workDate}</td>
-                  <td><Link to={`/hr/workers/${row.workerId}`}>{row.workerName}</Link></td>
-                  <td>{row.clientName} / {row.siteName}</td>
-                  <td>{row.normalHours}</td>
-                  <td>{row.otHours}</td>
-                  <td>{row.payRate || '—'} / {row.billRate || '—'}</td>
-                  <td>
-                    <span className="pill">{row.status}</span>
-                    {row.warnings?.length ? <div className="hint">{row.warnings.join(' · ')}</div> : null}
-                    {!row.payRate || !row.billRate ? (
-                      <div className="hint">Needs contract rate card before approve.</div>
-                    ) : null}
-                  </td>
+                  <td>{row.workerName}</td>
+                  <td>{row.siteName || '—'}</td>
+                  <td>{row.hours ?? row.totalHours ?? '—'}</td>
+                  <td><span className="pill">{row.status}</span></td>
                   <td className="row-actions">
-                    {canApprove && row.status === 'draft' ? (
-                      <button className="button" type="button" onClick={() => approve(row)}>Approve</button>
+                    <IconButton name="letters" label="Open" to={`/hr/timesheets/${row.id}`} />
+                    {row.status === 'draft' && canApprove ? (
+                      <button className="button button-quiet" type="button" disabled={busyId === row.id} onClick={() => approve(row)}>
+                        {busyId === row.id ? '…' : 'Approve'}
+                      </button>
                     ) : null}
-                    {canLock && row.status === 'approved' ? (
-                      <button className="button" type="button" onClick={() => lock(row)}>Lock</button>
+                    {row.status === 'approved' && canLock ? (
+                      <button className="button button-quiet" type="button" disabled={busyId === row.id} onClick={() => lock(row)}>
+                        {busyId === row.id ? '…' : 'Lock'}
+                      </button>
                     ) : null}
-                    <IconButton to={`/hr/timesheets/${row.id}`} name="edit" label={`Open ${row.workerName}`} />
                   </td>
                 </tr>
               ))}

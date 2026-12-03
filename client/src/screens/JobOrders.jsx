@@ -35,7 +35,8 @@ export function JobOrders() {
   const [clients, setClients] = useState([]);
   const [sites, setSites] = useState([]);
   const [draft, setDraft] = useState({
-    clientId: '', siteId: '', trade: '', headcount: '1', startDate: '', requestRef: '', notes: '',
+    clientId: '', siteId: '', trade: '', headcount: '1', dayCount: '1', clientBillAmount: '',
+    startDate: '', requestRef: '', notes: '',
   });
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -153,10 +154,15 @@ export function JobOrders() {
               clientId: Number(draft.clientId),
               siteId: draft.siteId ? Number(draft.siteId) : null,
               headcount: Number(draft.headcount || 1),
+              dayCount: Number(draft.dayCount || 1),
+              clientBillAmount: draft.clientBillAmount,
               clientRequestRef: draft.requestRef,
             });
             setMessage('Job order saved.');
-            setDraft({ clientId: '', siteId: '', trade: '', headcount: '1', startDate: '', requestRef: '', notes: '' });
+            setDraft({
+              clientId: '', siteId: '', trade: '', headcount: '1', dayCount: '1', clientBillAmount: '',
+              startDate: '', requestRef: '', notes: '',
+            });
             setCreating(false);
             load();
             if (created?.id) navigate(`/hr/job-orders/${created.id}`);
@@ -188,8 +194,26 @@ export function JobOrders() {
               </select>
             </label>
             <label>Trade<input value={draft.trade} onChange={(e) => setDraft({ ...draft, trade: e.target.value })} /></label>
-            <label>Headcount<input type="number" min="1" value={draft.headcount} onChange={(e) => setDraft({ ...draft, headcount: e.target.value })} /></label>
-            <label>Start<input type="date" value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value })} /></label>
+            <label>Workers required / day
+              <input type="number" min="1" required value={draft.headcount} onChange={(e) => setDraft({ ...draft, headcount: e.target.value })} />
+            </label>
+            <label>Number of days
+              <input type="number" min="1" required value={draft.dayCount} onChange={(e) => setDraft({ ...draft, dayCount: e.target.value })} />
+            </label>
+            <label>Start date
+              <input type="date" required value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value })} />
+            </label>
+            <label>Client bill amount (AED)
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                value={draft.clientBillAmount}
+                onChange={(e) => setDraft({ ...draft, clientBillAmount: e.target.value })}
+                placeholder="Total we charge the client"
+              />
+            </label>
             <label>Notes<textarea value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder="Optional request details" /></label>
           </div>
           <div className="form-actions"><button className="button" type="submit">Create order</button></div>
@@ -205,9 +229,12 @@ export function JobOrders() {
                 <th>Client</th>
                 <th>Site</th>
                 <th>Trade</th>
-                <th>Headcount</th>
+                <th>Workers/day</th>
+                <th>Days</th>
+                <th>Bill</th>
                 <th>Start</th>
                 <th>Status</th>
+                <th>Contract</th>
                 <th></th>
               </tr>
             </thead>
@@ -222,10 +249,36 @@ export function JobOrders() {
                   <td>{row.siteName || '—'}</td>
                   <td>{row.trade || 'Any'}</td>
                   <td>{row.headcount}</td>
+                  <td>{row.dayCount || 1}</td>
+                  <td>{row.clientBillAmount || '—'}</td>
                   <td>{row.startDate || '—'}</td>
                   <td><span className={row.status === 'open' ? 'pill pill-warn' : 'pill'}>{row.status}</span></td>
                   <td>
+                    {row.contractId ? (
+                      <Link to={`/hr/contracts/${row.contractId}`}>{row.contractReference || `CTR #${row.contractId}`}</Link>
+                    ) : (
+                      <span className="hint">—</span>
+                    )}
+                  </td>
+                  <td className="row-actions">
                     <Link className="button button-quiet" to={`/hr/job-orders/${row.id}`}>Open</Link>
+                    {!row.contractId && user.caps.contractWrite ? (
+                      <button
+                        className="button button-quiet"
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const created = await api.createJobOrderContract(row.id);
+                            if (created?.id) navigate(`/hr/contracts/${created.id}`);
+                            else load();
+                          } catch (err) {
+                            setError(err.message);
+                          }
+                        }}
+                      >
+                        Make contract
+                      </button>
+                    ) : null}
                   </td>
                 </tr>
               ))}

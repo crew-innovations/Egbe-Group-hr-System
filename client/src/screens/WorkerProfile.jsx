@@ -5,8 +5,10 @@ import { DetailShell, SectionCard } from '../components/DetailShell';
 import { descriptorFromImage } from '../face';
 import { IconButton } from '../icons';
 import { useToast } from '../toast';
+import { OnboardingChecklist } from './OnboardingChecklist';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
+import { WorkerShiftsPanel } from './WorkerShiftsPanel';
 
 function monthNow() {
   const now = new Date();
@@ -26,7 +28,7 @@ const labels = {
   allowFood: 'Food allowance', allowOther: 'Other allowance', paidLeavePerMonth: 'Paid leave days / month',
   iban: 'IBAN', wpsId: 'WPS person ID',
 };
-const sections = ['identity', 'immigration', 'contract', 'pay', 'documents', 'placements'];
+const sections = ['identity', 'immigration', 'contract', 'pay', 'onboarding', 'shifts', 'documents', 'placements'];
 
 function Field({ label, children }) {
   return <label>{label}{children}</label>;
@@ -98,7 +100,8 @@ export function WorkerProfile({ creating = false }) {
   const toast = useToast();
   const [worker, setWorker] = useState(null);
   const [draft, setDraft] = useState({ name: '', relationship: 'own', trade: '', phone: '', nationality: '' });
-  const [section, setSection] = useState('identity');
+  const sectionParam = params.get('section');
+  const [section, setSection] = useState(sections.includes(sectionParam) ? sectionParam : 'identity');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [placement, setPlacement] = useState({ status: 'planned', client: '', site: '', start: '', end: '', clientId: '', siteId: '' });
@@ -107,6 +110,11 @@ export function WorkerProfile({ creating = false }) {
   const [siteOptions, setSiteOptions] = useState([]);
   const [slipDraft, setSlipDraft] = useState(null);
   const [pdfPreview, setPdfPreview] = useState(null);
+  const [saving, setSaving] = useState('');
+
+  useEffect(() => {
+    if (sections.includes(sectionParam)) setSection(sectionParam);
+  }, [sectionParam]);
 
   useEffect(() => {
     if (creating) return;
@@ -144,6 +152,7 @@ export function WorkerProfile({ creating = false }) {
   async function saveSection(name) {
     setError('');
     setMessage('');
+    setSaving(name);
     const body = name === 'identity' ? { name: worker.name, identity: { ...worker.identity } } : { [name]: worker[name] };
     try {
       setWorker(await api.updateWorker(worker.id, body));
@@ -152,6 +161,8 @@ export function WorkerProfile({ creating = false }) {
     } catch (err) {
       setError(err.message);
       toast.error(err.message);
+    } finally {
+      setSaving('');
     }
   }
 
@@ -262,7 +273,7 @@ export function WorkerProfile({ creating = false }) {
       ]}
       moreActions={(
         <>
-          <Link className="button button-quiet" to={`/hr/workers/${worker.id}/onboarding`}>Onboarding</Link>
+          <button className="button button-quiet" type="button" onClick={() => setSection('onboarding')}>Onboarding</button>
           <Link className="button button-quiet" to={`/hr/workers/${worker.id}/account`}>{worker.loginEmail ? 'Account' : 'Create login'}</Link>
           {worker.can.identity ? (
             <IconButton name="trash" tone="danger" label={`Delete ${worker.name}`} onClick={async () => {
@@ -346,7 +357,7 @@ export function WorkerProfile({ creating = false }) {
           <Text label="Experience (years)" value={worker.identity.experience} disabled={!worker.can.identity} onChange={(value) => setIdentity('experience', value)} />
           <Text label="Emergency contact" value={worker.identity.emergencyName} disabled={!worker.can.identity} onChange={(value) => setIdentity('emergencyName', value)} />
           <Text label="Emergency phone" value={worker.identity.emergencyPhone} disabled={!worker.can.identity} onChange={(value) => setIdentity('emergencyPhone', value)} />
-          {worker.can.identity ? <div className="actions"><button className="button" type="button" onClick={() => saveSection('identity')}>Save identity</button></div> : null}
+          {worker.can.identity ? <div className="actions"><button className="button" type="button" disabled={saving === 'identity'} onClick={() => saveSection('identity')}>{saving === 'identity' ? 'Saving…' : 'Save identity'}</button></div> : null}
         </div>
         </SectionCard>
       ) : null}
@@ -356,7 +367,7 @@ export function WorkerProfile({ creating = false }) {
           {['passportNo', 'passportExpiry', 'visaType', 'visaNo', 'visaExpiry', 'eidNo', 'eidExpiry', 'permitNo', 'permitExpiry', 'sponsor', 'medical', 'insuranceExpiry', 'iloe'].map((key) => (
             <Text key={key} label={labels[key] || key} type={key.toLowerCase().includes('expiry') || key === 'medical' ? 'date' : 'text'} value={worker.immigration[key]} disabled={!worker.can.immigration} onChange={(value) => setWorker({ ...worker, immigration: { ...worker.immigration, [key]: value } })} />
           ))}
-          {worker.can.immigration ? <div className="actions"><button className="button" type="button" onClick={() => saveSection('immigration')}>Save immigration</button></div> : null}
+          {worker.can.immigration ? <div className="actions"><button className="button" type="button" disabled={saving === 'immigration'} onClick={() => saveSection('immigration')}>{saving === 'immigration' ? 'Saving…' : 'Save immigration'}</button></div> : null}
         </div>
         </SectionCard>
       ) : null}
@@ -372,7 +383,7 @@ export function WorkerProfile({ creating = false }) {
           {['category', 'hoursWeek', 'mohreContract', 'contractStart', 'contractEnd', 'probationEnd', 'notice', 'division', 'supervisor', 'shift', 'accommodation', 'transport'].map((key) => (
             <Text key={key} label={labels[key] || key} type={key.toLowerCase().includes('start') || key.toLowerCase().includes('end') ? 'date' : 'text'} value={worker.contract[key]} disabled={!worker.can.identity} onChange={(value) => setWorker({ ...worker, contract: { ...worker.contract, [key]: value } })} />
           ))}
-          {worker.can.identity ? <div className="actions"><button className="button" type="button" onClick={() => saveSection('contract')}>Save contract</button></div> : null}
+          {worker.can.identity ? <div className="actions"><button className="button" type="button" disabled={saving === 'contract'} onClick={() => saveSection('contract')}>{saving === 'contract' ? 'Saving…' : 'Save contract'}</button></div> : null}
         </div>
         </SectionCard>
       ) : null}
@@ -437,7 +448,7 @@ export function WorkerProfile({ creating = false }) {
                 ) : null}
               </div>
             ) : null}
-            {worker.can.pay ? <div className="actions"><button className="button" type="button" onClick={() => saveSection('pay')}>Save pay</button></div> : null}
+            {worker.can.pay ? <div className="actions"><button className="button" type="button" disabled={saving === 'pay'} onClick={() => saveSection('pay')}>{saving === 'pay' ? 'Saving…' : 'Save pay'}</button></div> : null}
           </div>
           )}
           {worker.can.pay ? (
@@ -580,6 +591,16 @@ export function WorkerProfile({ creating = false }) {
             onClose={() => setPdfPreview(null)}
           />
         </div>
+        </SectionCard>
+      ) : null}
+      {section === 'onboarding' ? (
+        <SectionCard title="Onboarding checklist" lede="Tick hire steps here on the worker profile. Incomplete docs warn on roster; they do not block assignment by themselves.">
+          <OnboardingChecklist workerId={worker.id} compact />
+        </SectionCard>
+      ) : null}
+      {section === 'shifts' ? (
+        <SectionCard title="Shifts" lede="Assigned shifts for this worker. Pending means the worker still needs to accept or reject.">
+          <WorkerShiftsPanel workerId={worker.id} />
         </SectionCard>
       ) : null}
       {section === 'documents' ? (

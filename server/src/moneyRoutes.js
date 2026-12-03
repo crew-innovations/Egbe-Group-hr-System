@@ -12,6 +12,7 @@ import { buildInvoicePdf, buildPayslipPdf, sendPdf } from './pdfDocs.js';
 import {
   getSettings, saveSettings, companyFromSettings, money, moneyText, monthBounds, inclusiveDays,
 } from './settings.js';
+import { addDays } from './rules.js';
 
 const ALLOWANCE_KINDS = {
   housing: { amountKey: 'allowHousing', enabledKey: 'allowHousingEnabled', label: 'Housing allowance' },
@@ -43,11 +44,17 @@ export function registerMoneyRoutes(app, ctx) {
     return out;
   }
 
+  function workerRelationship(row) {
+    const raw = row.relationship || row.worker_relationship || row.identity?.relationship || '';
+    return String(raw).toLowerCase() === 'supplied' ? 'supplied' : 'own';
+  }
+
   function publicAllowanceClaim(row) {
     return {
       id: row.id,
       workerId: row.worker_id,
       workerName: row.worker_name || '',
+      relationship: workerRelationship(row),
       kind: row.kind,
       kindLabel: ALLOWANCE_KINDS[row.kind]?.label || row.kind,
       period: row.period,
@@ -68,6 +75,7 @@ export function registerMoneyRoutes(app, ctx) {
       id: row.id,
       workerId: row.worker_id,
       workerName: row.worker_name || '',
+      relationship: workerRelationship(row),
       kind: row.kind === 'loan' ? 'loan' : 'advance',
       amount: row.amount,
       earnedBasis: row.earned_basis,
@@ -135,6 +143,7 @@ export function registerMoneyRoutes(app, ctx) {
       id: row.id,
       workerId: row.worker_id,
       workerName: row.worker_name || '',
+      relationship: workerRelationship(row),
       siteId: row.site_id,
       clientId: row.client_id,
       amount: row.amount,
@@ -287,21 +296,35 @@ export function registerMoneyRoutes(app, ctx) {
   }
 
   async function backfillClientLedger(clientId) {
-    const existing = await query(
-      `SELECT COUNT(*)::int AS count FROM ledger_entries WHERE party_type = 'client' AND party_id = $1`,
-      [clientId],
-    );
-    if (existing.rows[0].count > 0) return;
     const invoices = await query(
       `SELECT * FROM invoices WHERE client_id = $1 AND status = 'final' ORDER BY id`,
       [clientId],
     );
     for (const inv of invoices.rows) {
-      await postLedgerEntry({
-        partyType: 'client', partyId: clientId, kind: 'invoice', direction: 'debit',
-        amount: inv.total, refType: 'invoice', refId: inv.id,
-        note: `Invoice ${inv.number}`, entryDate: inv.issued_at || inv.created_at, upsert: true,
-      });
+      const joLines = await query(
+        `SELECT * FROM invoice_lines
+         WHERE invoice_id = $1 AND COALESCE(job_order_id, 0) > 0
+         ORDER BY id`,
+        [inv.id],
+      );
+      if (joLines.rowCount) {
+        // Prefer per–job-order debit lines; drop a rolled-up invoice debit if present.
+        await removeLedgerRef('client', clientId, 'invoice', 'invoice', inv.id);
+        for (const line of joLines.rows) {
+          await postLedgerEntry({
+            partyType: 'client', partyId: clientId, kind: 'job_order_bill', direction: 'debit',
+            amount: line.amount, refType: 'job_order', refId: line.job_order_id,
+            note: line.description || `Job order bill · ${inv.number}`,
+            entryDate: inv.issued_at || inv.created_at, upsert: true,
+          });
+        }
+      } else {
+        await postLedgerEntry({
+          partyType: 'client', partyId: clientId, kind: 'invoice', direction: 'debit',
+          amount: inv.total, refType: 'invoice', refId: inv.id,
+          note: `Invoice ${inv.number}`, entryDate: inv.issued_at || inv.created_at, upsert: true,
+        });
+      }
       const payments = await query(
         `SELECT * FROM invoice_payments WHERE invoice_id = $1 ORDER BY id`,
         [inv.id],
@@ -316,17 +339,21 @@ export function registerMoneyRoutes(app, ctx) {
     }
   }
 
-  async function buildWorkerLedger(workerId) {
+  async function buildWorkerLedger(workerId, periodIn) {
     await backfillWorkerLedger(workerId);
-    const period = new Date().toISOString().slice(0, 7);
+    const period = String(periodIn || '').trim() || new Date().toISOString().slice(0, 7);
     const worker = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
     if (worker.rowCount) {
-      await ensureProfileAccrual(mapWorker(worker.rows[0]), period);
+      const mapped = mapWorker(worker.rows[0]);
+      // Monthly salary from profile posts once per month when basic is set (own or supplied).
+      if (money(mapped.pay?.basic) > 0) {
+        await ensureProfileAccrual(mapped, period);
+      }
     }
     const ledger = await readPartyLedger('worker', workerId);
     const pendingAdv = await query(
       `SELECT COALESCE(SUM(CAST(amount AS numeric)),0)::float AS total FROM advances
-       WHERE worker_id = $1 AND status IN ('requested','supervisor_ok','hr_ok')`,
+       WHERE worker_id = $1 AND status IN ('requested','supervisor_ok','hr_ok','recovering','finance_paid')`,
       [workerId],
     );
     ledger.summary.pending = moneyText(pendingAdv.rows[0].total || 0);
@@ -442,8 +469,9 @@ export function registerMoneyRoutes(app, ctx) {
     }
     const found = await query('SELECT id, name FROM workers WHERE id = $1', [req.params.id]);
     if (!found.rowCount) throw new HttpError(404, 'That worker was not found.');
-    const ledger = await buildWorkerLedger(found.rows[0].id);
-    res.json({ workerId: found.rows[0].id, workerName: found.rows[0].name, partyType: 'worker', ...ledger });
+    const period = String(req.query.period || '').trim() || new Date().toISOString().slice(0, 7);
+    const ledger = await buildWorkerLedger(found.rows[0].id, period);
+    res.json({ workerId: found.rows[0].id, workerName: found.rows[0].name, partyType: 'worker', period, ...ledger });
   });
 
   app.get('/api/clients/:id/ledger', async (req, res) => {
@@ -460,6 +488,84 @@ export function registerMoneyRoutes(app, ctx) {
       partyType: 'client',
       ...ledger,
     });
+  });
+
+  app.get('/api/finance/workers', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot open finance.');
+    }
+    const relationship = String(req.query.relationship || 'own').toLowerCase() === 'supplied' ? 'supplied' : 'own';
+    const period = String(req.query.period || '').trim() || new Date().toISOString().slice(0, 7);
+    const workers = await visibleWorkerRows(req.user, { light: true, withSteps: false });
+    const rows = [];
+    for (const worker of workers) {
+      const rel = String(worker.identity?.relationship || '').toLowerCase() === 'supplied' ? 'supplied' : 'own';
+      if (rel !== relationship) continue;
+      if (relationship === 'own' && money(worker.pay?.basic) > 0) {
+        await ensureProfileAccrual(worker, period, req.user.id);
+      }
+      const ledger = await readPartyLedger('worker', worker.id);
+      const pendingAdv = await query(
+        `SELECT COALESCE(SUM(CAST(amount AS numeric)),0)::float AS total,
+                COUNT(*)::int AS count
+         FROM advances
+         WHERE worker_id = $1 AND status IN ('requested','supervisor_ok','hr_ok','recovering','finance_paid')`,
+        [worker.id],
+      );
+      rows.push({
+        id: worker.id,
+        name: worker.name,
+        relationship: rel,
+        trade: worker.identity?.trade || '',
+        basic: money(worker.pay?.basic) > 0 ? moneyText(worker.pay.basic) : '',
+        balance: ledger.summary.balance,
+        credits: ledger.summary.credits,
+        debits: ledger.summary.debits,
+        advancesOpen: moneyText(pendingAdv.rows[0].total || 0),
+        advancesCount: pendingAdv.rows[0].count || 0,
+      });
+    }
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+    res.json({ relationship, period, workers: rows });
+  });
+
+  app.get('/api/finance/clients', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot open client finance.');
+    }
+    const clients = await query(`SELECT id, legal_name, status FROM clients ORDER BY legal_name`);
+    const invoices = await query(
+      `SELECT id, client_id, number, status, total, paid_total
+       FROM invoices WHERE status = 'final' ORDER BY id DESC`,
+    );
+    const byClient = new Map();
+    for (const inv of invoices.rows) {
+      const balance = money(inv.total) - money(inv.paid_total);
+      const bag = byClient.get(inv.client_id) || { openAr: 0, openInvoices: 0 };
+      if (balance > 0.001) {
+        bag.openAr += balance;
+        bag.openInvoices += 1;
+      }
+      byClient.set(inv.client_id, bag);
+    }
+    const rows = [];
+    for (const client of clients.rows) {
+      const ledger = await buildClientLedger(client.id);
+      const bag = byClient.get(client.id) || { openAr: 0, openInvoices: 0 };
+      rows.push({
+        id: client.id,
+        name: client.legal_name,
+        status: client.status || '',
+        balance: ledger.summary.balance,
+        openAr: moneyText(bag.openAr),
+        openInvoices: bag.openInvoices,
+        credits: ledger.summary.credits,
+        debits: ledger.summary.debits,
+      });
+    }
+    res.json({ clients: rows });
   });
 
   app.get('/api/me/ledger', async (req, res) => {
@@ -535,7 +641,8 @@ export function registerMoneyRoutes(app, ctx) {
       throw new HttpError(403, 'You cannot manage advances.');
     }
     const result = await query(
-      `SELECT a.*, w.name AS worker_name FROM advances a
+      `SELECT a.*, w.name AS worker_name, COALESCE(w.identity->>'relationship', 'own') AS relationship
+       FROM advances a
        JOIN workers w ON w.id = a.worker_id ORDER BY a.created_at DESC, a.id DESC`,
     );
     res.json({ advances: result.rows.map(publicAdvance) });
@@ -551,9 +658,6 @@ export function registerMoneyRoutes(app, ctx) {
     const found = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
     if (!found.rowCount) throw new HttpError(404, 'That worker was not found.');
     const worker = mapWorker(found.rows[0]);
-    if (isSuppliedWorker(worker)) {
-      throw new HttpError(400, 'Use Supplied period pay for supplied workers. Advances are for own staff.');
-    }
     const amount = money(req.body.amount);
     if (amount <= 0) throw new HttpError(400, 'Enter an amount.');
     const kind = req.body.kind === 'loan' ? 'loan' : 'advance';
@@ -604,23 +708,13 @@ export function registerMoneyRoutes(app, ctx) {
 
   app.post('/api/me/advances', async (req, res) => {
     const worker = await ownWorker(req.user);
-    if (isSuppliedWorker(worker)) {
-      throw new HttpError(400, 'Advances are for own employees. Contact HR about shift pay.');
-    }
     const amount = money(req.body.amount);
     if (amount <= 0) throw new HttpError(400, 'Enter an amount.');
     const kind = req.body.kind === 'loan' ? 'loan' : 'advance';
-    const settings = await getSettings();
     const earned = await earnedApproved(worker.id);
     const wage = money(worker.pay?.basic) || earned;
-    const cap = wage * (Number(settings.deductionCapPercent || 50) / 100);
-    if (kind === 'advance' && amount > earned + 0.001 && earned > 0) {
-      throw new HttpError(400, 'Advance cannot exceed approved earned wages.');
-    }
-    if (amount > cap + 0.001 && wage > 0) {
-      throw new HttpError(400, `${kind === 'loan' ? 'Loan' : 'Advance'} cannot exceed ${settings.deductionCapPercent}% of wage.`);
-    }
     const note = String(req.body.note || '').trim() || (kind === 'loan' ? 'Loan request' : 'Advance request');
+    const relationship = isSuppliedWorker(worker) ? 'supplied' : 'own';
     const created = await query(
       `INSERT INTO advances (worker_id, amount, earned_basis, note, requested_by, kind)
        VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
@@ -628,11 +722,15 @@ export function registerMoneyRoutes(app, ctx) {
     );
     await notifyOfficeCap('requestManage', {
       title: kind === 'loan' ? 'Loan requested' : 'Advance requested',
-      body: `${worker.name} requested AED ${moneyText(amount)} (${kind}).`,
-      link: '/hr/money?tab=advances',
+      body: `${worker.name} (${relationship}) requested AED ${moneyText(amount)} (${kind}).`,
+      link: `/hr/finance?tab=${relationship}&queue=advances`,
       kind: 'advance',
     });
-    res.status(201).json(publicAdvance({ ...created.rows[0], worker_name: worker.name }));
+    res.status(201).json(publicAdvance({
+      ...created.rows[0],
+      worker_name: worker.name,
+      relationship,
+    }));
   });
 
   app.get('/api/me/advances', async (req, res) => {
@@ -816,7 +914,8 @@ export function registerMoneyRoutes(app, ctx) {
       throw new HttpError(403, 'You cannot manage expenses.');
     }
     const result = await query(
-      `SELECT e.*, w.name AS worker_name FROM expense_claims e
+      `SELECT e.*, w.name AS worker_name, COALESCE(w.identity->>'relationship', 'own') AS relationship
+       FROM expense_claims e
        JOIN workers w ON w.id = e.worker_id ORDER BY e.created_at DESC`,
     );
     res.json({ expenses: result.rows.map(publicExpense) });
@@ -844,13 +943,18 @@ export function registerMoneyRoutes(app, ctx) {
         req.user.id,
       ],
     );
+    const relationship = isSuppliedWorker(worker) ? 'supplied' : 'own';
     await notifyOfficeCap('requestManage', {
       title: 'Expense claim',
-      body: `${worker.name} claimed AED ${moneyText(amount)}.`,
-      link: '/hr/money?tab=expenses',
+      body: `${worker.name} (${relationship}) claimed AED ${moneyText(amount)}.`,
+      link: `/hr/finance?tab=${relationship}&queue=expenses`,
       kind: 'expense',
     });
-    res.status(201).json(publicExpense({ ...created.rows[0], worker_name: worker.name }));
+    res.status(201).json(publicExpense({
+      ...created.rows[0],
+      worker_name: worker.name,
+      relationship,
+    }));
   });
 
   app.get('/api/expenses/:id/receipt', async (req, res) => {
@@ -931,13 +1035,15 @@ export function registerMoneyRoutes(app, ctx) {
     const status = String(req.query.status || '').trim();
     const result = status
       ? await query(
-        `SELECT c.*, w.name AS worker_name FROM allowance_claims c
+        `SELECT c.*, w.name AS worker_name, COALESCE(w.identity->>'relationship', 'own') AS relationship
+         FROM allowance_claims c
          JOIN workers w ON w.id = c.worker_id WHERE c.status = $1
          ORDER BY c.created_at DESC, c.id DESC`,
         [status],
       )
       : await query(
-        `SELECT c.*, w.name AS worker_name FROM allowance_claims c
+        `SELECT c.*, w.name AS worker_name, COALESCE(w.identity->>'relationship', 'own') AS relationship
+         FROM allowance_claims c
          JOIN workers w ON w.id = c.worker_id ORDER BY c.created_at DESC, c.id DESC`,
       );
     res.json({ claims: result.rows.map(publicAllowanceClaim) });
@@ -1008,7 +1114,7 @@ export function registerMoneyRoutes(app, ctx) {
     await notifyOfficeCap('requestManage', {
       title: 'Allowance claim',
       body: `${worker.name} claimed ${meta.label} AED ${moneyText(amount)} for ${period}.`,
-      link: '/hr/money?tab=allowances',
+      link: '/hr/finance?tab=own&queue=allowances',
       kind: 'allowance',
     });
     res.status(201).json(publicAllowanceClaim({ ...created.rows[0], worker_name: worker.name }));
@@ -1400,8 +1506,9 @@ export function registerMoneyRoutes(app, ctx) {
           [shiftId, moneyText(amount / Math.max(1, line.shiftCount)), `Supplied ${mode} batch #${batchId}`],
         );
       }
+      // Debit settles prior shift_pay credits (company paid the worker).
       await postLedgerEntry({
-        partyType: 'worker', partyId: line.workerId, kind: 'shift_payment', direction: 'credit',
+        partyType: 'worker', partyId: line.workerId, kind: 'shift_payment', direction: 'debit',
         amount, refType: 'supplied_pay_batch', refId: `${batchId}:${line.workerId}`,
         period: preview.periodKey, note: `Supplied ${mode} pay ${preview.periodKey}`,
         createdBy: req.user.id, upsert: true,
@@ -1554,24 +1661,15 @@ export function registerMoneyRoutes(app, ctx) {
       hr_checked: { from: ['draft'], field: 'hr_by', status: 'hr_checked' },
       finance_approved: { from: ['hr_checked'], field: 'finance_by', status: 'finance_approved' },
       director_approved: { from: ['finance_approved'], field: 'director_by', status: 'director_approved' },
-      locked: { from: ['director_approved', 'finance_approved'], field: 'locked_by', status: 'locked' },
+      locked: { from: ['director_approved', 'finance_approved', 'hr_checked', 'draft'], field: 'locked_by', status: 'locked' },
+      approve: { from: ['draft', 'hr_checked', 'finance_approved', 'director_approved'], field: 'locked_by', status: 'locked' },
       paid: { from: ['locked'], field: null, status: 'paid' },
     };
+    const effectiveStep = step === 'approve' ? 'locked' : step;
     const rule = map[step];
     if (!rule || !rule.from.includes(run.status)) throw new HttpError(400, 'That approval step is not allowed.');
-    if (step === 'locked' || step === 'finance_approved' || step === 'director_approved') {
-      if (run.preparer_id === req.user.id && step !== 'hr_checked') {
-        throw new HttpError(403, 'A second person must approve this pay run.');
-      }
-    }
-    if (step === 'locked') {
-      const bad = await query(
-        `SELECT COUNT(*)::int AS count FROM payroll_run_lines WHERE run_id = $1 AND wps_ok = false`,
-        [run.id],
-      );
-      if (bad.rows[0].count) throw new HttpError(400, 'Cannot lock: workers are missing WPS ID or bank route.');
-    }
-    if (step === 'locked') {
+    // WPS ID / bank route is checked when downloading WPS — slips can still generate/lock without them.
+    if (effectiveStep === 'locked') {
       const lines = await query(
         `SELECT l.*, w.name, w.pay FROM payroll_run_lines l JOIN workers w ON w.id = l.worker_id WHERE l.run_id = $1`,
         [run.id],
@@ -1665,6 +1763,18 @@ export function registerMoneyRoutes(app, ctx) {
          ))`,
         [run.id, run.period],
       );
+      const paidLines = await query(
+        `SELECT worker_id, net FROM payroll_run_lines WHERE run_id = $1`,
+        [run.id],
+      );
+      for (const line of paidLines.rows) {
+        if (money(line.net) <= 0) continue;
+        await postLedgerEntry({
+          partyType: 'worker', partyId: line.worker_id, kind: 'salary_payment', direction: 'debit',
+          amount: line.net, refType: 'salary_payment', refId: `${line.worker_id}:${run.period}`,
+          period: run.period, note: `Salary paid · ${run.period}`, createdBy: req.user.id, upsert: true,
+        });
+      }
       await writeAudit({
         actorId: req.user.id,
         action: 'payroll.mark_paid',
@@ -1672,6 +1782,18 @@ export function registerMoneyRoutes(app, ctx) {
         entityId: run.id,
         after: { period: run.period, status: 'paid' },
       });
+    } else if (step === 'approve' || effectiveStep === 'locked') {
+      await query(
+        `UPDATE payroll_runs
+         SET status='locked',
+             hr_by = COALESCE(hr_by, $2),
+             finance_by = COALESCE(finance_by, $2),
+             director_by = COALESCE(director_by, $2),
+             locked_by = $2,
+             wps_on_time = COALESCE(wps_on_time, true)
+         WHERE id = $1`,
+        [run.id, req.user.id],
+      );
     } else {
       await query(
         `UPDATE payroll_runs SET status=$2, ${rule.field}=$3, wps_on_time=COALESCE(wps_on_time, true) WHERE id=$1`,
@@ -1746,13 +1868,7 @@ export function registerMoneyRoutes(app, ctx) {
     res.send(rows.join('\n'));
   });
 
-  // Keep simple issue as alias into a draft run publish for one worker
-  app.post('/api/payroll/issue-one', async (req, res) => {
-    requirePortal(req.user);
-    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot issue payslips.');
-    const workerId = Number(req.body.workerId);
-    const period = monthBounds(req.body.period || req.body.month).month;
-    if (!workerId) throw new HttpError(400, 'Choose a worker.');
+  async function issueWorkerPayslip(workerId, period, createdBy, { markPaid = false } = {}) {
     const built = await buildRunLines(period);
     const line = built.lines.find((item) => item.workerId === workerId);
     if (!line) throw new HttpError(400, 'No payables for that worker in this period.');
@@ -1768,40 +1884,121 @@ export function registerMoneyRoutes(app, ctx) {
       { label: 'Other deductions', amount: moneyText(-money(line.otherDeductions)) },
       { label: 'Unpaid leave deduction', amount: moneyText(-money(line.unpaidDeduction)) },
     ];
+    const status = markPaid ? 'paid' : 'issued';
     const saved = await query(
       `INSERT INTO payslips (
          worker_id, period, basic, allow_housing, allow_transport, allow_food, allow_other,
          overtime_pay, unpaid_deduction, advance_recovery, other_deductions, gross, net, lines, status, issued_by, issued_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,'issued',$15,now())
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,now())
        ON CONFLICT (worker_id, period) DO UPDATE SET
          basic = EXCLUDED.basic, allow_housing = EXCLUDED.allow_housing, allow_transport = EXCLUDED.allow_transport,
          allow_food = EXCLUDED.allow_food, allow_other = EXCLUDED.allow_other, overtime_pay = EXCLUDED.overtime_pay,
          unpaid_deduction = EXCLUDED.unpaid_deduction, advance_recovery = EXCLUDED.advance_recovery,
          other_deductions = EXCLUDED.other_deductions, gross = EXCLUDED.gross, net = EXCLUDED.net,
-         lines = EXCLUDED.lines, status = 'issued', issued_by = EXCLUDED.issued_by, issued_at = now()
+         lines = EXCLUDED.lines, status = EXCLUDED.status, issued_by = EXCLUDED.issued_by, issued_at = now()
        RETURNING *`,
       [
         workerId, period, line.basic, line.allowHousing, line.allowTransport, line.allowFood, line.allowOther,
         line.overtimePay, line.unpaidDeduction, line.advanceRecovery, line.otherDeductions, line.gross, line.net,
-        JSON.stringify(slipLines), req.user.id,
+        JSON.stringify(slipLines), status, createdBy,
       ],
     );
+    const slipId = saved.rows[0].id;
+    const workerRow = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
+    if (workerRow.rowCount) {
+      await ensureProfileAccrual(mapWorker(workerRow.rows[0]), period, createdBy);
+    }
+    if (money(line.net) > 0) {
+      await postLedgerEntry({
+        partyType: 'worker', partyId: workerId, kind: 'payslip', direction: 'credit',
+        amount: line.net, refType: 'payslip', refId: slipId, period,
+        note: `Payslip net · ${period}`, createdBy, upsert: true,
+      });
+    }
+    if (money(line.advanceRecovery) > 0) {
+      await postLedgerEntry({
+        partyType: 'worker', partyId: workerId, kind: 'payslip_recovery', direction: 'debit',
+        amount: line.advanceRecovery, refType: 'payslip_recovery', refId: slipId, period,
+        note: `Payslip recovery · ${period}`, createdBy, upsert: true,
+      });
+    }
+    if (markPaid && money(line.net) > 0) {
+      await postLedgerEntry({
+        partyType: 'worker', partyId: workerId, kind: 'salary_payment', direction: 'debit',
+        amount: line.net, refType: 'salary_payment', refId: `${workerId}:${period}`, period,
+        note: `Salary paid · ${period}`, createdBy, upsert: true,
+      });
+    }
     await notifyWorkerUsers(workerId, {
-      title: 'Pay receipt ready',
-      body: `Your ${period} pay receipt is available. Net ${line.net} AED.`,
+      title: markPaid ? 'Salary paid' : 'Pay receipt ready',
+      body: markPaid
+        ? `Your ${period} salary of AED ${line.net} was marked paid.`
+        : `Your ${period} pay receipt is available. Net ${line.net} AED.`,
       link: '/me/pay',
       kind: 'pay',
     });
-    res.status(201).json({
-      id: saved.rows[0].id,
+    return {
+      id: slipId,
       workerId,
       period,
       net: saved.rows[0].net,
       currency: 'AED',
       lines: slipLines,
-      status: 'issued',
+      status: saved.rows[0].status,
       issuedAt: saved.rows[0].issued_at,
+      markedPaid: markPaid,
+    };
+  }
+
+  // Keep simple issue as alias into a draft run publish for one worker
+  app.post('/api/payroll/issue-one', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot issue payslips.');
+    const workerId = Number(req.body.workerId);
+    const period = monthBounds(req.body.period || req.body.month).month;
+    if (!workerId) throw new HttpError(400, 'Choose a worker.');
+    const slip = await issueWorkerPayslip(workerId, period, req.user.id, {
+      markPaid: Boolean(req.body.markPaid),
     });
+    res.status(201).json(slip);
+  });
+
+  app.post('/api/payroll/mark-paid', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot mark salary paid.');
+    const workerId = Number(req.body.workerId);
+    const period = monthBounds(req.body.period || req.body.month).month;
+    const entryId = req.body.entryId ? Number(req.body.entryId) : null;
+    if (!workerId) throw new HttpError(400, 'Choose a worker.');
+
+    if (entryId) {
+      const entry = await query(
+        `SELECT * FROM ledger_entries WHERE id = $1 AND party_type = 'worker' AND party_id = $2`,
+        [entryId, workerId],
+      );
+      if (!entry.rowCount) throw new HttpError(404, 'That ledger line was not found.');
+      const row = entry.rows[0];
+      if (row.kind === 'shift_pay') {
+        const shift = await query(`SELECT * FROM roster_shifts WHERE id = $1 AND worker_id = $2`, [row.ref_id, workerId]);
+        if (!shift.rowCount) throw new HttpError(404, 'That shift was not found.');
+        const amount = money(row.amount);
+        await query(
+          `UPDATE roster_shifts SET paid_amount = $2, paid_at = now(), pay_note = $3 WHERE id = $1`,
+          [shift.rows[0].id, moneyText(amount), `Marked paid from ledger`],
+        );
+        await postLedgerEntry({
+          partyType: 'worker', partyId: workerId, kind: 'shift_payment', direction: 'debit',
+          amount, refType: 'roster_shift_pay', refId: shift.rows[0].id,
+          note: `Shift payment ${shift.rows[0].work_date}`, createdBy: req.user.id, upsert: true,
+        });
+        const ledger = await buildWorkerLedger(workerId, period);
+        return res.json({ ok: true, kind: 'shift', ledger });
+      }
+    }
+
+    const slip = await issueWorkerPayslip(workerId, period, req.user.id, { markPaid: true });
+    const ledger = await buildWorkerLedger(workerId, period);
+    res.json({ ok: true, kind: 'salary', slip, ledger });
   });
 
   // --- Invoices ---
@@ -2800,36 +2997,68 @@ export function registerMoneyRoutes(app, ctx) {
   });
 
   // --- Job orders ---
+  async function nextJoContractReference() {
+    const year = new Date().getFullYear();
+    const prefix = `CTR-${year}-`;
+    const found = await query(
+      `SELECT reference FROM contracts WHERE reference LIKE $1 ORDER BY reference DESC LIMIT 1`,
+      [`${prefix}%`],
+    );
+    let seq = 1;
+    if (found.rowCount) {
+      const tail = String(found.rows[0].reference || '').slice(prefix.length);
+      const n = Number(tail);
+      if (Number.isFinite(n)) seq = n + 1;
+    }
+    return `${prefix}${String(seq).padStart(4, '0')}`;
+  }
+
   function publicJobOrder(row) {
+    const dayCount = Math.max(1, Number(row.day_count || 1));
+    const startDate = row.start_date || '';
+    const endDate = startDate ? addDays(startDate, dayCount - 1) : '';
     return {
       id: row.id,
       ref: `JO-${String(row.id).padStart(5, '0')}`,
       clientId: row.client_id,
       clientName: row.client_name || '',
       contractId: row.contract_id,
+      contractReference: row.contract_reference || '',
+      contractStatus: row.contract_status || '',
       siteId: row.site_id,
       siteName: row.site_name || '',
       trade: row.trade,
       headcount: row.headcount,
-      startDate: row.start_date,
+      dayCount,
+      clientBillAmount: row.client_bill_amount || '',
+      billingStatus: row.billing_status || 'unbilled',
+      startDate,
+      endDate,
       status: row.status,
       requestRef: row.request_ref,
       clientRequestRef: row.client_request_ref || row.request_ref || '',
       notes: row.notes || '',
+      workersSupplied: Number(row.workers_supplied || 0),
       createdAt: row.created_at,
     };
   }
 
-  app.get('/api/job-orders', async (req, res) => {
-    requirePortal(req.user);
-    if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open job orders.');
-    const result = await query(
-      `SELECT j.*, c.legal_name AS client_name, s.name AS site_name
+  const JOB_ORDER_LIST_SQL = `SELECT j.*, c.legal_name AS client_name, s.name AS site_name,
+         ct.reference AS contract_reference, ct.status AS contract_status,
+         (SELECT COUNT(DISTINCT rs.worker_id)::int FROM roster_shifts rs
+          WHERE rs.job_order_id = j.id AND rs.worker_id IS NOT NULL) AS workers_supplied
        FROM job_orders j
        JOIN clients c ON c.id = j.client_id
        LEFT JOIN sites s ON s.id = j.site_id
-       ORDER BY j.created_at DESC`,
-    );
+       LEFT JOIN contracts ct ON ct.id = j.contract_id`;
+
+  app.get('/api/job-orders', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open job orders.');
+    const clientId = req.query.clientId ? Number(req.query.clientId) : null;
+    const result = clientId
+      ? await query(`${JOB_ORDER_LIST_SQL} WHERE j.client_id = $1 ORDER BY j.created_at DESC`, [clientId])
+      : await query(`${JOB_ORDER_LIST_SQL} ORDER BY j.created_at DESC`);
     res.json({ orders: result.rows.map(publicJobOrder) });
   });
 
@@ -2837,10 +3066,12 @@ export function registerMoneyRoutes(app, ctx) {
     requirePortal(req.user);
     if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open job orders.');
     const found = await query(
-      `SELECT j.*, c.legal_name AS client_name, s.name AS site_name
+      `SELECT j.*, c.legal_name AS client_name, s.name AS site_name,
+              ct.reference AS contract_reference, ct.status AS contract_status
        FROM job_orders j
        JOIN clients c ON c.id = j.client_id
        LEFT JOIN sites s ON s.id = j.site_id
+       LEFT JOIN contracts ct ON ct.id = j.contract_id
        WHERE j.id = $1`,
       [req.params.id],
     );
@@ -2856,16 +3087,22 @@ export function registerMoneyRoutes(app, ctx) {
         [order.site_id],
       )
       : { rows: [] };
+    const dayCount = Math.max(1, Number(order.day_count || 1));
+    const endDate = order.start_date ? addDays(order.start_date, dayCount - 1) : '';
     const shifts = order.site_id && order.start_date
       ? await query(
-        `SELECT rs.id, rs.work_date, rs.start_time, rs.end_time, rs.worker_id, w.name AS worker_name
+        `SELECT rs.id, rs.work_date, rs.start_time, rs.end_time, rs.worker_id, rs.pay_amount,
+                rs.assignment_status, rs.job_order_id, w.name AS worker_name
          FROM roster_shifts rs
          LEFT JOIN workers w ON w.id = rs.worker_id
-         WHERE rs.site_id = $1 AND rs.work_date = $2
-         ORDER BY rs.start_time`,
-        [order.site_id, order.start_date],
+         WHERE rs.job_order_id = $1
+            OR (rs.job_order_id IS NULL AND rs.site_id = $2 AND rs.work_date >= $3 AND rs.work_date <= $4
+                AND rs.notes ILIKE $5)
+         ORDER BY rs.work_date, rs.start_time, rs.id`,
+        [order.id, order.site_id, order.start_date, endDate || order.start_date, `%Job order #${order.id}%`],
       )
       : { rows: [] };
+    const workers = await visibleWorkerRows(req.user, { light: true, withSteps: false });
     res.json({
       order: publicJobOrder(order),
       crew: crew.rows.map((row) => ({
@@ -2874,6 +3111,12 @@ export function registerMoneyRoutes(app, ctx) {
         trade: row.identity?.trade || '',
         status: row.placement_status,
       })),
+      workers: workers.map((row) => ({
+        id: row.id,
+        name: row.name,
+        trade: row.identity?.trade || '',
+        relationship: String(row.identity?.relationship || 'own').toLowerCase() === 'supplied' ? 'supplied' : 'own',
+      })),
       shifts: shifts.rows.map((row) => ({
         id: row.id,
         workDate: row.work_date,
@@ -2881,6 +3124,9 @@ export function registerMoneyRoutes(app, ctx) {
         endTime: row.end_time,
         workerId: row.worker_id,
         workerName: row.worker_name || '',
+        payAmount: row.pay_amount || '',
+        assignmentStatus: row.assignment_status || (row.worker_id ? 'accepted' : 'open'),
+        jobOrderId: row.job_order_id || order.id,
       })),
     });
   });
@@ -2908,7 +3154,8 @@ export function registerMoneyRoutes(app, ctx) {
     const updated = await query(
       `UPDATE job_orders SET
          trade = $2, headcount = $3, start_date = $4, site_id = $5, notes = $6, status = $7,
-         client_request_ref = $8, request_ref = $8
+         client_request_ref = $8, request_ref = $8, day_count = $9, client_bill_amount = $10,
+         billing_status = $11
        WHERE id = $1
        RETURNING *`,
       [
@@ -2922,6 +3169,14 @@ export function registerMoneyRoutes(app, ctx) {
         req.body.clientRequestRef !== undefined || req.body.requestRef !== undefined
           ? String(req.body.clientRequestRef || req.body.requestRef || '').trim()
           : (row.client_request_ref || row.request_ref || ''),
+        req.body.dayCount !== undefined ? Math.max(1, Number(req.body.dayCount || 1)) : Math.max(1, Number(row.day_count || 1)),
+        req.body.clientBillAmount !== undefined
+          ? moneyText(req.body.clientBillAmount || 0)
+          : (row.client_bill_amount || ''),
+        req.body.billingStatus !== undefined
+          && ['unbilled', 'billed'].includes(String(req.body.billingStatus))
+          ? String(req.body.billingStatus)
+          : (row.billing_status || 'unbilled'),
       ],
     );
     const joined = await query(
@@ -2935,6 +3190,90 @@ export function registerMoneyRoutes(app, ctx) {
     res.json({ order: publicJobOrder(joined.rows[0]) });
   });
 
+  app.post('/api/job-orders/:id/contract', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.contractWrite) throw new HttpError(403, 'You cannot create a contract.');
+    const found = await query(
+      `SELECT j.*, c.legal_name AS client_name, c.compliance_status, c.owner_name,
+              s.name AS site_name, ct.reference AS contract_reference, ct.status AS contract_status
+       FROM job_orders j
+       JOIN clients c ON c.id = j.client_id
+       LEFT JOIN sites s ON s.id = j.site_id
+       LEFT JOIN contracts ct ON ct.id = j.contract_id
+       WHERE j.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That job order was not found.');
+    const order = found.rows[0];
+    if (order.contract_id) {
+      return res.json({
+        id: order.contract_id,
+        reference: order.contract_reference || '',
+        status: order.contract_status || 'draft',
+        alreadyLinked: true,
+        jobOrderId: order.id,
+      });
+    }
+
+    const dayCount = Math.max(1, Number(order.day_count || 1));
+    const startDate = String(order.start_date || '').trim();
+    const endDate = startDate ? addDays(startDate, dayCount - 1) : '';
+    const reference = String(req.body.reference || '').trim() || await nextJoContractReference();
+    const noteParts = [
+      `From ${`JO-${String(order.id).padStart(5, '0')}`}`,
+      order.trade ? `Trade: ${order.trade}` : '',
+      order.site_name ? `Site: ${order.site_name}` : '',
+      order.client_bill_amount ? `Agreed bill: AED ${order.client_bill_amount}` : '',
+    ].filter(Boolean);
+    const created = await query(
+      `INSERT INTO contracts (
+         client_id, type, start_date, end_date, timesheet_approval, reference, status, headcount, duration_days,
+         primary_site_id, work_location_note, monthly_value, currency, payment_terms_override,
+         client_signatory, egbe_signatory, renewal_notice_days
+       ) VALUES ($1,'project',$2,$3,false,$4,'draft',$5,$6,$7,$8,$9,'AED','',$10,'',90)
+       RETURNING *`,
+      [
+        order.client_id,
+        startDate,
+        endDate,
+        reference,
+        Math.max(1, Number(order.headcount || 1)),
+        dayCount,
+        order.site_id || null,
+        noteParts.join(' · '),
+        String(order.client_bill_amount || '').trim(),
+        String(order.owner_name || '').trim(),
+      ],
+    );
+    await query(`UPDATE job_orders SET contract_id = $2 WHERE id = $1`, [order.id, created.rows[0].id]);
+    if (order.trade) {
+      await query(
+        `INSERT INTO rate_cards (
+           contract_id, trade, effective_from, effective_to,
+           bill_normal, bill_ot, bill_night, bill_holiday,
+           pay_normal, pay_ot, pay_night, pay_holiday
+         ) VALUES ($1,$2,$3,$4,'','','','','','','','')`,
+        [created.rows[0].id, order.trade, startDate || new Date().toISOString().slice(0, 10), endDate || ''],
+      ).catch(() => {});
+    }
+    res.status(201).json({
+      id: created.rows[0].id,
+      reference: created.rows[0].reference,
+      status: created.rows[0].status,
+      alreadyLinked: false,
+      jobOrderId: order.id,
+      clientId: order.client_id,
+      clientName: order.client_name || '',
+      type: created.rows[0].type,
+      startDate: created.rows[0].start_date || '',
+      endDate: created.rows[0].end_date || '',
+      durationDays: Number(created.rows[0].duration_days || 0),
+      headcount: Number(created.rows[0].headcount || 0),
+      monthlyValue: created.rows[0].monthly_value || '',
+      primarySiteId: created.rows[0].primary_site_id || null,
+    });
+  });
+
   app.post('/api/job-orders', async (req, res) => {
     requirePortal(req.user);
     if (!req.user.caps.clientWrite && !req.user.caps.roster) {
@@ -2943,11 +3282,15 @@ export function registerMoneyRoutes(app, ctx) {
     const clientId = Number(req.body.clientId);
     if (!clientId) throw new HttpError(400, 'Choose a client.');
     const requestRef = String(req.body.requestRef || req.body.clientRequestRef || '').trim();
+    const dayCount = Math.max(1, Number(req.body.dayCount || 1));
+    const billAmount = req.body.clientBillAmount !== undefined && req.body.clientBillAmount !== ''
+      ? moneyText(req.body.clientBillAmount)
+      : '';
     const created = await query(
       `INSERT INTO job_orders (
          client_id, contract_id, site_id, trade, headcount, start_date, status,
-         request_ref, client_request_ref, notes, created_by
-       ) VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$7,$8,$9) RETURNING *`,
+         request_ref, client_request_ref, notes, created_by, day_count, client_bill_amount, billing_status
+       ) VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$7,$8,$9,$10,$11,'unbilled') RETURNING *`,
       [
         clientId,
         req.body.contractId ? Number(req.body.contractId) : null,
@@ -2958,15 +3301,15 @@ export function registerMoneyRoutes(app, ctx) {
         requestRef,
         String(req.body.notes || '').trim(),
         req.user.id,
+        dayCount,
+        billAmount,
       ],
     );
-    res.status(201).json({
-      id: created.rows[0].id,
-      clientId: created.rows[0].client_id,
-      requestRef: created.rows[0].request_ref,
-      clientRequestRef: created.rows[0].client_request_ref,
-      status: created.rows[0].status,
-    });
+    res.status(201).json(publicJobOrder({
+      ...created.rows[0],
+      client_name: '',
+      site_name: '',
+    }));
   });
 
   app.post('/api/job-orders/:id/roster', async (req, res) => {
@@ -2976,29 +3319,182 @@ export function registerMoneyRoutes(app, ctx) {
     if (!found.rowCount) throw new HttpError(404, 'That job order was not found.');
     const order = found.rows[0];
     if (!order.site_id || !order.start_date) throw new HttpError(400, 'Job order needs a site and start date.');
-    const ready = (await visibleWorkerRows(req.user, { light: true, withSteps: false })).filter((worker) => {
-      if (order.trade && worker.identity?.trade && worker.identity.trade.toLowerCase() !== order.trade.toLowerCase()) {
-        return false;
+    const dayCount = Math.max(1, Number(order.day_count || 1));
+    const headcount = Math.max(1, Number(order.headcount || 1));
+    const mode = String(req.body.mode || '').toLowerCase() === 'different' ? 'different' : 'same';
+    const startTime = String(req.body.startTime || '08:00').trim() || '08:00';
+    const endTime = String(req.body.endTime || '17:00').trim() || '17:00';
+    const dates = Array.from({ length: dayCount }, (_, i) => addDays(order.start_date, i));
+
+    /** @type {{ workDate: string, workerId: number, payPerDay: string }[]} */
+    const assignments = [];
+    if (mode === 'same') {
+      const workers = Array.isArray(req.body.workers) ? req.body.workers : [];
+      if (workers.length !== headcount) {
+        throw new HttpError(400, `Select exactly ${headcount} worker(s) for this order.`);
       }
-      return true;
-    }).slice(0, order.headcount);
+      for (const item of workers) {
+        const workerId = Number(item.workerId);
+        const payPerDay = money(item.payPerDay);
+        if (!workerId) throw new HttpError(400, 'Each slot needs a worker.');
+        if (payPerDay <= 0) throw new HttpError(400, 'Enter pay per day for each worker.');
+        for (const workDate of dates) {
+          assignments.push({ workDate, workerId, payPerDay: moneyText(payPerDay) });
+        }
+      }
+    } else {
+      const days = Array.isArray(req.body.days) ? req.body.days : [];
+      if (days.length !== dayCount) {
+        throw new HttpError(400, `Provide crew for all ${dayCount} day(s).`);
+      }
+      for (const day of days) {
+        const workDate = String(day.date || '').trim();
+        if (!dates.includes(workDate)) throw new HttpError(400, `Unexpected date ${workDate}.`);
+        const workers = Array.isArray(day.workers) ? day.workers : [];
+        if (workers.length !== headcount) {
+          throw new HttpError(400, `Select ${headcount} worker(s) for ${workDate}.`);
+        }
+        for (const item of workers) {
+          const workerId = Number(item.workerId);
+          const payPerDay = money(item.payPerDay);
+          if (!workerId) throw new HttpError(400, `Each slot on ${workDate} needs a worker.`);
+          if (payPerDay <= 0) throw new HttpError(400, `Enter pay per day for workers on ${workDate}.`);
+          assignments.push({ workDate, workerId, payPerDay: moneyText(payPerDay) });
+        }
+      }
+    }
+
     const created = [];
-    for (const worker of ready) {
+    const notified = new Set();
+    for (const item of assignments) {
       const shift = await query(
-        `INSERT INTO roster_shifts (site_id, work_date, start_time, end_time, worker_id, notes, created_by, job_order_id)
-         VALUES ($1,$2,'08:00','17:00',$3,$4,$5,$6) RETURNING id`,
-        [order.site_id, order.start_date, worker.id, `Job order #${order.id}`, req.user.id, order.id],
+        `INSERT INTO roster_shifts (
+           site_id, work_date, start_time, end_time, worker_id, notes, created_by,
+           job_order_id, pay_amount, assignment_status, reject_reason
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending','') RETURNING id`,
+        [
+          order.site_id, item.workDate, startTime, endTime, item.workerId,
+          `Job order #${order.id}`, req.user.id, order.id, item.payPerDay,
+        ],
       );
-      created.push({ workerId: worker.id, name: worker.name, shiftId: shift.rows[0].id });
-      await notifyWorkerUsers(worker.id, {
-        title: 'Shift assigned',
-        body: `Rostered for job order #${order.id} on ${order.start_date}.`,
-        link: '/me/timesheets',
-        kind: 'roster',
+      created.push({
+        workerId: item.workerId,
+        workDate: item.workDate,
+        payAmount: item.payPerDay,
+        shiftId: shift.rows[0].id,
       });
+      if (!notified.has(item.workerId)) {
+        notified.add(item.workerId);
+        await notifyWorkerUsers(item.workerId, {
+          title: 'Shift assigned — accept needed',
+          body: `Job order #${order.id}: review and accept your shift(s).`,
+          link: '/me/shifts',
+          kind: 'roster',
+        });
+      }
     }
     await query(`UPDATE job_orders SET status = 'rostered' WHERE id = $1`, [order.id]);
-    res.json({ assigned: created });
+    res.json({ mode, assigned: created, pendingApproval: true });
+  });
+
+  app.post('/api/invoices/from-job-orders', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot generate invoices.');
+    }
+    const clientId = Number(req.body.clientId);
+    if (!clientId) throw new HttpError(400, 'Choose a client.');
+    const client = await query(`SELECT * FROM clients WHERE id = $1`, [clientId]);
+    if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
+    await assertClientBillable(client.rows[0], 0);
+
+    let ids = Array.isArray(req.body.jobOrderIds)
+      ? req.body.jobOrderIds.map(Number).filter(Boolean)
+      : [];
+    const orders = ids.length
+      ? await query(
+        `SELECT * FROM job_orders WHERE client_id = $1 AND id = ANY($2::int[]) ORDER BY id`,
+        [clientId, ids],
+      )
+      : await query(
+        `SELECT * FROM job_orders
+         WHERE client_id = $1 AND COALESCE(billing_status, 'unbilled') = 'unbilled'
+           AND status IN ('open','rostered','active','closed','filled')
+         ORDER BY id`,
+        [clientId],
+      );
+    if (!orders.rowCount) throw new HttpError(400, 'No unbilled job orders to invoice.');
+
+    const lines = [];
+    for (const order of orders.rows) {
+      const amount = money(order.client_bill_amount);
+      if (amount <= 0) {
+        throw new HttpError(400, `Job order #${order.id} needs a client bill amount before invoicing.`);
+      }
+      const sourceKey = `jo-bill:${order.id}`;
+      const used = await query(`SELECT id FROM invoice_lines WHERE source_key = $1 LIMIT 1`, [sourceKey]);
+      if (used.rowCount) continue;
+      const workers = await query(
+        `SELECT COUNT(DISTINCT worker_id)::int AS count FROM roster_shifts
+         WHERE job_order_id = $1 AND worker_id IS NOT NULL`,
+        [order.id],
+      );
+      lines.push({
+        jobOrderId: order.id,
+        sourceKey,
+        description: `JO-${String(order.id).padStart(5, '0')} · ${order.trade || 'Manpower'} · ${order.headcount}×${Math.max(1, Number(order.day_count || 1))} days · ${workers.rows[0].count} workers`,
+        hours: 1,
+        billRate: moneyText(amount),
+        amount: moneyText(amount),
+        payCost: '0.00',
+      });
+    }
+    if (!lines.length) throw new HttpError(400, 'Those job orders are already invoiced.');
+
+    const subtotal = lines.reduce((sum, line) => sum + money(line.amount), 0);
+    await assertClientBillable(client.rows[0], subtotal);
+    const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
+    const number = String(req.body.number || '').trim()
+      || `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
+    const created = await query(
+      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, created_by, issued_at, finalized_by)
+       VALUES ($1,$2,'final',$3,'0',$3,'0',$4,$5,now(),$5) RETURNING *`,
+      [
+        clientId, number, moneyText(subtotal),
+        String(req.body.notes || 'Job order billing').trim(), req.user.id,
+      ],
+    );
+    for (const line of lines) {
+      await query(
+        `INSERT INTO invoice_lines (
+           invoice_id, timesheet_line_id, description, hours, bill_rate, amount, pay_cost, job_order_id, source_key
+         ) VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          created.rows[0].id, line.description, line.hours, line.billRate, line.amount, line.payCost,
+          line.jobOrderId, line.sourceKey,
+        ],
+      );
+      await query(
+        `UPDATE job_orders SET billing_status = 'billed' WHERE id = $1`,
+        [line.jobOrderId],
+      );
+      await postLedgerEntry({
+        partyType: 'client',
+        partyId: clientId,
+        kind: 'job_order_bill',
+        direction: 'debit',
+        amount: line.amount,
+        refType: 'job_order',
+        refId: line.jobOrderId,
+        note: `${line.description} · ${number}`,
+        createdBy: req.user.id,
+        upsert: true,
+      });
+    }
+    res.status(201).json(publicInvoice({
+      ...created.rows[0],
+      client_name: client.rows[0].legal_name,
+    }));
   });
 
   // --- Client portal ---

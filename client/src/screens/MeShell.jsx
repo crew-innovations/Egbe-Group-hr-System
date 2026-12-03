@@ -7,7 +7,8 @@ import { NotificationsBell } from './NotificationsBell';
 const items = [
   { to: '/me', end: true, label: 'Home', icon: 'home' },
   { to: '/me/clock', label: 'Clock', icon: 'attendance' },
-  { to: '/me/attendance', label: 'Attendance', icon: 'roster' },
+  { to: '/me/shifts', label: 'Shifts', icon: 'roster' },
+  { to: '/me/attendance', label: 'Attendance', icon: 'attendance' },
   { to: '/me/timesheets', label: 'Timesheet', icon: 'timesheets' },
   { to: '/me/pay', label: 'Pay', icon: 'contracts' },
   { to: '/me/profile', label: 'Profile', icon: 'workers' },
@@ -20,11 +21,11 @@ const items = [
 const primaryMobile = [
   { to: '/me', end: true, label: 'Home', icon: 'home' },
   { to: '/me/clock', label: 'Clock', icon: 'attendance' },
-  { to: '/me/timesheets', label: 'Hours', icon: 'timesheets' },
+  { to: '/me/shifts', label: 'Shifts', icon: 'roster' },
   { to: '/me/pay', label: 'Pay', icon: 'contracts' },
 ];
 
-const morePaths = ['/me/attendance', '/me/profile', '/me/account', '/me/documents', '/me/letters', '/me/announcements'];
+const morePaths = ['/me/attendance', '/me/timesheets', '/me/profile', '/me/account', '/me/documents', '/me/letters', '/me/announcements'];
 
 export function MeShell() {
   const { user, signOut } = useAuth();

@@ -58,6 +58,7 @@ export function Contract() {
         sites: contract.sites,
         openJobOrders: contract.openJobOrders,
         currentPlacements: contract.currentPlacements,
+        jobOrder: contract.jobOrder,
       });
       setMessage('Contract saved.');
       load();
@@ -103,8 +104,14 @@ export function Contract() {
         { label: contract.status || 'draft', tone: contract.status === 'active' ? undefined : 'warn' },
         contract.headcount ? { label: `${contract.headcount} workers` } : null,
       ].filter(Boolean)}
+      primaryAction={<Link className="button" to={`/hr/clients/${contract.clientId}`}>Open client</Link>}
       moreActions={(
         <>
+          {contract.jobOrder?.id ? (
+            <Link className="button button-quiet" to={`/hr/job-orders/${contract.jobOrder.id}`}>
+              Job order {contract.jobOrder.ref}
+            </Link>
+          ) : null}
           <button
             className="button button-quiet"
             type="button"
@@ -130,7 +137,6 @@ export function Contract() {
           ) : null}
         </>
       )}
-      primaryAction={<Link className="button" to={`/hr/clients/${contract.clientId}`}>Open client</Link>}
       tabs={[
         { value: 'details', label: 'Details' },
         { value: 'rates', label: 'Rate cards', count: (contract.rates || []).length },
@@ -142,6 +148,17 @@ export function Contract() {
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
       {tab === 'details' ? (
+      <>
+      {contract.jobOrder?.id ? (
+        <SectionCard title="Linked job order" lede="This contract was made against a job order.">
+          <p>
+            <Link to={`/hr/job-orders/${contract.jobOrder.id}`}><strong>{contract.jobOrder.ref}</strong></Link>
+            {' · '}{contract.jobOrder.trade || 'Any trade'}
+            {' · '}{contract.jobOrder.headcount}/day × {contract.jobOrder.dayCount || 1} days
+            {contract.jobOrder.clientBillAmount ? ` · Bill AED ${contract.jobOrder.clientBillAmount}` : ''}
+          </p>
+        </SectionCard>
+      ) : null}
       <SectionCard title="Terms">
       <form onSubmit={save}>
         <div className="grid">
@@ -213,6 +230,7 @@ export function Contract() {
         ) : null}
       </form>
       </SectionCard>
+      </>
       ) : null}
 
       {tab === 'rates' ? (

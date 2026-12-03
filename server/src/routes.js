@@ -12,7 +12,7 @@ import {
 import {
   activeSignInDeadline, autoCloseStaleSignIns, dubaiDate, evaluatePunch, isLateSignIn, mapPunch, mapTimesheet, rebuildTimesheetLine,
 } from './attendance.js';
-import { mapNotification, notifyAllWorkers, notifyOfficeCap, notifyWorkerUsers } from './notify.js';
+import { createNotification, mapNotification, notifyAllWorkers, notifyOfficeCap, notifyWorkerUsers } from './notify.js';
 import {
   publishVacancy, pullWebsiteCandidates, pushCandidateStatus, removeWebsiteVacancy,
   upsertWebsiteCandidate, websiteSyncKey,
@@ -434,6 +434,26 @@ function mapSite(row) {
   };
 }
 
+function mapRosterShift(row) {
+  return {
+    id: row.id,
+    siteId: row.site_id,
+    workDate: row.work_date,
+    startTime: row.start_time,
+    endTime: row.end_time,
+    workerId: row.worker_id,
+    workerName: row.worker_name || '',
+    notes: row.notes || '',
+    payAmount: row.pay_amount || '',
+    paidAmount: row.paid_amount || '0',
+    paidAt: row.paid_at || null,
+    payNote: row.pay_note || '',
+    jobOrderId: row.job_order_id || null,
+    assignmentStatus: row.assignment_status || (row.worker_id ? 'accepted' : 'open'),
+    rejectReason: row.reject_reason || '',
+  };
+}
+
 function mapContract(row) {
   return {
     id: row.id,
@@ -581,21 +601,25 @@ function summary(worker, placements, hasLogin = false) {
 }
 
 async function project(worker, user) {
-  const placements = await placementsOf(worker.id);
   const scoped = isScoped(user);
+  const [placements, loginEmail, documents, candidate] = await Promise.all([
+    placementsOf(worker.id),
+    loginName(worker.id),
+    scoped ? Promise.resolve([]) : documentsOf(worker.id),
+    candidateOf(worker.candidateId),
+  ]);
   const visiblePlacements = scoped
     ? placements.filter((row) => siteAllowed(row.site, user.sites))
     : placements;
   const ready = readinessOf(worker);
-  const loginEmail = await loginName(worker.id);
   const base = {
     ...summary(worker, placements, Boolean(loginEmail)),
     limited: scoped,
     warnings: scoped ? [] : ready.warnings,
     placements: visiblePlacements,
-    documents: scoped ? [] : await documentsOf(worker.id),
+    documents,
     loginEmail,
-    candidate: await candidateOf(worker.candidateId),
+    candidate,
     hasFacePhoto: Boolean(worker.facePhoto),
     hasClockPin: Boolean(worker.clockPinHash),
     can: {
@@ -800,9 +824,14 @@ async function assertUnique(workerId, field, value, label) {
   const needle = normal(value);
   if (!needle) return;
   const column = field === 'iban' ? 'pay' : 'immigration';
-  const result = await query(`SELECT id, ${column} AS bag FROM workers WHERE id <> $1`, [workerId]);
-  const taken = result.rows.some((row) => normal(row.bag?.[field]) === needle);
-  if (taken) throw new HttpError(409, `This ${label} is already on another profile.`);
+  const result = await query(
+    `SELECT id FROM workers
+     WHERE id <> $1
+       AND REPLACE(UPPER(COALESCE(${column}->>$2, '')), ' ', '') = $3
+     LIMIT 1`,
+    [workerId, field, needle],
+  );
+  if (result.rows.length) throw new HttpError(409, `This ${label} is already on another profile.`);
 }
 
 function requirePortal(user) {
@@ -1108,12 +1137,13 @@ function vacancyValues(body, current = {}) {
 }
 
 async function saveVacancyResponse(row) {
-  try {
-    const published = await publishVacancy(row);
-    return publicVacancy(published.row);
-  } catch (error) {
-    return publicVacancy(row, { websiteError: error.message });
-  }
+  // Return local row immediately; WordPress sync must not block form saves.
+  setImmediate(() => {
+    publishVacancy(row).catch((error) => {
+      console.error(`Vacancy ${row.id} website sync failed: ${error.message}`);
+    });
+  });
+  return publicVacancy(row);
 }
 
 function publicCandidate(row) {
@@ -1287,6 +1317,8 @@ export function registerRoutes(app) {
       tasks.push(query(`SELECT COUNT(*)::int AS count FROM advances WHERE status IN ('requested','supervisor_ok','hr_ok')`));
       idx.pendingExpenses = tasks.length;
       tasks.push(query(`SELECT COUNT(*)::int AS count FROM expense_claims WHERE status = 'requested'`));
+      idx.pendingAllowances = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM allowance_claims WHERE status = 'requested'`));
     }
 
     const results = await Promise.all(tasks);
@@ -1300,6 +1332,7 @@ export function registerRoutes(app) {
       draftTimesheets: countAt('draftTimesheets'),
       pendingAdvances: countAt('pendingAdvances'),
       pendingExpenses: countAt('pendingExpenses'),
+      pendingAllowances: countAt('pendingAllowances'),
     };
     navStatsCache.set(cacheKey, { at: Date.now(), payload });
     res.set('Cache-Control', 'private, max-age=15');
@@ -1427,6 +1460,8 @@ export function registerRoutes(app) {
       tasks.push(query(`SELECT COUNT(*)::int AS count FROM advances WHERE status IN ('requested','supervisor_ok','hr_ok')`));
       idx.expenses = tasks.length;
       tasks.push(query(`SELECT COUNT(*)::int AS count FROM expense_claims WHERE status = 'requested'`));
+      idx.allowances = tasks.length;
+      tasks.push(query(`SELECT COUNT(*)::int AS count FROM allowance_claims WHERE status = 'requested'`));
     }
 
     const results = await Promise.all(tasks);
@@ -1465,6 +1500,7 @@ export function registerRoutes(app) {
       draftTimesheets: countAt('drafts'),
       pendingAdvances: countAt('advances'),
       pendingExpenses: countAt('expenses'),
+      pendingAllowances: countAt('allowances'),
       unbilledHours: Number(Number(idx.unbilled != null ? results[idx.unbilled].rows[0].hours : 0).toFixed(2)),
       agedDebt: Number(Number(idx.aged != null ? results[idx.aged].rows[0].bal : 0).toFixed(2)),
       agedBuckets: {
@@ -3358,6 +3394,20 @@ export function registerRoutes(app) {
       const site = await query('SELECT id FROM sites WHERE id = $1 AND client_id = $2', [primarySiteId, clientId]);
       if (!site.rowCount) throw new HttpError(400, 'Primary site must belong to this client.');
     }
+    const jobOrderId = req.body.jobOrderId ? Number(req.body.jobOrderId) : null;
+    if (jobOrderId) {
+      const jo = await query(
+        `SELECT id, client_id, contract_id FROM job_orders WHERE id = $1`,
+        [jobOrderId],
+      );
+      if (!jo.rowCount) throw new HttpError(404, 'That job order was not found.');
+      if (Number(jo.rows[0].client_id) !== clientId) {
+        throw new HttpError(400, 'Job order belongs to a different client.');
+      }
+      if (jo.rows[0].contract_id) {
+        throw new HttpError(400, 'That job order already has a contract.');
+      }
+    }
     const created = await query(
       `INSERT INTO contracts (
          client_id, type, start_date, end_date, timesheet_approval, reference, status, headcount, duration_days,
@@ -3384,6 +3434,11 @@ export function registerRoutes(app) {
         Number(req.body.renewalNoticeDays || 90) || 90,
       ],
     );
+    if (jobOrderId) {
+      await query(`UPDATE job_orders SET contract_id = $2 WHERE id = $1 AND contract_id IS NULL`, [
+        jobOrderId, created.rows[0].id,
+      ]);
+    }
     const full = await query(
       `SELECT ct.*, c.legal_name, c.compliance_status AS client_compliance_status, s.name AS primary_site_name
        FROM contracts ct
@@ -3392,7 +3447,7 @@ export function registerRoutes(app) {
        WHERE ct.id = $1`,
       [created.rows[0].id],
     );
-    res.status(201).json(mapContract(full.rows[0]));
+    res.status(201).json({ ...mapContract(full.rows[0]), jobOrderId: jobOrderId || null });
   });
 
   app.get('/api/contracts/:id', async (req, res) => {
@@ -3414,6 +3469,11 @@ export function registerRoutes(app) {
          (SELECT COUNT(*)::int FROM placements p WHERE p.client_id = $1 AND p.status = 'current') AS current_placements`,
       [found.rows[0].client_id],
     );
+    const linkedJo = await query(
+      `SELECT id, trade, status, headcount, day_count, start_date, client_bill_amount
+       FROM job_orders WHERE contract_id = $1 ORDER BY id DESC LIMIT 1`,
+      [req.params.id],
+    );
     const sites = await query(
       'SELECT id, name FROM sites WHERE client_id = $1 ORDER BY name',
       [found.rows[0].client_id],
@@ -3424,6 +3484,18 @@ export function registerRoutes(app) {
       openJobOrders: supply.rows[0].open_job_orders,
       currentPlacements: supply.rows[0].current_placements,
       sites: sites.rows,
+      jobOrder: linkedJo.rowCount
+        ? {
+          id: linkedJo.rows[0].id,
+          ref: `JO-${String(linkedJo.rows[0].id).padStart(5, '0')}`,
+          trade: linkedJo.rows[0].trade || '',
+          status: linkedJo.rows[0].status,
+          headcount: linkedJo.rows[0].headcount,
+          dayCount: Number(linkedJo.rows[0].day_count || 1),
+          startDate: linkedJo.rows[0].start_date || '',
+          clientBillAmount: linkedJo.rows[0].client_bill_amount || '',
+        }
+        : null,
     });
   });
 
@@ -3606,6 +3678,58 @@ export function registerRoutes(app) {
     return dates;
   }
 
+  function dateRangeInclusive(from, to) {
+    const start = String(from || '').trim();
+    const end = String(to || start).trim() || start;
+    if (!start) return [];
+    if (end < start) throw new HttpError(400, 'End date must be on or after the start date.');
+    const dates = [];
+    const cursor = new Date(`${start}T12:00:00`);
+    const last = new Date(`${end}T12:00:00`);
+    let guard = 0;
+    while (cursor <= last && guard < 62) {
+      const month = String(cursor.getMonth() + 1).padStart(2, '0');
+      const d = String(cursor.getDate()).padStart(2, '0');
+      dates.push(`${cursor.getFullYear()}-${month}-${d}`);
+      cursor.setDate(cursor.getDate() + 1);
+      guard += 1;
+    }
+    if (guard >= 62) throw new HttpError(400, 'Shift range cannot exceed 62 days.');
+    return dates;
+  }
+
+  function shiftStamp(workDate, hhmm) {
+    const time = /^\d{2}:\d{2}$/.test(String(hhmm || '')) ? hhmm : '08:00';
+    return new Date(`${workDate}T${time}:00+04:00`);
+  }
+
+  async function ensureAcceptedShiftAttendance(shift, actorId) {
+    if (!shift?.worker_id || !shift.site_id || !shift.work_date) return;
+    const existing = await query(
+      `SELECT kind FROM punches
+       WHERE worker_id = $1 AND site_id = $2 AND work_date = $3 AND status = 'accepted'`,
+      [shift.worker_id, shift.site_id, shift.work_date],
+    );
+    const kinds = new Set(existing.rows.map((row) => row.kind));
+    if (!kinds.has('in')) {
+      await query(
+        `INSERT INTO punches (
+           worker_id, site_id, punched_at, kind, source, face_result, exception, exception_reason, status, work_date, decided_by
+         ) VALUES ($1,$2,$3,'in','roster','skipped', false, 'Shift accepted', 'accepted', $4, $5)`,
+        [shift.worker_id, shift.site_id, shiftStamp(shift.work_date, shift.start_time).toISOString(), shift.work_date, actorId || null],
+      );
+    }
+    if (!kinds.has('out')) {
+      await query(
+        `INSERT INTO punches (
+           worker_id, site_id, punched_at, kind, source, face_result, exception, exception_reason, status, work_date, decided_by
+         ) VALUES ($1,$2,$3,'out','roster','skipped', false, 'Shift accepted', 'accepted', $4, $5)`,
+        [shift.worker_id, shift.site_id, shiftStamp(shift.work_date, shift.end_time).toISOString(), shift.work_date, actorId || null],
+      );
+    }
+    await rebuildTimesheetLine(shift.worker_id, shift.site_id, shift.work_date);
+  }
+
   async function assertRosterAssign(req, site, workerId, workDate, startTime = '08:00', endTime = '17:00') {
     if (!workerId) return { warnings: [] };
     const found = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
@@ -3694,20 +3818,7 @@ export function registerRoutes(app) {
       dates,
       sites,
       siteId,
-      shifts: shifts.rows.map((row) => ({
-        id: row.id,
-        siteId: row.site_id,
-        workDate: row.work_date,
-        startTime: row.start_time,
-        endTime: row.end_time,
-        workerId: row.worker_id,
-        workerName: row.worker_name || '',
-        notes: row.notes || '',
-        payAmount: row.pay_amount || '',
-        paidAmount: row.paid_amount || '0',
-        paidAt: row.paid_at || null,
-        payNote: row.pay_note || '',
-      })),
+      shifts: shifts.rows.map((row) => mapRosterShift(row)),
       workers,
     });
   });
@@ -3755,8 +3866,10 @@ export function registerRoutes(app) {
     requirePortal(req.user);
     if (!req.user.caps.roster) throw new HttpError(403, 'You cannot edit the roster.');
     const siteId = Number(req.body.siteId);
-    const workDate = String(req.body.workDate || '').trim();
-    if (!siteId || !workDate) throw new HttpError(400, 'Choose a site and a date.');
+    const startDate = String(req.body.startDate || req.body.workDate || '').trim();
+    const endDate = String(req.body.endDate || startDate).trim();
+    const dates = dateRangeInclusive(startDate, endDate);
+    if (!siteId || !dates.length) throw new HttpError(400, 'Choose a site and a date range.');
     const siteFound = await query(
       `SELECT s.*, c.legal_name, c.status AS client_status, c.internal
        FROM sites s JOIN clients c ON c.id = s.client_id WHERE s.id = $1`,
@@ -3771,43 +3884,37 @@ export function registerRoutes(app) {
     const payAmount = req.body.payAmount !== undefined && req.body.payAmount !== ''
       ? moneyText(money(req.body.payAmount))
       : null;
-    const check = await assertRosterAssign(req, site, workerId, workDate, startTime, endTime);
-    const created = await query(
-      `INSERT INTO roster_shifts (site_id, work_date, start_time, end_time, worker_id, notes, created_by, pay_amount)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [
-        siteId,
-        workDate,
-        startTime,
-        endTime,
-        workerId,
-        String(req.body.notes || '').trim(),
-        req.user.id,
-        payAmount,
-      ],
-    );
+    const notes = String(req.body.notes || '').trim();
+    const assignmentStatus = workerId ? 'pending' : 'open';
+    const createdRows = [];
+    let warnings = [];
+    let workerName = '';
+    for (const workDate of dates) {
+      const check = await assertRosterAssign(req, site, workerId, workDate, startTime, endTime);
+      warnings = [...new Set([...(warnings || []), ...(check.warnings || [])])];
+      workerName = check.worker?.name || workerName;
+      const created = await query(
+        `INSERT INTO roster_shifts (
+           site_id, work_date, start_time, end_time, worker_id, notes, created_by, pay_amount, assignment_status, reject_reason
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'') RETURNING *`,
+        [siteId, workDate, startTime, endTime, workerId, notes, req.user.id, payAmount, assignmentStatus],
+      );
+      createdRows.push(created.rows[0]);
+    }
     if (workerId) {
+      const rangeLabel = dates.length === 1 ? dates[0] : `${dates[0]} → ${dates[dates.length - 1]}`;
       await notifyWorkerUsers(workerId, {
-        title: 'Shift assigned',
-        body: `${site.clientName || siteFound.rows[0].legal_name} · ${site.name} on ${workDate}, ${startTime}–${endTime}`,
-        link: '/me/timesheets',
+        title: 'Shift assigned — please accept or reject',
+        body: `${site.clientName || siteFound.rows[0].legal_name} · ${site.name} · ${rangeLabel}, ${startTime}–${endTime}${payAmount ? ` · AED ${payAmount}/day` : ''}`,
+        link: '/me/shifts',
         kind: 'roster',
       });
-      await syncShiftPayLedger(created.rows[0], req.user.id);
     }
-    res.status(201).json({
-      id: created.rows[0].id,
-      siteId,
-      workDate,
-      startTime: created.rows[0].start_time,
-      endTime: created.rows[0].end_time,
-      workerId,
-      workerName: check.worker?.name || '',
-      notes: created.rows[0].notes || '',
-      payAmount: created.rows[0].pay_amount || '',
-      paidAmount: created.rows[0].paid_amount || '0',
-      warnings: check.warnings || [],
-    });
+    const mapped = createdRows.map((row) => ({
+      ...mapRosterShift({ ...row, worker_name: workerName }),
+      warnings,
+    }));
+    res.status(201).json(mapped.length === 1 ? mapped[0] : { shifts: mapped, warnings, count: mapped.length });
   });
 
   app.patch('/api/roster/:id', async (req, res) => {
@@ -3833,8 +3940,23 @@ export function registerRoutes(app) {
       ? (req.body.payAmount === '' || req.body.payAmount == null ? null : moneyText(money(req.body.payAmount)))
       : row.pay_amount;
     const check = await assertRosterAssign(req, site, workerId, workDate, startTime, endTime);
+    const workerChanged = workerId !== row.worker_id;
+    let assignmentStatus = row.assignment_status || 'open';
+    let rejectReason = row.reject_reason || '';
+    if (!workerId) {
+      assignmentStatus = 'open';
+      rejectReason = '';
+    } else if (workerChanged || req.body.reassign) {
+      assignmentStatus = 'pending';
+      rejectReason = '';
+    } else if (req.body.assignmentStatus) {
+      assignmentStatus = String(req.body.assignmentStatus);
+    }
     const updated = await query(
-      `UPDATE roster_shifts SET work_date=$2, start_time=$3, end_time=$4, worker_id=$5, notes=$6, pay_amount=$7 WHERE id=$1 RETURNING *`,
+      `UPDATE roster_shifts
+       SET work_date=$2, start_time=$3, end_time=$4, worker_id=$5, notes=$6, pay_amount=$7,
+           assignment_status=$8, reject_reason=$9
+       WHERE id=$1 RETURNING *`,
       [
         row.id,
         workDate,
@@ -3843,13 +3965,15 @@ export function registerRoutes(app) {
         workerId,
         req.body.notes !== undefined ? String(req.body.notes).trim() : row.notes,
         payAmount,
+        assignmentStatus,
+        rejectReason,
       ],
     );
-    if (workerId && workerId !== row.worker_id) {
+    if (workerId && (workerChanged || req.body.reassign)) {
       await notifyWorkerUsers(workerId, {
-        title: 'Shift assigned',
-        body: `${site.clientName || siteFound.rows[0].legal_name} · ${site.name} on ${workDate}, ${startTime}–${endTime}`,
-        link: '/me/timesheets',
+        title: 'Shift assigned — please accept or reject',
+        body: `${site.clientName || siteFound.rows[0].legal_name} · ${site.name} on ${workDate}, ${startTime}–${endTime}${payAmount ? ` · AED ${payAmount}/day` : ''}`,
+        link: '/me/shifts',
         kind: 'roster',
       });
     }
@@ -3857,18 +3981,13 @@ export function registerRoutes(app) {
       await removeLedgerRef('worker', row.worker_id, 'shift_pay', 'roster_shift', row.id);
       await removeLedgerRef('worker', row.worker_id, 'shift_payment', 'roster_shift_pay', row.id);
     }
-    await syncShiftPayLedger(updated.rows[0], req.user.id);
+    if (assignmentStatus === 'accepted' && workerId) {
+      await syncShiftPayLedger(updated.rows[0], req.user.id);
+    } else if (!workerId || assignmentStatus !== 'accepted') {
+      await removeLedgerRef('worker', workerId || row.worker_id || 0, 'shift_pay', 'roster_shift', row.id).catch(() => {});
+    }
     res.json({
-      id: row.id,
-      siteId: row.site_id,
-      workDate,
-      startTime,
-      endTime,
-      workerId,
-      workerName: check.worker?.name || '',
-      notes: updated.rows[0].notes || '',
-      payAmount: updated.rows[0].pay_amount || '',
-      paidAmount: updated.rows[0].paid_amount || '0',
+      ...mapRosterShift({ ...updated.rows[0], worker_name: check.worker?.name || '' }),
       warnings: check.warnings || [],
     });
   });
@@ -3943,31 +4062,126 @@ export function registerRoutes(app) {
     return { range, anchor: week, dates, from: dates[0], to: dates[dates.length - 1] };
   }
 
+  function mapMyShift(row) {
+    return {
+      ...mapRosterShift(row),
+      siteName: row.site_name || '',
+      clientName: row.client_name || '',
+      siteAddress: row.site_address || '',
+      siteLat: row.site_lat != null ? Number(row.site_lat) : null,
+      siteLng: row.site_lng != null ? Number(row.site_lng) : null,
+      siteRadiusM: row.site_radius_m != null ? Number(row.site_radius_m) : 150,
+      siteSupervisor: row.site_supervisor || '',
+      siteInduction: row.site_induction || '',
+      indoorOutdoor: row.indoor_outdoor || '',
+    };
+  }
+
+  const myShiftSelect = `SELECT r.*,
+       s.name AS site_name, s.address AS site_address, s.lat AS site_lat, s.lng AS site_lng,
+       s.radius_m AS site_radius_m, s.supervisor_name AS site_supervisor,
+       s.induction_note AS site_induction, s.indoor_outdoor,
+       c.legal_name AS client_name
+     FROM roster_shifts r
+     JOIN sites s ON s.id = r.site_id
+     JOIN clients c ON c.id = s.client_id`;
+
   app.get('/api/me/shifts', async (req, res) => {
     const worker = await ownWorker(req.user);
     const scoped = scheduleRange(req.query);
+    const pendingOnly = String(req.query.pending || '') === '1';
     const result = await query(
-      `SELECT r.*, s.name AS site_name, c.legal_name AS client_name
-       FROM roster_shifts r
-       JOIN sites s ON s.id = r.site_id
-       JOIN clients c ON c.id = s.client_id
-       WHERE r.worker_id = $1 AND r.work_date = ANY($2::text[])
-       ORDER BY r.work_date, r.start_time`,
-      [worker.id, scoped.dates],
+      pendingOnly
+        ? `${myShiftSelect}
+           WHERE r.worker_id = $1 AND r.assignment_status = 'pending'
+           ORDER BY r.work_date, r.start_time`
+        : `${myShiftSelect}
+           WHERE r.worker_id = $1 AND r.work_date = ANY($2::text[])
+           ORDER BY r.work_date, r.start_time`,
+      pendingOnly ? [worker.id] : [worker.id, scoped.dates],
     );
     res.json({
       range: scoped.range,
       anchor: scoped.anchor,
       week: scoped.range === 'week' ? scoped.anchor : mondayOf(scoped.from),
       dates: scoped.dates,
+      shifts: result.rows.map((row) => mapMyShift(row)),
+    });
+  });
+
+  app.get('/api/me/shifts/:id', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query(
+      `${myShiftSelect}
+       WHERE r.id = $1 AND r.worker_id = $2`,
+      [req.params.id, worker.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That shift was not found.');
+    res.json(mapMyShift(found.rows[0]));
+  });
+
+  app.post('/api/me/shifts/:id/respond', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const decision = req.body.decision === 'rejected' ? 'rejected' : 'accepted';
+    const reason = String(req.body.reason || '').trim();
+    if (decision === 'rejected' && !reason) throw new HttpError(400, 'Enter a reason for rejecting the shift.');
+    const found = await query(
+      `${myShiftSelect}
+       WHERE r.id = $1`,
+      [req.params.id],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That shift was not found.');
+    const row = found.rows[0];
+    if (Number(row.worker_id) !== Number(worker.id)) throw new HttpError(403, 'This shift is not assigned to you.');
+    if (row.assignment_status !== 'pending') throw new HttpError(400, 'This shift was already answered.');
+    const updated = await query(
+      `UPDATE roster_shifts
+       SET assignment_status = $2, reject_reason = $3
+       WHERE id = $1 RETURNING *`,
+      [row.id, decision, decision === 'rejected' ? reason : ''],
+    );
+    if (decision === 'accepted') {
+      await ensureAcceptedShiftAttendance(updated.rows[0], req.user.id);
+      await syncShiftPayLedger(updated.rows[0], req.user.id);
+    }
+    if (decision === 'rejected') {
+      if (row.created_by) {
+        await createNotification(row.created_by, {
+          title: 'Shift rejected',
+          body: `${worker.name} rejected ${row.work_date} at ${row.site_name}: ${reason}`,
+          link: '/hr/roster',
+          kind: 'roster',
+        });
+      } else {
+        await notifyOfficeCap('roster', {
+          title: 'Shift rejected',
+          body: `${worker.name} rejected ${row.work_date} at ${row.site_name}: ${reason}`,
+          link: '/hr/roster',
+          kind: 'roster',
+        });
+      }
+    }
+    res.json(mapMyShift({ ...row, ...updated.rows[0], worker_name: worker.name }));
+  });
+
+  app.get('/api/workers/:id/shifts', async (req, res) => {
+    requirePortal(req.user);
+    await findWorker(req.user, req.params.id);
+    const result = await query(
+      `SELECT r.*, s.name AS site_name, c.legal_name AS client_name
+       FROM roster_shifts r
+       JOIN sites s ON s.id = r.site_id
+       JOIN clients c ON c.id = s.client_id
+       WHERE r.worker_id = $1
+       ORDER BY r.work_date DESC, r.start_time DESC
+       LIMIT 120`,
+      [req.params.id],
+    );
+    res.json({
       shifts: result.rows.map((row) => ({
-        id: row.id,
-        workDate: row.work_date,
-        startTime: row.start_time,
-        endTime: row.end_time,
+        ...mapRosterShift(row),
         siteName: row.site_name,
         clientName: row.client_name,
-        notes: row.notes || '',
       })),
     });
   });
@@ -4101,7 +4315,8 @@ export function registerRoutes(app) {
     const roster = await query(
       `SELECT worker_id, work_date FROM roster_shifts
        WHERE work_date >= $1 AND work_date <= $2
-         AND worker_id IS NOT NULL${rosterSite}`,
+         AND worker_id IS NOT NULL
+         AND COALESCE(assignment_status, 'accepted') <> 'rejected'${rosterSite}`,
       rosterParams,
     );
 

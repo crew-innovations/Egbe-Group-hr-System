@@ -10,7 +10,6 @@ import { BootSkeleton, PageSkeleton } from './screens/Skeleton';
 
 const Apply = lazy(() => import('./screens/Apply').then((m) => ({ default: m.Apply })));
 const Attendance = lazy(() => import('./screens/Attendance').then((m) => ({ default: m.Attendance })));
-const Accounts = lazy(() => import('./screens/Accounts').then((m) => ({ default: m.Accounts })));
 const Announcements = lazy(() => import('./screens/Announcements').then((m) => ({ default: m.Announcements })));
 const Audit = lazy(() => import('./screens/Audit').then((m) => ({ default: m.Audit })));
 const MeAnnouncements = lazy(() => import('./screens/MeAnnouncements').then((m) => ({ default: m.MeAnnouncements })));
@@ -41,9 +40,9 @@ const MeDocuments = lazy(() => import('./screens/MeDocuments').then((m) => ({ de
 const MeLetters = lazy(() => import('./screens/MeLetters').then((m) => ({ default: m.MeLetters })));
 const MePay = lazy(() => import('./screens/MePay').then((m) => ({ default: m.MePay })));
 const MeProfile = lazy(() => import('./screens/MeProfile').then((m) => ({ default: m.MeProfile })));
+const MeShifts = lazy(() => import('./screens/MeShifts').then((m) => ({ default: m.MeShifts })));
 const MeTimesheets = lazy(() => import('./screens/MeTimesheets').then((m) => ({ default: m.MeTimesheets })));
-const Money = lazy(() => import('./screens/Money').then((m) => ({ default: m.Money })));
-const Payroll = lazy(() => import('./screens/Payroll').then((m) => ({ default: m.Payroll })));
+const Finance = lazy(() => import('./screens/Finance').then((m) => ({ default: m.Finance })));
 const WorkerAccount = lazy(() => import('./screens/WorkerAccount').then((m) => ({ default: m.WorkerAccount })));
 const Register = lazy(() => import('./screens/Register').then((m) => ({ default: m.Register })));
 const Requests = lazy(() => import('./screens/Requests').then((m) => ({ default: m.Requests })));
@@ -123,14 +122,15 @@ export function App() {
           <Route path="timesheets" element={<Timesheets />} />
           <Route path="timesheets/:id" element={<Timesheet />} />
           <Route path="leave" element={<Leave />} />
-          <Route path="money" element={<Money />} />
-          <Route path="advances" element={<Navigate to="/hr/money" replace />} />
-          <Route path="expenses" element={<Navigate to="/hr/money?tab=expenses" replace />} />
-          <Route path="deductions" element={<Navigate to="/hr/money?tab=deductions" replace />} />
-          <Route path="payroll" element={<Payroll />} />
+          <Route path="finance" element={<Finance />} />
+          <Route path="money" element={<Navigate to="/hr/finance?tab=own" replace />} />
+          <Route path="advances" element={<Navigate to="/hr/finance?tab=own" replace />} />
+          <Route path="expenses" element={<Navigate to="/hr/finance?tab=own" replace />} />
+          <Route path="deductions" element={<Navigate to="/hr/finance?tab=own" replace />} />
+          <Route path="payroll" element={<Navigate to="/hr/finance?tab=own" replace />} />
           <Route path="invoices" element={<Invoices />} />
           <Route path="invoices/:id" element={<Invoice />} />
-          <Route path="accounts" element={<Accounts />} />
+          <Route path="accounts" element={<Navigate to="/hr/finance?tab=clients" replace />} />
           <Route path="settings" element={<Settings />} />
           <Route path="guide" element={<SystemGuide />} />
           <Route path="audit" element={<Audit />} />
@@ -140,6 +140,7 @@ export function App() {
           <Route index element={<MeHome />} />
           <Route path="clock" element={<MeClock />} />
           <Route path="attendance" element={<MeAttendance />} />
+          <Route path="shifts" element={<MeShifts />} />
           <Route path="timesheets" element={<MeTimesheets />} />
           <Route path="pay" element={<MePay />} />
           <Route path="payslips" element={<Navigate to="/me/pay" replace />} />

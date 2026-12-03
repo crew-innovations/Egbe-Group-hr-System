@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
+import { MyShiftsWeek } from './MyShiftsWeek';
 import { PageSkeleton } from './Skeleton';
 
 function todayIso() {
@@ -18,9 +20,8 @@ export function MeTimesheets() {
   const [range, setRange] = useState('week');
   const [anchor, setAnchor] = useState(() => todayIso());
   const [hours, setHours] = useState(null);
-  const [schedule, setSchedule] = useState(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('hours');
+  const [tab, setTab] = useState('roster');
 
   function paramsFor(nextRange = range, nextAnchor = anchor) {
     if (nextRange === 'day') return { range: 'day', date: nextAnchor };
@@ -30,10 +31,9 @@ export function MeTimesheets() {
 
   function load(nextRange = range, nextAnchor = anchor) {
     const params = paramsFor(nextRange, nextAnchor);
-    Promise.all([api.myTimesheets(params), api.myShifts(params)])
-      .then(([time, shifts]) => {
+    api.myTimesheets(params)
+      .then((time) => {
         setHours(time);
-        setSchedule(shifts);
         setAnchor(time.anchor || nextAnchor);
       })
       .catch((err) => setError(err.message));
@@ -49,16 +49,16 @@ export function MeTimesheets() {
   }
 
   if (error && !hours) return <p className="page banner banner-bad">{error}</p>;
-  if (!hours || !schedule) return <PageSkeleton />;
+  if (!hours) return <PageSkeleton />;
 
   return (
     <ListShell
       eyebrow="Your schedule"
       title="Timesheet"
-      lede="Roster timetable and recorded hours — day, week, or month."
+      lede="Week roster with accept/reject, plus recorded hours."
+      secondary={<Link className="button button-quiet" to="/me/shifts">My shifts</Link>}
       stats={[
         { key: 'hours', label: 'Total hours', value: hours.hours, tone: 'green', icon: 'H' },
-        { key: 'shifts', label: 'Shifts', value: schedule.shifts.length, tone: 'gold', icon: 'S' },
         { key: 'lines', label: 'Hour lines', value: hours.timesheets.length, tone: 'green', icon: 'T' },
       ]}
       tabs={[
@@ -95,8 +95,8 @@ export function MeTimesheets() {
           )}
           <div className="list-tabs detail-tabs" role="tablist" style={{ margin: 0 }}>
             {[
+              { value: 'roster', label: 'Shifts' },
               { value: 'hours', label: 'Hours' },
-              { value: 'roster', label: 'Timetable' },
             ].map((item) => (
               <button
                 key={item.value}
@@ -116,25 +116,13 @@ export function MeTimesheets() {
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
       {tab === 'roster' ? (
-        <SectionCard title="Timetable">
-          {schedule.shifts.length === 0 ? <div className="empty-card">No shifts in this {range}.</div> : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>Date</th><th>Time</th><th>Company / site</th><th>Notes</th></tr>
-                </thead>
-                <tbody>
-                  {schedule.shifts.map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.workDate}</td>
-                      <td>{row.startTime}–{row.endTime}</td>
-                      <td>{row.clientName} / {row.siteName}</td>
-                      <td>{row.notes || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+        <SectionCard title="Week shifts" lede="Tap a shift for details, map, and accept/reject.">
+          {range === 'week' ? (
+            <MyShiftsWeek initialWeek={anchor} showToolbar onChanged={() => load(range, anchor)} />
+          ) : (
+            <p className="hint">
+              Switch to Week above, or open <Link to="/me/shifts">My shifts</Link> for the full week board with map and accept/reject.
+            </p>
           )}
         </SectionCard>
       ) : (

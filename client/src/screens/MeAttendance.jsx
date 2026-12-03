@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
+import { useToast } from '../toast';
+import { PendingShifts } from './PendingShifts';
 import { PageSkeleton } from './Skeleton';
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -18,18 +21,33 @@ function monthLabel(month) {
 }
 
 export function MeAttendance() {
+  const toast = useToast();
   const [month, setMonth] = useState(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
   const [days, setDays] = useState(null);
+  const [pay, setPay] = useState(null);
   const [error, setError] = useState('');
+  const [draft, setDraft] = useState({ kind: 'paid', startDate: '', endDate: '', note: '' });
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  function loadCalendar() {
     setDays(null);
     api.myAttendanceMonth(month)
       .then((data) => setDays(data.days || []))
       .catch((err) => setError(err.message));
+  }
+
+  function loadLeave() {
+    api.myPay(month)
+      .then(setPay)
+      .catch(() => setPay(null));
+  }
+
+  useEffect(() => {
+    loadCalendar();
+    loadLeave();
   }, [month]);
 
   const cells = useMemo(() => {
@@ -42,18 +60,43 @@ export function MeAttendance() {
   const present = useMemo(() => (days || []).filter((d) => d.mark === 'P').length, [days]);
   const absent = useMemo(() => (days || []).filter((d) => d.mark === 'A').length, [days]);
 
+  async function requestLeave(event) {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      await api.requestLeave(draft);
+      toast.success('Leave sent to HR.');
+      setDraft({ kind: 'paid', startDate: '', endDate: '', note: '' });
+      window.dispatchEvent(new Event('egbe-queues'));
+      loadLeave();
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (error && !days) return <p className="page banner banner-bad">{error}</p>;
   if (!days) return <PageSkeleton rows={6} />;
 
   return (
     <ListShell
       eyebrow="Attendance"
-      title="Month calendar"
-      lede="P = present · A = absent on a rostered day"
+      title="Attendance & leave"
+      lede="Accept shifts, see present/absent days, and request leave here."
       stats={[
         { key: 'p', label: 'Present days', value: present, tone: 'green', icon: 'P' },
         { key: 'a', label: 'Absent days', value: absent, tone: 'gold', icon: 'A' },
         { key: 'm', label: 'Month', value: monthLabel(month).split(' ')[0], tone: 'green', icon: 'M' },
+        {
+          key: 'leave',
+          label: 'Paid leave left',
+          value: pay ? Math.max(0, Number(pay.leave?.paidAllowed || 0) - Number(pay.leave?.paidTaken || 0)) : '—',
+          tone: 'gold',
+          icon: 'L',
+        },
       ]}
       toolbar={(
         <div className="cal-toolbar att-month-nav">
@@ -64,6 +107,9 @@ export function MeAttendance() {
       )}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
+
+      <PendingShifts onChanged={loadCalendar} />
+
       <SectionCard title="Calendar">
         <div className="cal-grid">
           {weekdays.map((day) => <div key={day} className="cal-head">{day}</div>)}
@@ -78,6 +124,47 @@ export function MeAttendance() {
             </div>
           ))}
         </div>
+        <p className="hint" style={{ marginTop: '0.75rem' }}>P = present · A = absent on a rostered day</p>
+      </SectionCard>
+
+      <SectionCard title="Request leave" lede="Leave requests go to HR. Balances also show on Pay.">
+        <form onSubmit={requestLeave}>
+          <div className="grid">
+            <label>Type
+              <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
+                <option value="paid">Paid</option>
+                <option value="unpaid">Unpaid</option>
+              </select>
+            </label>
+            <label>From<input type="date" required value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value, endDate: draft.endDate || e.target.value })} /></label>
+            <label>To<input type="date" required value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
+            <label>Note<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
+          </div>
+          <div className="form-actions">
+            <button className="button" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send to HR'}</button>
+            <Link className="button button-quiet" to="/me/pay">Pay balances</Link>
+          </div>
+        </form>
+      </SectionCard>
+
+      <SectionCard title="Leave history">
+        {pay?.requests?.length ? (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Dates</th><th>Type</th><th>Days</th><th>Status</th></tr></thead>
+              <tbody>
+                {pay.requests.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.startDate} → {row.endDate}</td>
+                    <td>{row.kind}</td>
+                    <td>{row.days}</td>
+                    <td><span className="pill">{row.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <div className="empty-card">No leave recorded yet.</div>}
       </SectionCard>
     </ListShell>
   );

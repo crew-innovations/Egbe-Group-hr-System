@@ -79,7 +79,7 @@ export function Home() {
     { count: num(stats, 'pendingLeave'), label: 'leave waiting', to: '/hr/leave' },
     { count: num(stats, 'pendingLetters'), label: 'letters waiting', to: '/hr/letters' },
     { count: num(stats, 'pendingRequests'), label: 'profile requests', to: '/hr/requests' },
-    { count: moneyWaiting, label: 'money waiting', to: '/hr/money' },
+    { count: moneyWaiting, label: 'money waiting', to: '/hr/finance?tab=own' },
     { count: num(stats, 'newCandidates'), label: 'new candidates', to: '/hr/candidates?status=new' },
   ].filter((row) => row.count > 0);
 
@@ -113,10 +113,10 @@ export function Home() {
   }
 
   const money = [
-    { label: 'Money waiting', value: moneyWaiting, to: '/hr/money', action: moneyWaiting > 0 },
+    { label: 'Money waiting', value: moneyWaiting, to: '/hr/finance?tab=own', action: moneyWaiting > 0 },
     { label: 'Unbilled hours', value: num(stats, 'unbilledHours'), to: '/hr/invoices' },
-    { label: 'Aged debt (AED)', value: stats.agedDebt ?? '—', to: '/hr/invoices', action: Number(stats.agedDebt || 0) > 0 },
-    { label: 'AR 90+ (AED)', value: stats?.agedBuckets?.d90_plus ?? '—', to: '/hr/invoices' },
+    { label: 'Aged debt (AED)', value: stats.agedDebt ?? '—', to: '/hr/finance?tab=clients', action: Number(stats.agedDebt || 0) > 0 },
+    { label: 'AR 90+ (AED)', value: stats?.agedBuckets?.d90_plus ?? '—', to: '/hr/finance?tab=clients' },
   ];
 
   return (
@@ -129,8 +129,7 @@ export function Home() {
           {user.caps.workerEditIdentity ? <Link className="button" to="/hr/workers/new">Add worker</Link> : null}
           {user.caps.clientRead ? <Link className="button button-quiet" to="/hr/job-orders">New job order</Link> : null}
           {user.caps.candidateWrite ? <Link className="button button-quiet" to="/hr/candidates">Candidates</Link> : null}
-          {user.caps.workerEditPay ? <Link className="button button-quiet" to="/hr/payroll">Payroll</Link> : null}
-          {(user.caps.clientRead || user.caps.workerEditPay) ? <Link className="button button-quiet" to="/hr/accounts">Accounts</Link> : null}
+          {(user.caps.workerEditPay || user.caps.requestManage || user.caps.clientRead) ? <Link className="button button-quiet" to="/hr/finance">Finance</Link> : null}
         </div>
         {attention.length ? (
           <div className="attention-pills">
@@ -185,9 +184,9 @@ export function Home() {
                 </Link>
               </li>
             ))}
-            {user.caps.workerEditPay ? (
+            {(user.caps.workerEditPay || user.caps.requestManage || user.caps.clientRead) ? (
               <li>
-                <Link to="/hr/payroll"><span>Payroll</span><strong>Open</strong></Link>
+                <Link to="/hr/finance"><span>Finance</span><strong>Open</strong></Link>
               </li>
             ) : null}
             {(user.caps.requestManage || user.caps.staffManage) ? (

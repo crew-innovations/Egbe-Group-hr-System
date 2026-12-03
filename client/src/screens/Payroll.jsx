@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { ListTabs } from '../components/ListShell';
@@ -26,7 +26,9 @@ function mondayOf(dateIso) {
 export function Payroll() {
   const { user } = useAuth();
   const toast = useToast();
-  const [view, setView] = useState('profile');
+  const [params, setParams] = useSearchParams();
+  const viewParam = params.get('tab');
+  const [view, setView] = useState(['profile', 'balances', 'runs', 'supplied', 'mark-paid'].includes(viewParam) ? viewParam : 'profile');
   const [period, setPeriod] = useState(monthNow);
   const [runType, setRunType] = useState('monthly');
   const [runs, setRuns] = useState([]);
@@ -39,6 +41,13 @@ export function Payroll() {
   const [suppliedMode, setSuppliedMode] = useState('weekly');
   const [suppliedPeriod, setSuppliedPeriod] = useState(mondayOf(todayIso()));
   const [suppliedPreview, setSuppliedPreview] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (['profile', 'balances', 'runs', 'supplied', 'mark-paid'].includes(viewParam)) setView(viewParam);
+  }, [viewParam]);
+
+  const lockedRuns = useMemo(() => (runs || []).filter((run) => run.status === 'locked'), [runs]);
 
   function loadRuns() {
     api.payrollRuns().then((data) => setRuns(data.runs || [])).catch((err) => setError(err.message));
@@ -107,16 +116,31 @@ export function Payroll() {
   async function step(action) {
     if (!active?.run) return;
     setError('');
+    setBusy(true);
     try {
       await api.advancePayrollRun(active.run.id, { step: action });
-      toast.success(`Run moved to ${action.replace(/_/g, ' ')}.`);
+      toast.success(action === 'approve'
+        ? 'Run approved and locked — slips published.'
+        : action === 'paid'
+          ? 'Salary marked paid.'
+          : `Run moved to ${action.replace(/_/g, ' ')}.`);
       loadRuns();
       await openRun(active.run.id);
       window.dispatchEvent(new Event('egbe-queues'));
     } catch (err) {
       setError(err.message);
       toast.error(err.message);
+    } finally {
+      setBusy(false);
     }
+  }
+
+  function changeView(next) {
+    setView(next);
+    const nextParams = new URLSearchParams(params);
+    if (next === 'profile') nextParams.delete('tab');
+    else nextParams.set('tab', next);
+    setParams(nextParams, { replace: true });
   }
 
   async function paySupplied() {
@@ -145,8 +169,8 @@ export function Payroll() {
           <p className="eyebrow">Payroll</p>
           <h1>Payroll</h1>
           <p className="lede">
-            Own staff: monthly pay runs with profile allowances. Supplied staff: period pay from shifts.
-            Money queues: <Link to="/hr/money">Money</Link>.
+            Own staff: calculate → Approve → Mark paid. Supplied staff: pay unpaid accepted shifts.
+            Queues: <Link to="/hr/money">Money</Link> · Client receipts: <Link to="/hr/invoices">Invoices</Link>.
           </p>
         </div>
       </div>
@@ -157,10 +181,11 @@ export function Payroll() {
           { value: 'profile', label: 'Profile pay', count: profilePay.length || undefined },
           { value: 'balances', label: 'Balances' },
           { value: 'runs', label: 'Own pay runs', count: runs.length || undefined },
+          { value: 'mark-paid', label: 'Mark paid', count: lockedRuns.length || undefined },
           { value: 'supplied', label: 'Supplied pay' },
         ]}
         value={view}
-        onChange={setView}
+        onChange={changeView}
       />
 
       {view === 'profile' ? (
@@ -295,20 +320,21 @@ export function Payroll() {
                 {' · '}target pay-by-1st {active.wpsOnTimeTarget}%
               </p>
               <div className="actions">
-                {active.run.status === 'draft' ? <button className="button" type="button" onClick={() => step('hr_checked')}>HR check</button> : null}
-                {active.run.status === 'hr_checked' ? <button className="button" type="button" onClick={() => step('finance_approved')}>Finance approve</button> : null}
-                {active.run.status === 'finance_approved' ? <button className="button" type="button" onClick={() => step('director_approved')}>Director approve</button> : null}
-                {['director_approved', 'finance_approved'].includes(active.run.status) ? <button className="button" type="button" onClick={() => step('locked')}>Lock & publish slips</button> : null}
+                {['draft', 'hr_checked', 'finance_approved', 'director_approved'].includes(active.run.status) ? (
+                  <button className="button" type="button" disabled={busy} onClick={() => step('approve')}>
+                    {busy ? 'Approving…' : 'Approve & lock'}
+                  </button>
+                ) : null}
                 {active.run.status === 'locked' ? (
                   <>
                     <a className="button" href={api.payrollWpsUrl(active.run.id)}>Download WPS SIF</a>
-                    <button className="button" type="button" onClick={() => step('paid')}>
-                      Mark salary paid
+                    <button className="button" type="button" disabled={busy} onClick={() => step('paid')}>
+                      {busy ? 'Saving…' : 'Mark salary paid'}
                     </button>
                   </>
                 ) : null}
                 {active.run.status === 'paid' ? (
-                  <p className="hint">Salaries for this run are marked paid. Also available under Accounts → Mark paid / received.</p>
+                  <p className="hint">Salaries for this run are marked paid.</p>
                 ) : null}
               </div>
               <div className="table-wrap">
@@ -374,9 +400,59 @@ export function Payroll() {
         </>
       ) : null}
 
+      {view === 'mark-paid' ? (
+        <div className="stack">
+          <p className="hint">Locked runs waiting for bank/WPS transfer. Mark paid after money leaves the company account.</p>
+          {!lockedRuns.length ? (
+            <div className="empty-card">No locked runs waiting. Approve a draft under Own pay runs first.</div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Period</th><th>Type</th><th>Status</th><th /></tr>
+                </thead>
+                <tbody>
+                  {lockedRuns.map((run) => (
+                    <tr key={run.id}>
+                      <td>{run.period}</td>
+                      <td>{run.runType || 'monthly'}</td>
+                      <td><span className="pill pill-warn">locked</span></td>
+                      <td className="row-actions">
+                        <button className="button button-quiet" type="button" onClick={() => { changeView('runs'); openRun(run.id); }}>Open</button>
+                        <button
+                          className="button"
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            setError('');
+                            try {
+                              await api.advancePayrollRun(run.id, { step: 'paid' });
+                              toast.success(`Marked ${run.period} paid.`);
+                              loadRuns();
+                            } catch (err) {
+                              setError(err.message);
+                              toast.error(err.message);
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          Mark salary paid
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : null}
+
       {view === 'supplied' ? (
         <>
-          <p className="hint">Pays supplied workers from unpaid roster shifts (daily / weekly / monthly). Own staff stay on Own pay runs.</p>
+          <p className="hint">Pay unpaid accepted shifts for supplied workers (daily / weekly / monthly). Own staff stay on Own pay runs.</p>
           <div className="filters">
             <label>Mode
               <select

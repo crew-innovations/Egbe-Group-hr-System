@@ -242,6 +242,11 @@ ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS pay_amount TEXT;
 ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS paid_amount TEXT NOT NULL DEFAULT '0';
 ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
 ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS pay_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS assignment_status TEXT NOT NULL DEFAULT 'open';
+ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS reject_reason TEXT NOT NULL DEFAULT '';
+UPDATE roster_shifts
+SET assignment_status = 'accepted'
+WHERE worker_id IS NOT NULL AND assignment_status = 'open';
 CREATE TABLE IF NOT EXISTS ledger_entries (
   id SERIAL PRIMARY KEY,
   party_type TEXT NOT NULL,
@@ -521,6 +526,9 @@ CREATE TABLE IF NOT EXISTS job_orders (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE job_orders ADD COLUMN IF NOT EXISTS client_request_ref TEXT NOT NULL DEFAULT '';
+ALTER TABLE job_orders ADD COLUMN IF NOT EXISTS day_count INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE job_orders ADD COLUMN IF NOT EXISTS client_bill_amount TEXT NOT NULL DEFAULT '';
+ALTER TABLE job_orders ADD COLUMN IF NOT EXISTS billing_status TEXT NOT NULL DEFAULT 'unbilled';
 ALTER TABLE roster_shifts ADD COLUMN IF NOT EXISTS job_order_id INTEGER REFERENCES job_orders(id) ON DELETE SET NULL;
 CREATE TABLE IF NOT EXISTS audit_log (
   id SERIAL PRIMARY KEY,

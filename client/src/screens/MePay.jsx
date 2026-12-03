@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
@@ -6,16 +7,26 @@ import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read that file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function MePay() {
   const toast = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [draft, setDraft] = useState({ kind: 'paid', startDate: '', endDate: '', note: '' });
   const [advance, setAdvance] = useState({ kind: 'advance', amount: '', note: '' });
-  const [expense, setExpense] = useState({ amount: '', note: '' });
+  const [expense, setExpense] = useState({ amount: '', note: '', fileName: '', fileData: '' });
+  const [allowance, setAllowance] = useState({ kind: '', amount: '', note: '', fileName: '', fileData: '' });
   const [month, setMonth] = useState('');
   const [advances, setAdvances] = useState([]);
   const [expenses, setExpenses] = useState([]);
+  const [allowanceMeta, setAllowanceMeta] = useState({ enabled: [], claims: [] });
   const [ledger, setLedger] = useState(null);
   const [pdfPreview, setPdfPreview] = useState(null);
   const [tab, setTab] = useState('overview');
@@ -27,25 +38,17 @@ export function MePay() {
     }).catch((err) => setError(err.message));
     api.myAdvances().then((payload) => setAdvances(payload.advances || [])).catch(() => setAdvances([]));
     api.myExpenses().then((payload) => setExpenses(payload.expenses || [])).catch(() => setExpenses([]));
+    api.myAllowanceClaims(nextMonth || undefined)
+      .then((payload) => setAllowanceMeta({
+        enabled: payload.enabled || [],
+        claims: payload.claims || [],
+        period: payload.period,
+      }))
+      .catch(() => setAllowanceMeta({ enabled: [], claims: [] }));
     api.myLedger().then(setLedger).catch(() => setLedger(null));
   }
 
   useEffect(() => { load(); }, []);
-
-  async function requestLeave(event) {
-    event.preventDefault();
-    setError('');
-    try {
-      await api.requestLeave(draft);
-      toast.success('Leave sent to HR.');
-      setDraft({ kind: 'paid', startDate: '', endDate: '', note: '' });
-      window.dispatchEvent(new Event('egbe-queues'));
-      load();
-    } catch (err) {
-      setError(err.message);
-      toast.error(err.message);
-    }
-  }
 
   if (error && !data) return <p className="page banner banner-bad">{error}</p>;
   if (!data) return <PageSkeleton />;
@@ -54,9 +57,9 @@ export function MePay() {
 
   return (
     <ListShell
-      eyebrow="Pay & leave"
+      eyebrow="Pay"
       title="Pay"
-      lede="Leave, advances, expenses, and payslip PDFs from office payroll."
+      lede="Own and supplied workers can request advances and loans here. Expenses and allowance claims (with proof) too. Leave is under Attendance."
       stats={[
         { key: 'allowed', label: 'Paid leave allowed', value: data.leave.paidAllowed, tone: 'green', icon: 'L' },
         { key: 'taken', label: 'Paid taken', value: data.leave.paidTaken, tone: 'gold', icon: 'T' },
@@ -67,7 +70,6 @@ export function MePay() {
         { value: 'overview', label: 'Overview' },
         { value: 'payslip', label: 'Payslip' },
         { value: 'requests', label: 'Requests' },
-        { value: 'leave', label: 'Leave' },
       ]}
       tab={tab}
       onTab={setTab}
@@ -88,6 +90,7 @@ export function MePay() {
 
       {tab === 'overview' ? (
         <>
+          <p className="hint">Need leave? <Link to="/me/attendance">Request it on Attendance</Link>.</p>
           <SectionCard title="Pay profile">
             {Number(data.pay?.basic || 0) > 0 ? (
               <div className="stat-grid">
@@ -236,13 +239,14 @@ export function MePay() {
               </div>
             ) : null}
           </SectionCard>
-          <SectionCard title="Claim expense">
+
+          <SectionCard title="Claim expense" lede="Optional receipt helps HR pay faster.">
             <form onSubmit={async (event) => {
               event.preventDefault();
               try {
                 await api.requestExpense(expense);
                 toast.success('Expense claimed.');
-                setExpense({ amount: '', note: '' });
+                setExpense({ amount: '', note: '', fileName: '', fileData: '' });
                 load();
                 window.dispatchEvent(new Event('egbe-queues'));
               } catch (err) {
@@ -253,57 +257,143 @@ export function MePay() {
               <div className="grid">
                 <label>Amount<input required value={expense.amount} onChange={(e) => setExpense({ ...expense, amount: e.target.value })} /></label>
                 <label>Note<input value={expense.note} onChange={(e) => setExpense({ ...expense, note: e.target.value })} /></label>
+                <label>Receipt / proof
+                  <input
+                    type="file"
+                    accept="image/*,.pdf"
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) {
+                        setExpense((current) => ({ ...current, fileName: '', fileData: '' }));
+                        return;
+                      }
+                      try {
+                        const fileData = await readFileAsDataUrl(file);
+                        setExpense((current) => ({ ...current, fileName: file.name, fileData }));
+                      } catch (err) {
+                        toast.error(err.message);
+                      }
+                    }}
+                  />
+                </label>
+                {expense.fileName ? <p className="hint">Attached: {expense.fileName}</p> : null}
               </div>
               <div className="form-actions"><button className="button" type="submit">Send claim</button></div>
             </form>
             {expenses.length ? (
               <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
                 <table>
-                  <thead><tr><th>Amount</th><th>Status</th></tr></thead>
-                  <tbody>{expenses.slice(0, 8).map((row) => <tr key={row.id}><td>{row.amount}</td><td><span className="pill">{row.status}</span></td></tr>)}</tbody>
-                </table>
-              </div>
-            ) : null}
-          </SectionCard>
-        </>
-      ) : null}
-
-      {tab === 'leave' ? (
-        <>
-          <SectionCard title="Request leave">
-            <form onSubmit={requestLeave}>
-              <div className="grid">
-                <label>Type
-                  <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
-                    <option value="paid">Paid</option>
-                    <option value="unpaid">Unpaid</option>
-                  </select>
-                </label>
-                <label>From<input type="date" required value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value, endDate: draft.endDate || e.target.value })} /></label>
-                <label>To<input type="date" required value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
-                <label>Note<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
-              </div>
-              <div className="form-actions"><button className="button" type="submit">Send to HR</button></div>
-            </form>
-          </SectionCard>
-          <SectionCard title="Leave history">
-            {data.requests?.length ? (
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>Dates</th><th>Type</th><th>Days</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Amount</th><th>Status</th><th>Proof</th></tr></thead>
                   <tbody>
-                    {data.requests.map((row) => (
+                    {expenses.slice(0, 8).map((row) => (
                       <tr key={row.id}>
-                        <td>{row.startDate} → {row.endDate}</td>
-                        <td>{row.kind}</td>
-                        <td>{row.days}</td>
+                        <td>{row.amount}</td>
                         <td><span className="pill">{row.status}</span></td>
+                        <td>{row.hasReceipt || row.receiptName ? 'Yes' : '—'}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            ) : <div className="empty-card">No leave recorded yet.</div>}
+            ) : null}
+          </SectionCard>
+
+          <SectionCard
+            title="Claim allowance"
+            lede="Only allowances enabled on your pay profile appear here. Proof is required."
+          >
+            {!allowanceMeta.enabled?.length ? (
+              <p className="hint">No claimable allowances are enabled for you yet. Ask HR to turn them on in your pay profile.</p>
+            ) : (
+              <form onSubmit={async (event) => {
+                event.preventDefault();
+                if (!allowance.kind) {
+                  toast.error('Choose an allowance type.');
+                  return;
+                }
+                if (!allowance.fileData) {
+                  toast.error('Upload proof for this allowance claim.');
+                  return;
+                }
+                try {
+                  await api.requestAllowanceClaim({
+                    ...allowance,
+                    period: month || allowanceMeta.period,
+                  });
+                  toast.success('Allowance claim sent with proof.');
+                  setAllowance({ kind: '', amount: '', note: '', fileName: '', fileData: '' });
+                  load(month);
+                  window.dispatchEvent(new Event('egbe-queues'));
+                } catch (err) {
+                  setError(err.message);
+                  toast.error(err.message);
+                }
+              }}>
+                <div className="grid">
+                  <label>Allowance
+                    <select required value={allowance.kind} onChange={(e) => {
+                      const kind = e.target.value;
+                      const meta = allowanceMeta.enabled.find((item) => item.kind === kind);
+                      setAllowance({
+                        ...allowance,
+                        kind,
+                        amount: meta?.cap && Number(meta.cap) > 0 ? String(meta.cap) : allowance.amount,
+                      });
+                    }}
+                    >
+                      <option value="">Choose…</option>
+                      {allowanceMeta.enabled.map((item) => (
+                        <option key={item.kind} value={item.kind}>
+                          {item.label}{item.cap && Number(item.cap) > 0 ? ` (cap ${item.cap})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>Amount<input required value={allowance.amount} onChange={(e) => setAllowance({ ...allowance, amount: e.target.value })} /></label>
+                  <label>Note<input value={allowance.note} onChange={(e) => setAllowance({ ...allowance, note: e.target.value })} /></label>
+                  <label>Proof (required)
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      required
+                      onChange={async (event) => {
+                        const file = event.target.files?.[0];
+                        if (!file) {
+                          setAllowance((current) => ({ ...current, fileName: '', fileData: '' }));
+                          return;
+                        }
+                        try {
+                          const fileData = await readFileAsDataUrl(file);
+                          setAllowance((current) => ({ ...current, fileName: file.name, fileData }));
+                        } catch (err) {
+                          toast.error(err.message);
+                        }
+                      }}
+                    />
+                  </label>
+                  {allowance.fileName ? <p className="hint">Attached: {allowance.fileName}</p> : null}
+                </div>
+                <div className="form-actions"><button className="button" type="submit">Send allowance claim</button></div>
+              </form>
+            )}
+            {allowanceMeta.claims?.length ? (
+              <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
+                <table>
+                  <thead><tr><th>Type</th><th>Amount</th><th>Period</th><th>Status</th><th>Proof</th></tr></thead>
+                  <tbody>
+                    {allowanceMeta.claims.map((row) => (
+                      <tr key={row.id}>
+                        <td>{row.kind}</td>
+                        <td>{row.amount}</td>
+                        <td>{row.period}</td>
+                        <td><span className="pill">{row.status}</span></td>
+                        <td>{row.hasProof ? 'Yes' : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
           </SectionCard>
         </>
       ) : null}
