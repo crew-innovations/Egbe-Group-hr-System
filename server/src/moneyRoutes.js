@@ -2933,17 +2933,25 @@ export function registerMoneyRoutes(app, ctx) {
   // --- Branded PDF payslips & invoices ---
   function workerPayMeta(workerRow) {
     const pay = workerRow.pay || {};
+    const identity = workerRow.identity || {};
+    const trade = workerRow.trade || identity.trade || '';
     return {
       name: workerRow.name,
+      email: workerRow.email || identity.email || '',
+      trade,
+      designation: trade,
+      department: workerRow.department || identity.department || pay.department || 'Workforce',
+      bankName: pay.bankName || pay.bank || '',
+      paymentMode: pay.paymentMode || 'Bank Transfer',
       wpsId: pay.wpsId || '',
       iban: pay.iban || '',
-      employeeId: pay.wpsId || String(workerRow.id),
+      employeeId: pay.wpsId || workerRow.employeeId || String(workerRow.id),
     };
   }
 
   async function loadPayslipForPdf(id, user) {
     const found = await query(
-      `SELECT p.*, w.name AS worker_name, w.pay
+      `SELECT p.*, w.name AS worker_name, w.pay, w.identity
        FROM payslips p JOIN workers w ON w.id = p.worker_id
        WHERE p.id = $1`,
       [id],
@@ -3142,8 +3150,15 @@ export function registerMoneyRoutes(app, ctx) {
   app.get('/api/payslips/:id/pdf', async (req, res) => {
     if (!req.user) throw new HttpError(401, 'Sign in required.');
     const row = await loadPayslipForPdf(req.params.id, req.user);
+    const settings = await getSettings();
     const buffer = await buildPayslipPdf({
-      worker: workerPayMeta({ name: row.worker_name, id: row.worker_id, pay: row.pay || {} }),
+      company: companyFromSettings(settings),
+      worker: workerPayMeta({
+        name: row.worker_name,
+        id: row.worker_id,
+        identity: row.identity || {},
+        pay: row.pay || {},
+      }),
       payslip: row,
     });
     const download = String(req.query.download || '') === '1' || String(req.query.disposition || '') === 'attachment';

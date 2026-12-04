@@ -53,7 +53,10 @@ export function WorkerShiftsPanel({ workerId }) {
       {error ? <p className="banner banner-bad">{error}</p> : null}
       <p className="hint">
         Pending {pending.length} · Accepted {accepted.length} · Rejected {rejected.length}.{' '}
-        <Link to="/hr/roster">Open roster</Link> to assign a date range.
+        <Link to="/hr/shifts">Open shifts</Link>
+        {' · '}
+        <Link to="/hr/board">Board</Link>
+        {' '}to assign a date range.
       </p>
       {!shifts.length ? <div className="empty-card">No shifts assigned to this worker yet.</div> : null}
       {shifts.map((shift) => (

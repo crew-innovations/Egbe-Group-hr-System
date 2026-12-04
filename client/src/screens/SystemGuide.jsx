@@ -150,7 +150,7 @@ export function SystemGuide() {
                 { label: 'Hire', hint: 'Candidate', tone: 'gold' },
                 { label: 'Worker', hint: 'Profile', tone: 'green' },
                 { label: 'Client/Site', hint: 'Contract', tone: 'gold' },
-                { label: 'Roster', hint: 'Shifts', tone: 'green' },
+                { label: 'Shifts', hint: 'Board', tone: 'green' },
                 { label: 'Clock', hint: 'Attendance', tone: 'gold' },
                 { label: 'Timesheet', hint: 'Hours', tone: 'green' },
                 { label: 'Payroll', hint: 'Invoice', tone: 'gold' },
@@ -165,7 +165,7 @@ export function SystemGuide() {
                 { title: 'Create staff logins', body: 'Administrator opens Staff access and creates HR / ops / payroll accounts.', to: '/hr/staff', cta: 'Staff access' },
                 { title: 'Add a client + site', body: 'Legal name, KYC docs, then a map pin for the GPS fence.', to: '/hr/clients', cta: 'Clients' },
                 { title: 'Add or convert a worker', body: 'From Candidates or Workers, fill identity and documents.', to: '/hr/workers', cta: 'Workers' },
-                { title: 'Roster a shift', body: 'Put the worker on a site date/time so they can clock in.', to: '/hr/roster', cta: 'Roster' },
+                { title: 'Assign a shift', body: 'Put the worker on a site date/time so they can clock in.', to: '/hr/board', cta: 'Board' },
               ]}
             />
           </article>
@@ -264,7 +264,7 @@ export function SystemGuide() {
             />
             <Flow
               steps={[
-                { title: 'Build roster', body: 'Site + week + shifts.', to: '/hr/roster', cta: 'Roster' },
+                { title: 'Build board', body: 'Site + day/week/month + shifts.', to: '/hr/board', cta: 'Board' },
                 { title: 'Watch attendance', body: 'Month matrix and punch exceptions.', to: '/hr/attendance', cta: 'Attendance' },
                 { title: 'Approve timesheets', body: 'Draft → approve → lock.', to: '/hr/timesheets', cta: 'Timesheets' },
               ]}
@@ -289,9 +289,9 @@ export function SystemGuide() {
             />
             <Flow
               steps={[
-                { title: 'Finance · Own', body: 'Worker ledgers, advances, payslips.', to: '/hr/finance?tab=own', cta: 'Own' },
-                { title: 'Finance · Supplied', body: 'Shift pay ledger and period pay.', to: '/hr/finance?tab=supplied', cta: 'Supplied' },
-                { title: 'Finance · Clients', body: 'AR ledger and payments received.', to: '/hr/finance?tab=clients', cta: 'Clients' },
+                { title: 'Finance · Own', body: 'Worker ledgers, advances, payslips.', to: '/hr/finance/own', cta: 'Own' },
+                { title: 'Finance · Supplied', body: 'Shift pay ledger and period pay.', to: '/hr/finance/supplied', cta: 'Supplied' },
+                { title: 'Finance · Clients', body: 'AR ledger and payments received.', to: '/hr/finance/clients', cta: 'Clients' },
               ]}
             />
           </article>

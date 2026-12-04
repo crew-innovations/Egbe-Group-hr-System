@@ -17,6 +17,8 @@ const navGroups = [
     icon: 'workers',
     items: [
       { to: '/hr/workers', label: 'Workers', icon: 'workers', cap: null },
+      { to: '/hr/attendance', label: 'Attendance', icon: 'attendance', cap: 'attendance', count: 'openExceptions' },
+      { to: '/hr/payslips', label: 'Payslips', icon: 'contracts', cap: 'workerEditPay' },
       { to: '/hr/onboarding', label: 'Onboarding', icon: 'onboarding', cap: 'workerRead', count: 'openOnboarding' },
       { to: '/hr/candidates', label: 'Candidates', icon: 'candidates', cap: 'candidateRead' },
       { to: '/hr/vacancies', label: 'Vacancies', icon: 'vacancies', cap: 'candidateRead' },
@@ -31,6 +33,7 @@ const navGroups = [
       { to: '/hr/sites', label: 'Sites', icon: 'sites', cap: 'clientRead' },
       { to: '/hr/contracts', label: 'Contracts', icon: 'contracts', cap: 'clientRead' },
       { to: '/hr/job-orders', label: 'Job orders', icon: 'vacancies', cap: 'clientRead' },
+      { to: '/hr/invoices', label: 'Invoices', icon: 'contracts', cap: 'clientRead' },
     ],
   },
   {
@@ -38,8 +41,8 @@ const navGroups = [
     label: 'Operations',
     icon: 'roster',
     items: [
-      { to: '/hr/roster', label: 'Roster', icon: 'roster', cap: 'roster' },
-      { to: '/hr/attendance', label: 'Attendance', icon: 'attendance', cap: 'attendance', count: 'openExceptions' },
+      { to: '/hr/shifts', label: 'Shifts', icon: 'roster', cap: 'roster' },
+      { to: '/hr/board', label: 'Board', icon: 'timesheets', cap: 'roster' },
       { to: '/hr/timesheets', label: 'Timesheets', icon: 'timesheets', cap: 'timesheetApprove', count: 'draftTimesheets' },
       { to: '/hr/leave', label: 'Leave', icon: 'requests', cap: 'requestManage', count: 'pendingLeave' },
     ],
@@ -49,8 +52,9 @@ const navGroups = [
     label: 'Finance',
     icon: 'contracts',
     items: [
-      { to: '/hr/finance', label: 'Finance', icon: 'timesheets', cap: null, count: 'pendingMoney', anyCaps: ['requestManage', 'workerEditPay', 'clientRead'] },
-      { to: '/hr/invoices', label: 'Invoices', icon: 'contracts', cap: 'clientRead' },
+      { to: '/hr/finance/own', label: 'Own workers', icon: 'workers', cap: null, count: 'pendingMoney', anyCaps: ['requestManage', 'workerEditPay'] },
+      { to: '/hr/finance/supplied', label: 'Supplied workers', icon: 'staff', anyCaps: ['requestManage', 'workerEditPay'] },
+      { to: '/hr/finance/clients', label: 'Clients', icon: 'clients', cap: 'clientRead' },
     ],
   },
   {
@@ -78,7 +82,10 @@ const navGroups = [
 ];
 
 function itemVisible(item, caps) {
-  if (item.to === '/hr/finance') return caps.requestManage || caps.workerEditPay || caps.clientRead;
+  if (item.to === '/hr/finance/own' || item.to === '/hr/finance/supplied') {
+    return caps.requestManage || caps.workerEditPay;
+  }
+  if (item.to === '/hr/finance/clients') return caps.clientRead;
   if (item.anyCaps?.length) return item.anyCaps.some((cap) => caps[cap]);
   return !item.cap || caps[item.cap];
 }

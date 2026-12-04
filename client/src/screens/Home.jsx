@@ -79,7 +79,7 @@ export function Home() {
     { count: num(stats, 'pendingLeave'), label: 'leave waiting', to: '/hr/leave' },
     { count: num(stats, 'pendingLetters'), label: 'letters waiting', to: '/hr/letters' },
     { count: num(stats, 'pendingRequests'), label: 'profile requests', to: '/hr/requests' },
-    { count: moneyWaiting, label: 'money waiting', to: '/hr/finance?tab=own' },
+    { count: moneyWaiting, label: 'money waiting', to: '/hr/finance/own' },
     { count: num(stats, 'newCandidates'), label: 'new candidates', to: '/hr/candidates?status=new' },
   ].filter((row) => row.count > 0);
 
@@ -100,8 +100,8 @@ export function Home() {
 
   const ops = [
     { label: 'Current placements', value: num(stats, 'placements'), to: '/hr/workers?placement=current' },
-    { label: 'Shifts this week', value: num(stats, 'weekShifts'), to: '/hr/roster' },
-    { label: 'Unassigned shifts', value: num(stats, 'unassignedShifts'), to: '/hr/roster', action: num(stats, 'unassignedShifts') > 0 },
+    { label: 'Shifts this week', value: num(stats, 'weekShifts'), to: '/hr/board' },
+    { label: 'Unassigned shifts', value: num(stats, 'unassignedShifts'), to: '/hr/board', action: num(stats, 'unassignedShifts') > 0 },
     { label: 'Draft timesheets', value: num(stats, 'draftTimesheets'), to: '/hr/timesheets?status=draft' },
     { label: 'Open exceptions', value: num(stats, 'openExceptions'), to: '/hr/attendance', action: num(stats, 'openExceptions') > 0 },
   ];
@@ -113,10 +113,10 @@ export function Home() {
   }
 
   const money = [
-    { label: 'Money waiting', value: moneyWaiting, to: '/hr/finance?tab=own', action: moneyWaiting > 0 },
+    { label: 'Money waiting', value: moneyWaiting, to: '/hr/finance/own', action: moneyWaiting > 0 },
     { label: 'Unbilled hours', value: num(stats, 'unbilledHours'), to: '/hr/invoices' },
-    { label: 'Aged debt (AED)', value: stats.agedDebt ?? '—', to: '/hr/finance?tab=clients', action: Number(stats.agedDebt || 0) > 0 },
-    { label: 'AR 90+ (AED)', value: stats?.agedBuckets?.d90_plus ?? '—', to: '/hr/finance?tab=clients' },
+    { label: 'Aged debt (AED)', value: stats.agedDebt ?? '—', to: '/hr/finance/clients', action: Number(stats.agedDebt || 0) > 0 },
+    { label: 'AR 90+ (AED)', value: stats?.agedBuckets?.d90_plus ?? '—', to: '/hr/finance/clients' },
   ];
 
   return (
@@ -124,7 +124,7 @@ export function Home() {
       <div className="hero-dash">
         <p className="eyebrow">{today}</p>
         <h1>{greeting()}, {user.name}</h1>
-        <p className="lede">Here is what needs you today · {user.roleLabel}</p>
+        <p className="home-lede">Here is what needs you today · {user.roleLabel}</p>
         <div className="hero-dash-actions">
           {user.caps.workerEditIdentity ? <Link className="button" to="/hr/workers/new">Add worker</Link> : null}
           {user.caps.clientRead ? <Link className="button button-quiet" to="/hr/job-orders">New job order</Link> : null}

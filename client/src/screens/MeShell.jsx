@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { api } from '../api';
 import { useAuth } from '../auth';
 import { Icon } from '../icons';
 import { NotificationsBell } from './NotificationsBell';
@@ -7,7 +8,7 @@ import { NotificationsBell } from './NotificationsBell';
 const items = [
   { to: '/me', end: true, label: 'Home', icon: 'home' },
   { to: '/me/clock', label: 'Clock', icon: 'attendance' },
-  { to: '/me/shifts', label: 'Shifts', icon: 'roster' },
+  { to: '/me/shifts', label: 'Shifts', icon: 'roster', badge: 'pendingShifts' },
   { to: '/me/attendance', label: 'Attendance', icon: 'attendance' },
   { to: '/me/timesheets', label: 'Timesheet', icon: 'timesheets' },
   { to: '/me/pay', label: 'Pay', icon: 'contracts' },
@@ -21,7 +22,7 @@ const items = [
 const primaryMobile = [
   { to: '/me', end: true, label: 'Home', icon: 'home' },
   { to: '/me/clock', label: 'Clock', icon: 'attendance' },
-  { to: '/me/shifts', label: 'Shifts', icon: 'roster' },
+  { to: '/me/shifts', label: 'Shifts', icon: 'roster', badge: 'pendingShifts' },
   { to: '/me/pay', label: 'Pay', icon: 'contracts' },
 ];
 
@@ -32,13 +33,39 @@ export function MeShell() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('egbe-me-side') === '1');
   const [moreOpen, setMoreOpen] = useState(false);
+  const [pendingShifts, setPendingShifts] = useState(0);
   const moreActive = morePaths.some((path) => location.pathname === path || location.pathname.startsWith(`${path}/`));
+
+  function refreshPending() {
+    api.myShifts({ pending: '1' })
+      .then((data) => setPendingShifts((data.shifts || []).length))
+      .catch(() => setPendingShifts(0));
+  }
+
+  useEffect(() => {
+    refreshPending();
+    window.addEventListener('egbe-queues', refreshPending);
+    const timer = setInterval(refreshPending, 60000);
+    return () => {
+      window.removeEventListener('egbe-queues', refreshPending);
+      clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (location.pathname.startsWith('/me/shifts')) refreshPending();
+  }, [location.pathname]);
 
   function toggle() {
     setCollapsed((current) => {
       localStorage.setItem('egbe-me-side', current ? '0' : '1');
       return !current;
     });
+  }
+
+  function badgeFor(item) {
+    if (item.badge === 'pendingShifts') return pendingShifts;
+    return 0;
   }
 
   return (
@@ -52,12 +79,16 @@ export function MeShell() {
           </div>
         </div>
         <nav>
-          {items.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} title={item.label}>
-              <Icon name={item.icon} />
-              <span className="nav-label">{item.label}</span>
-            </NavLink>
-          ))}
+          {items.map((item) => {
+            const count = badgeFor(item);
+            return (
+              <NavLink key={item.to} to={item.to} end={item.end} title={item.label} className="side-link">
+                <Icon name={item.icon} />
+                <span className="nav-label">{item.label}</span>
+                {count > 0 ? <span className="nav-badge">{count}</span> : null}
+              </NavLink>
+            );
+          })}
         </nav>
         <button
           className="side-toggle"
@@ -118,12 +149,18 @@ export function MeShell() {
       </div>
 
       <nav className="me-bottom-nav" aria-label="Primary">
-        {primaryMobile.map((item) => (
-          <NavLink key={item.to} to={item.to} end={item.end} className="me-bottom-link">
-            <Icon name={item.icon} />
-            <span>{item.label}</span>
-          </NavLink>
-        ))}
+        {primaryMobile.map((item) => {
+          const count = badgeFor(item);
+          return (
+            <NavLink key={item.to} to={item.to} end={item.end} className="me-bottom-link">
+              <span className="me-bottom-icon-wrap">
+                <Icon name={item.icon} />
+                {count > 0 ? <span className="nav-badge me-bottom-badge">{count}</span> : null}
+              </span>
+              <span>{item.label}</span>
+            </NavLink>
+          );
+        })}
         <button
           type="button"
           className={`me-bottom-link${moreActive || moreOpen ? ' me-bottom-on' : ''}`}

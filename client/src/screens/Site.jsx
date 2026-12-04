@@ -101,7 +101,7 @@ export function Site() {
             <h2>Workers at this site</h2>
             <p className="hint">Current placements plus anyone rostered here today.</p>
           </div>
-          {user.caps.roster ? <Link className="button button-quiet" to={`/hr/roster?site=${site.id}`}>Open roster</Link> : null}
+          {user.caps.roster ? <Link className="button button-quiet" to={`/hr/board?site=${site.id}`}>Open board</Link> : null}
         </div>
         {(site.crew || []).length === 0 ? (
           <p className="empty-card">No workers placed or rostered here yet.</p>

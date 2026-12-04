@@ -158,7 +158,14 @@ export const api = {
   },
   respondMyShift: (id, body) => request(`/me/shifts/${id}/respond`, { method: 'POST', body }),
   myShift: (id) => request(`/me/shifts/${id}`),
-  workerShifts: (id) => request(`/workers/${id}/shifts`),
+  workerShifts: (id, params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value != null && value !== '') query.set(key, value);
+    });
+    const qs = query.toString();
+    return request(`/workers/${id}/shifts${qs ? `?${qs}` : ''}`);
+  },
   notifications: () => request('/notifications'),
   notificationsUnread: () => request('/notifications/unread', { cache: true }),
   readNotifications: (body = {}) => request('/notifications/read', { method: 'POST', body }),

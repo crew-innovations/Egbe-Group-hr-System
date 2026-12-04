@@ -7,16 +7,29 @@ import { IconButton } from '../icons';
 import { useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
-function weekdayLabel(date) {
+function weekdayLabel(date, grain = 'week') {
+  if (grain === 'year' && /^\d{4}-\d{2}$/.test(date)) {
+    const [year, mon] = date.split('-').map(Number);
+    return new Intl.DateTimeFormat(undefined, { month: 'short' }).format(new Date(year, mon - 1, 1));
+  }
   try {
     return new Intl.DateTimeFormat(undefined, {
-      weekday: 'short',
+      weekday: grain === 'month' ? 'narrow' : 'short',
       day: 'numeric',
-      month: 'short',
+      month: grain === 'day' ? 'short' : undefined,
     }).format(new Date(`${date}T12:00:00`));
   } catch {
     return date;
   }
+}
+
+function columnKey(date, grain) {
+  if (grain === 'year') return String(date).slice(0, 7);
+  return date;
+}
+
+function shiftColumnKey(shift, grain) {
+  return grain === 'year' ? String(shift.workDate).slice(0, 7) : shift.workDate;
 }
 
 function statusOf(shift) {
@@ -35,6 +48,7 @@ export function Roster() {
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const creating = params.get('new') === '1';
+  const grain = ['day', 'week', 'month', 'year'].includes(params.get('grain')) ? params.get('grain') : 'week';
   const [board, setBoard] = useState(null);
   const [draft, setDraft] = useState({
     startDate: '', endDate: '', startTime: '08:00', endTime: '17:00', workerId: '', notes: '', payAmount: '',
@@ -49,19 +63,59 @@ export function Roster() {
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState({ workerId: '', payAmount: '', notes: '', startTime: '08:00', endTime: '17:00' });
 
-  function load() {
-    const query = {};
+  function boardQueryFromParams() {
+    const query = { grain };
     if (params.get('site')) query.site = params.get('site');
-    if (params.get('week')) query.week = params.get('week');
-    api.roster(query).then((data) => {
+    if (grain === 'day' && params.get('day')) query.day = params.get('day');
+    else if (grain === 'month' && params.get('month')) query.month = params.get('month');
+    else if (grain === 'year' && params.get('year')) query.year = params.get('year');
+    else if (params.get('week')) query.week = params.get('week');
+    else if (params.get('day')) query.day = params.get('day');
+    return query;
+  }
+
+  function syncBoardParams(data) {
+    const next = new URLSearchParams(params);
+    let changed = false;
+    if (!params.get('site') && data.siteId) {
+      next.set('site', String(data.siteId));
+      changed = true;
+    }
+    const nextGrain = data.grain || grain;
+    if (params.get('grain') !== nextGrain) {
+      next.set('grain', nextGrain);
+      changed = true;
+    }
+    if (nextGrain === 'day' && params.get('day') !== (data.periodKey || data.anchor)) {
+      next.set('day', data.periodKey || data.anchor);
+      changed = true;
+    }
+    if (nextGrain === 'week' && params.get('week') !== (data.week || data.anchor)) {
+      next.set('week', data.week || data.anchor);
+      changed = true;
+    }
+    if (nextGrain === 'month' && params.get('month') !== data.periodKey) {
+      next.set('month', data.periodKey);
+      changed = true;
+    }
+    if (nextGrain === 'year' && params.get('year') !== data.periodKey) {
+      next.set('year', data.periodKey);
+      changed = true;
+    }
+    if (changed) setParams(next, { replace: true });
+  }
+
+  function load() {
+    api.roster(boardQueryFromParams()).then((data) => {
       setBoard(data);
-      if (!params.get('site') && data.siteId) {
-        setParams({ site: String(data.siteId), week: data.week }, { replace: true });
-      }
+      syncBoardParams(data);
+      const firstDay = data.grain === 'year'
+        ? `${data.periodKey}-01-01`
+        : (data.dates?.[0]?.length === 10 ? data.dates[0] : data.anchor);
       setDraft((current) => ({
         ...current,
-        startDate: current.startDate || data.dates?.[0] || '',
-        endDate: current.endDate || data.dates?.[0] || '',
+        startDate: current.startDate || firstDay || '',
+        endDate: current.endDate || firstDay || '',
       }));
     }).catch((err) => setError(err.message));
   }
@@ -135,9 +189,16 @@ export function Roster() {
       || String(shift.payAmount || '').includes(q);
   }
 
+  const columns = useMemo(
+    () => (board?.dates || []).map((date) => columnKey(date, board?.grain || grain)),
+    [board, grain],
+  );
+
   const workerRows = useMemo(() => {
     if (!board) return [];
+    const activeGrain = board.grain || grain;
     const map = new Map();
+    const emptyCols = Object.fromEntries(columns.map((col) => [col, []]));
 
     for (const worker of board.workers || []) {
       if (q && !worker.name.toLowerCase().includes(q)) continue;
@@ -145,7 +206,7 @@ export function Roster() {
         key: String(worker.id),
         workerId: worker.id,
         name: worker.name,
-        shiftsByDate: Object.fromEntries((board.dates || []).map((date) => [date, []])),
+        shiftsByDate: { ...emptyCols },
       });
     }
 
@@ -153,24 +214,25 @@ export function Roster() {
       key: 'open',
       workerId: null,
       name: 'Open slots',
-      shiftsByDate: Object.fromEntries((board.dates || []).map((date) => [date, []])),
+      shiftsByDate: { ...emptyCols },
     });
 
     for (const shift of board.shifts || []) {
       if (!matchesFilters(shift)) continue;
       const key = shift.workerId ? String(shift.workerId) : 'open';
+      const col = shiftColumnKey(shift, activeGrain);
       if (!map.has(key)) {
         if (q && !(shift.workerName || '').toLowerCase().includes(q)) continue;
         map.set(key, {
           key,
           workerId: shift.workerId || null,
           name: shift.workerName || 'Unknown worker',
-          shiftsByDate: Object.fromEntries((board.dates || []).map((date) => [date, []])),
+          shiftsByDate: { ...emptyCols },
         });
       }
       const row = map.get(key);
-      if (!row.shiftsByDate[shift.workDate]) row.shiftsByDate[shift.workDate] = [];
-      row.shiftsByDate[shift.workDate].push(shift);
+      if (!row.shiftsByDate[col]) row.shiftsByDate[col] = [];
+      row.shiftsByDate[col].push(shift);
     }
 
     const openRow = map.get('open');
@@ -186,7 +248,7 @@ export function Roster() {
       return a.name.localeCompare(b.name);
     });
     return rows;
-  }, [board, search, statusFilter]);
+  }, [board, search, statusFilter, columns, grain]);
 
   const stats = useMemo(() => {
     if (!board) return [];
@@ -194,13 +256,55 @@ export function Roster() {
     const assigned = shifts.filter((s) => s.workerId).length;
     const pending = shifts.filter((s) => statusOf(s) === 'pending').length;
     const open = shifts.filter((s) => !s.workerId).length;
+    const periodLabel = board.grain === 'day' ? 'today'
+      : board.grain === 'month' ? 'this month'
+        : board.grain === 'year' ? 'this year'
+          : 'this week';
     return [
-      { key: 'shifts', label: 'Shifts this week', value: shifts.length, tone: 'green', icon: 'R' },
+      { key: 'shifts', label: `Shifts ${periodLabel}`, value: shifts.length, tone: 'green', icon: 'R' },
       { key: 'assigned', label: 'Assigned', value: assigned, tone: 'gold', icon: '✓' },
       { key: 'pending', label: 'Awaiting accept', value: pending, tone: pending ? 'warn' : 'green', icon: 'P' },
       { key: 'open', label: 'Open slots', value: open, tone: 'green', icon: 'O' },
     ];
   }, [board]);
+
+  function setGrain(nextGrain) {
+    const next = new URLSearchParams(params);
+    next.set('grain', nextGrain);
+    if (board?.siteId) next.set('site', String(board.siteId));
+    if (nextGrain === 'day') next.set('day', board?.anchor || new Date().toISOString().slice(0, 10));
+    if (nextGrain === 'week') next.set('week', board?.week || board?.anchor || '');
+    if (nextGrain === 'month') {
+      next.set('month', (board?.periodKey?.length === 7 ? board.periodKey : String(board?.anchor || '').slice(0, 7)) || '');
+    }
+    if (nextGrain === 'year') {
+      next.set('year', String(board?.periodKey || board?.anchor || new Date().getFullYear()).slice(0, 4));
+    }
+    setParams(next, { replace: true });
+  }
+
+  function shiftPeriod(delta) {
+    if (!board) return;
+    const next = new URLSearchParams(params);
+    next.set('site', String(board.siteId || ''));
+    next.set('grain', grain);
+    if (grain === 'day') {
+      const d = new Date(`${board.periodKey || board.anchor}T12:00:00`);
+      d.setDate(d.getDate() + delta);
+      next.set('day', d.toISOString().slice(0, 10));
+    } else if (grain === 'week') {
+      const d = new Date(`${board.week}T12:00:00`);
+      d.setDate(d.getDate() + (delta * 7));
+      next.set('week', d.toISOString().slice(0, 10));
+    } else if (grain === 'month') {
+      const [y, m] = String(board.periodKey).split('-').map(Number);
+      const d = new Date(y, m - 1 + delta, 1);
+      next.set('month', `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    } else {
+      next.set('year', String(Number(board.periodKey) + delta));
+    }
+    setParams(next, { replace: true });
+  }
 
   if (!user.caps.roster) return <p className="page">You do not have access to this screen.</p>;
   if (error && !board) return <p className="page banner banner-bad">{error}</p>;
@@ -260,22 +364,118 @@ export function Roster() {
   return (
     <ListShell
       eyebrow="Operations"
-      title="Roster"
-      lede={selectedSite ? `${selectedSite.clientName} · ${selectedSite.name}` : 'Workers down the first column, days across the top. Click a shift for details.'}
+      title="Board"
+      lede={selectedSite
+        ? `${selectedSite.clientName} · ${selectedSite.name} — workers on the left, dates across the top.`
+        : 'Workers on the left, dates across the top. Switch day / week / month / year and assign shifts.'}
       primary={board.siteId ? <button className="button" type="button" onClick={() => setParam('new', '1')}>Add shift</button> : null}
-      secondary={board.siteId ? <Link className="button button-quiet" to={`/hr/sites/${board.siteId}`}>Site details</Link> : null}
+      secondary={(
+        <>
+          <Link className="button button-quiet" to="/hr/shifts">Worker shifts</Link>
+          {board.siteId ? <Link className="button button-quiet" to={`/hr/sites/${board.siteId}`}>Site details</Link> : null}
+        </>
+      )}
       stats={stats}
       toolbar={(
         <>
           <label>Site
-            <select value={board.siteId || ''} onChange={(e) => setParams({ site: e.target.value, week: board.week })}>
+            <select
+              value={board.siteId || ''}
+              onChange={(e) => {
+                const next = new URLSearchParams(params);
+                next.set('site', e.target.value);
+                next.set('grain', grain);
+                setParams(next, { replace: true });
+              }}
+            >
               {!board.sites.length ? <option value="">No sites yet</option> : null}
               {board.sites.map((site) => <option key={site.id} value={site.id}>{site.clientName} · {site.name}</option>)}
             </select>
           </label>
-          <label>Week starting
-            <input type="date" value={board.week} onChange={(e) => setParams({ site: String(board.siteId || ''), week: e.target.value })} />
-          </label>
+          <div className="filter-tabs">
+            {[
+              { id: 'day', label: 'Day' },
+              { id: 'week', label: 'Week' },
+              { id: 'month', label: 'Month' },
+              { id: 'year', label: 'Year' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`filter-tab${grain === item.id ? ' is-on' : ''}`}
+                onClick={() => setGrain(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div className="cal-toolbar att-month-nav">
+            <button className="button button-quiet" type="button" onClick={() => shiftPeriod(-1)}>Previous</button>
+            <strong>{board.periodKey || board.week}</strong>
+            <button className="button button-quiet" type="button" onClick={() => shiftPeriod(1)}>Next</button>
+          </div>
+          {grain === 'day' ? (
+            <label>Day
+              <input
+                type="date"
+                value={board.periodKey || board.anchor}
+                onChange={(e) => {
+                  const next = new URLSearchParams(params);
+                  next.set('site', String(board.siteId || ''));
+                  next.set('grain', 'day');
+                  next.set('day', e.target.value);
+                  setParams(next, { replace: true });
+                }}
+              />
+            </label>
+          ) : null}
+          {grain === 'week' ? (
+            <label>Week starting
+              <input
+                type="date"
+                value={board.week}
+                onChange={(e) => {
+                  const next = new URLSearchParams(params);
+                  next.set('site', String(board.siteId || ''));
+                  next.set('grain', 'week');
+                  next.set('week', e.target.value);
+                  setParams(next, { replace: true });
+                }}
+              />
+            </label>
+          ) : null}
+          {grain === 'month' ? (
+            <label>Month
+              <input
+                type="month"
+                value={board.periodKey}
+                onChange={(e) => {
+                  const next = new URLSearchParams(params);
+                  next.set('site', String(board.siteId || ''));
+                  next.set('grain', 'month');
+                  next.set('month', e.target.value);
+                  setParams(next, { replace: true });
+                }}
+              />
+            </label>
+          ) : null}
+          {grain === 'year' ? (
+            <label>Year
+              <input
+                type="number"
+                min="2020"
+                max="2100"
+                value={board.periodKey}
+                onChange={(e) => {
+                  const next = new URLSearchParams(params);
+                  next.set('site', String(board.siteId || ''));
+                  next.set('grain', 'year');
+                  next.set('year', e.target.value);
+                  setParams(next, { replace: true });
+                }}
+              />
+            </label>
+          ) : null}
           <label>Find worker
             <input value={search} placeholder="Worker name" onChange={(e) => setSearch(e.target.value)} />
           </label>
@@ -346,132 +546,244 @@ export function Roster() {
             </form>
           ) : null}
 
-          <div className={`roster-table-layout${selected ? ' has-panel' : ''}`}>
+          <div className={`roster-table-layout roster-board-fit grain-${grain}${selected ? ' has-panel' : ''}`}>
             <div className="roster-table-card section-card">
-              <div className="roster-matrix-scroll">
-                <table className="roster-neat-table">
-                  <thead>
-                    <tr>
-                      <th className="roster-neat-worker">Worker</th>
-                      {(board.dates || []).map((date) => (
-                        <th key={date}>
-                          <div className="roster-neat-day">
-                            <strong>{weekdayLabel(date)}</strong>
-                            <span className="hint">{date}</span>
-                          </div>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {workerRows.length ? workerRows.map((row) => (
-                      <tr key={row.key}>
-                        <th className="roster-neat-worker">
-                          <div className="roster-neat-worker-cell">
-                            <strong>{row.name}</strong>
-                            {row.key === 'open' ? <span className="pill pill-warn">open</span> : null}
-                          </div>
-                        </th>
-                        {(board.dates || []).map((date) => {
-                          const cells = row.shiftsByDate[date] || [];
+              {grain === 'day' ? (
+                <div className="roster-day-agenda">
+                  <div className="section-card-head" style={{ marginBottom: '0.25rem' }}>
+                    <h3>{weekdayLabel(board.periodKey || board.anchor, 'day')}</h3>
+                    <button
+                      className="button button-quiet"
+                      type="button"
+                      onClick={() => {
+                        setDraft((current) => ({
+                          ...current,
+                          startDate: board.periodKey || board.anchor,
+                          endDate: board.periodKey || board.anchor,
+                          workerId: '',
+                        }));
+                        setParam('new', '1');
+                      }}
+                    >
+                      + Add shift
+                    </button>
+                  </div>
+                  {workerRows.length ? workerRows.map((row) => {
+                    const dayKey = columns[0];
+                    const cells = row.shiftsByDate[dayKey] || [];
+                    if (!cells.length && row.key === 'open') return null;
+                    return (
+                      <div key={row.key} className="stack" style={{ gap: '0.45rem' }}>
+                        <div className="roster-neat-worker-cell" style={{ padding: '0 0.15rem' }}>
+                          <strong>{row.name}</strong>
+                          {row.key === 'open' ? <span className="pill pill-warn">open</span> : null}
+                        </div>
+                        {cells.length ? cells.map((shift) => {
+                          const status = statusOf(shift);
+                          const pay = shift.payAmount || shift.paidAmount || '';
                           return (
-                            <td key={`${row.key}-${date}`}>
-                              <div className="roster-neat-cell">
-                                {cells.length ? cells.map((shift) => {
-                                  const status = statusOf(shift);
-                                  const pay = shift.payAmount || shift.paidAmount || '';
-                                  return (
+                            <button
+                              type="button"
+                              key={shift.id}
+                              className={`roster-day-agenda-card ${status}${selectedId === shift.id ? ' is-selected' : ''}`}
+                              onClick={() => openShiftDetail(shift.id)}
+                            >
+                              <div className="roster-day-agenda-main">
+                                <strong>{shift.startTime}–{shift.endTime}</strong>
+                                <span className="hint">{pay ? `Pay AED ${pay}` : 'No pay set'}{shift.notes ? ` · ${shift.notes}` : ''}</span>
+                              </div>
+                              <span className={`pill ${statusTone(status)}`}>{status}</span>
+                            </button>
+                          );
+                        }) : (
+                          <button
+                            type="button"
+                            className="roster-neat-empty"
+                            style={{ minHeight: '3rem' }}
+                            onClick={() => {
+                              setDraft((current) => ({
+                                ...current,
+                                startDate: dayKey,
+                                endDate: dayKey,
+                                workerId: row.workerId ? String(row.workerId) : '',
+                              }));
+                              setParam('new', '1');
+                            }}
+                          >
+                            + Assign {row.name}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }) : <div className="empty-card">No workers or shifts for this day.</div>}
+                </div>
+              ) : (
+                <div className="roster-matrix-scroll">
+                  <table className="roster-neat-table">
+                    <thead>
+                      <tr>
+                        <th className="roster-neat-worker">Worker</th>
+                        {columns.map((date) => (
+                          <th key={date}>
+                            <div className="roster-neat-day">
+                              <strong>{weekdayLabel(date, board.grain || grain)}</strong>
+                              {grain === 'week' ? <span className="hint">{date.slice(5)}</span> : null}
+                              {grain === 'month' ? <span className="hint">{String(date).slice(-2)}</span> : null}
+                            </div>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {workerRows.length ? workerRows.map((row) => (
+                        <tr key={row.key}>
+                          <th className="roster-neat-worker">
+                            <div className="roster-neat-worker-cell">
+                              <strong>{row.name}</strong>
+                              {row.key === 'open' ? <span className="pill pill-warn">open</span> : null}
+                            </div>
+                          </th>
+                          {columns.map((date) => {
+                            const cells = row.shiftsByDate[date] || [];
+                            const assignDate = grain === 'year' ? `${date}-01` : date;
+                            return (
+                              <td key={`${row.key}-${date}`}>
+                                <div className="roster-neat-cell">
+                                  {cells.length ? (
+                                    grain === 'year' ? (
+                                      <button
+                                        type="button"
+                                        className={`roster-neat-shift ${cells.some((s) => statusOf(s) === 'pending') ? 'pending' : 'accepted'}`}
+                                        onClick={() => {
+                                          const next = new URLSearchParams(params);
+                                          next.set('grain', 'month');
+                                          next.set('month', date);
+                                          next.set('site', String(board.siteId || ''));
+                                          setParams(next, { replace: true });
+                                        }}
+                                        title="Open this month"
+                                      >
+                                        <strong>{cells.length}</strong>
+                                        <span className="hint">{cells.length === 1 ? 'shift' : 'shifts'} · open month</span>
+                                      </button>
+                                    ) : cells.map((shift) => {
+                                      const status = statusOf(shift);
+                                      const pay = shift.payAmount || shift.paidAmount || '';
+                                      return (
+                                        <button
+                                          type="button"
+                                          key={shift.id}
+                                          className={`roster-neat-shift ${status}${selectedId === shift.id ? ' is-selected' : ''}${grain === 'month' ? ' roster-month-chip' : ''}`}
+                                          onClick={() => openShiftDetail(shift.id)}
+                                          title={`${shift.startTime}–${shift.endTime} · ${status}${pay ? ` · AED ${pay}` : ''}`}
+                                        >
+                                          {grain === 'month' ? (
+                                            <>
+                                              <span className={`roster-status-dot ${status}`} aria-hidden="true" />
+                                              <strong>{String(shift.startTime || '').slice(0, 5)}</strong>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <strong>{shift.startTime}–{shift.endTime}</strong>
+                                              <span className={`pill ${statusTone(status)}`}>{status}</span>
+                                              <div className="roster-neat-pay">
+                                                {pay ? <>AED {pay}</> : <span className="hint">No pay</span>}
+                                              </div>
+                                            </>
+                                          )}
+                                        </button>
+                                      );
+                                    })
+                                  ) : (
                                     <button
                                       type="button"
-                                      key={shift.id}
-                                      className={`roster-neat-shift ${status}${selectedId === shift.id ? ' is-selected' : ''}`}
-                                      onClick={() => openShiftDetail(shift.id)}
+                                      className="roster-neat-empty"
+                                      onClick={() => {
+                                        setDraft((current) => ({
+                                          ...current,
+                                          startDate: assignDate,
+                                          endDate: assignDate,
+                                          workerId: row.workerId ? String(row.workerId) : '',
+                                        }));
+                                        setParam('new', '1');
+                                      }}
                                     >
-                                      <strong>{shift.startTime}–{shift.endTime}</strong>
-                                      <span className={`pill ${statusTone(status)}`}>{status}</span>
-                                      <div className="roster-neat-pay">
-                                        {pay ? <>Pay <strong>AED {pay}</strong></> : <span className="hint">No pay set</span>}
-                                      </div>
-                                      {shift.notes ? <div className="hint">{shift.notes}</div> : null}
+                                      +
                                     </button>
-                                  );
-                                }) : (
-                                  <button
-                                    type="button"
-                                    className="roster-neat-empty"
-                                    onClick={() => {
-                                      setDraft((current) => ({
-                                        ...current,
-                                        startDate: date,
-                                        endDate: date,
-                                        workerId: row.workerId ? String(row.workerId) : '',
-                                      }));
-                                      setParam('new', '1');
-                                    }}
-                                  >
-                                    + Add
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    )) : (
-                      <tr>
-                        <td colSpan={(board.dates?.length || 0) + 1}>
-                          <div className="empty-card">No workers or shifts in this view.</div>
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                                  )}
+                                </div>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      )) : (
+                        <tr>
+                          <td colSpan={columns.length + 1}>
+                            <div className="empty-card">No workers or shifts in this view.</div>
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             {selected ? (
               <aside className="roster-panel section-card">
-                <div className="section-card-head">
+                <div className="section-card-head roster-panel-head">
                   <div>
-                    <h3>{editing ? 'Edit shift' : 'Shift detail'}</h3>
+                    <p className="eyebrow">Shift</p>
+                    <h3>{editing ? 'Edit shift' : selected.workerName || 'Open slot'}</h3>
                     <p className="hint">{selected.workDate} · {selected.startTime}–{selected.endTime}</p>
                   </div>
                   <div className="roster-panel-actions">
                     {!editing ? (
                       <IconButton name="edit" label="Edit shift" onClick={() => setEditing(true)} />
                     ) : null}
-                    <button className="button button-quiet" type="button" onClick={closeShiftPanel}>Close</button>
+                    <IconButton name="close" label="Close" onClick={closeShiftPanel} />
                   </div>
                 </div>
 
                 {!editing ? (
                   <div className="roster-shift-detail">
-                    <p>
+                    <div className="roster-detail-hero">
                       <span className={`pill ${statusTone(statusOf(selected))}`}>{statusOf(selected)}</span>
-                    </p>
-                    <dl className="roster-detail-list">
-                      <div>
-                        <dt>Worker</dt>
-                        <dd>{selected.workerName || 'Open slot'}</dd>
-                      </div>
-                      <div>
-                        <dt>Time</dt>
-                        <dd>{selected.startTime}–{selected.endTime}</dd>
-                      </div>
-                      <div>
-                        <dt>Pay</dt>
-                        <dd>
+                      <strong>
+                        {(selected.payAmount || selected.paidAmount)
+                          ? `AED ${selected.payAmount || selected.paidAmount}`
+                          : 'Pay not set'}
+                      </strong>
+                    </div>
+                    <div className="roster-detail-facts">
+                      <article className="roster-detail-fact">
+                        <span>Worker</span>
+                        <strong>{selected.workerName || 'Open slot'}</strong>
+                      </article>
+                      <article className="roster-detail-fact">
+                        <span>Date</span>
+                        <strong>{selected.workDate}</strong>
+                      </article>
+                      <article className="roster-detail-fact">
+                        <span>Time</span>
+                        <strong>{selected.startTime}–{selected.endTime}</strong>
+                      </article>
+                      <article className="roster-detail-fact">
+                        <span>Pay / day</span>
+                        <strong>
                           {(selected.payAmount || selected.paidAmount)
                             ? `AED ${selected.payAmount || selected.paidAmount}`
-                            : 'Not set'}
-                        </dd>
+                            : '—'}
+                        </strong>
+                      </article>
+                    </div>
+                    {selected.notes ? (
+                      <div className="roster-detail-note">
+                        <span>Notes</span>
+                        <p>{selected.notes}</p>
                       </div>
-                      <div>
-                        <dt>Notes</dt>
-                        <dd>{selected.notes || '—'}</dd>
-                      </div>
-                    </dl>
-                    {selected.rejectReason ? <p className="hint">Reject reason: {selected.rejectReason}</p> : null}
+                    ) : null}
+                    {selected.rejectReason ? <p className="banner banner-bad">Rejected: {selected.rejectReason}</p> : null}
                   </div>
                 ) : (
                   <>

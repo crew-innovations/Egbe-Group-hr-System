@@ -1,9 +1,11 @@
+import { IconButton } from '../icons';
+
 export function PdfPreviewModal({ title, src, downloadHref, onClose }) {
   if (!src) return null;
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={title || 'PDF preview'}>
+    <div className="modal-backdrop pdf-modal-backdrop" role="dialog" aria-modal="true" aria-label={title || 'PDF preview'}>
       <div className="modal-card pdf-modal">
-        <div className="modal-head">
+        <div className="modal-head pdf-modal-head">
           <div>
             <p className="eyebrow">Document</p>
             <h2>{title || 'PDF preview'}</h2>
@@ -14,15 +16,17 @@ export function PdfPreviewModal({ title, src, downloadHref, onClose }) {
                 Download PDF
               </a>
             ) : null}
-            <button className="button button-quiet" type="button" onClick={onClose}>Close</button>
+            <IconButton name="close" label="Close" onClick={onClose} />
           </div>
         </div>
-        <object className="pdf-frame" data={src} type="application/pdf" title={title || 'PDF'}>
-          <p className="hint">
-            Preview unavailable in this browser.{' '}
-            {downloadHref ? <a href={downloadHref}>Download the PDF</a> : null}
+        <div className="pdf-modal-body">
+          <iframe className="pdf-frame" src={src} title={title || 'PDF'} />
+          <p className="hint pdf-mobile-fallback">
+            If the preview does not scroll here,{' '}
+            {downloadHref ? <a href={downloadHref}>download the PDF</a> : <a href={src} target="_blank" rel="noreferrer">open it</a>}
+            .
           </p>
-        </object>
+        </div>
       </div>
     </div>
   );

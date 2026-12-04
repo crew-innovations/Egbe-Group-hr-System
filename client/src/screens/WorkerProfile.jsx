@@ -711,9 +711,9 @@ export function WorkerProfile({ creating = false }) {
         </SectionCard>
       ) : null}
       {section === 'placements' ? (
-        <SectionCard title="Placements" lede="Long-term company and site assignment. Day/time shifts live on Roster.">
+        <SectionCard title="Placements" lede="Long-term company and site assignment. Day/time shifts live under Operations → Shifts / Board.">
         <div>
-          <p className="hint"><Link to="/hr/roster">Open roster</Link></p>
+          <p className="hint"><Link to={`/hr/shifts?worker=${worker.id}`}>Open shifts</Link> · <Link to="/hr/board">Board</Link></p>
           <ul className="plain">
             {(worker.placements || []).map((row) => (
               <li key={row.id}>

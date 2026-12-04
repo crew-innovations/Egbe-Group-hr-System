@@ -20,10 +20,30 @@ function dayNum(date) {
   return Number(String(date).slice(-2));
 }
 
+function mondayOf(dateIso) {
+  const d = new Date(`${dateIso}T12:00:00`);
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return d.toISOString().slice(0, 10);
+}
+
+function weekDates(weekStart) {
+  const start = new Date(`${weekStart}T12:00:00`);
+  return Array.from({ length: 7 }, (_, i) => {
+    const date = new Date(start);
+    date.setDate(start.getDate() + i);
+    return date.toISOString().slice(0, 10);
+  });
+}
+
 export function Attendance() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
-  const view = params.get('view') || 'calendar';
+  const view = ['month', 'week', 'day', 'worker', 'calendar', 'punches'].includes(params.get('view'))
+    ? params.get('view')
+    : 'month';
+  const grain = view === 'calendar' ? 'month' : view === 'punches' ? 'day' : view;
   const month = params.get('month') || (() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -31,6 +51,8 @@ export function Attendance() {
   const siteId = params.get('siteId') || '';
   const search = params.get('search') || '';
   const date = params.get('date') || new Date().toISOString().slice(0, 10);
+  const week = params.get('week') || mondayOf(date);
+  const workerId = params.get('worker') || '';
   const exceptionsOnly = params.get('exceptions') === '1';
 
   const [calendar, setCalendar] = useState(null);
@@ -50,45 +72,56 @@ export function Attendance() {
     setParams(next, { replace: true });
   }
 
+  const needsCalendar = grain === 'month' || grain === 'week' || grain === 'worker';
+  const needsPunches = grain === 'day';
+
   useEffect(() => {
     if (!user.caps.attendance) return;
-    if (view !== 'calendar') return;
+    if (!needsCalendar) return;
     setCalendar(null);
     api.attendanceCalendar({ month, siteId })
       .then(setCalendar)
       .catch((err) => setError(err.message));
-  }, [user.caps.attendance, view, month, siteId]);
+  }, [user.caps.attendance, needsCalendar, month, siteId]);
 
   useEffect(() => {
     if (!user.caps.attendance) return;
-    if (view !== 'punches') return;
+    if (!needsPunches) return;
     api.attendance({
       date,
       siteId,
       exceptions: exceptionsOnly ? '1' : '',
     }).then(setData).catch((err) => setError(err.message));
-  }, [user.caps.attendance, view, date, siteId, exceptionsOnly]);
+  }, [user.caps.attendance, needsPunches, date, siteId, exceptionsOnly]);
 
   useEffect(() => {
     if (!user.caps.attendance) return;
-    if (view !== 'punches') return;
     api.workers({ basic: '1' }).then((payload) => setWorkers(payload.workers || [])).catch(() => setWorkers([]));
-  }, [user.caps.attendance, view]);
+  }, [user.caps.attendance]);
 
   const sites = calendar?.sites || data?.sites || [];
+  const weekCols = useMemo(() => weekDates(week), [week]);
 
   const visibleWorkers = useMemo(() => {
     if (!calendar?.workers) return [];
+    let list = calendar.workers;
+    if (grain === 'worker' && workerId) {
+      list = list.filter((w) => String(w.id) === String(workerId));
+    }
     const q = search.trim().toLowerCase();
-    if (!q) return calendar.workers;
-    return calendar.workers.filter((w) => w.name.toLowerCase().includes(q));
-  }, [calendar, search]);
+    if (!q) return list;
+    return list.filter((w) => w.name.toLowerCase().includes(q));
+  }, [calendar, search, grain, workerId]);
+
+  const matrixDates = grain === 'week'
+    ? weekCols
+    : (calendar?.dates || []);
 
   if (!user.caps.attendance) return <p className="page">You do not have access to this screen.</p>;
-  if (view === 'calendar' && error && !calendar) return <p className="page banner banner-bad">{error}</p>;
-  if (view === 'punches' && error && !data) return <p className="page banner banner-bad">{error}</p>;
-  if (view === 'calendar' && !calendar) return <PageSkeleton />;
-  if (view === 'punches' && !data) return <PageSkeleton />;
+  if (needsCalendar && error && !calendar) return <p className="page banner banner-bad">{error}</p>;
+  if (needsPunches && error && !data) return <p className="page banner banner-bad">{error}</p>;
+  if (needsCalendar && !calendar) return <PageSkeleton />;
+  if (needsPunches && !data) return <PageSkeleton />;
 
   async function decide(id, decision) {
     setError('');
@@ -116,7 +149,7 @@ export function Attendance() {
       });
       setMessage('Office punch saved.');
       setOffice({ workerId: '', siteId: office.siteId || siteId, kind: 'in', workDate: '' });
-      if (view === 'punches') {
+      if (needsPunches) {
         setData(await api.attendance({ date, siteId, exceptions: exceptionsOnly ? '1' : '' }));
       } else {
         setCalendar(await api.attendanceCalendar({ month, siteId }));
@@ -130,41 +163,84 @@ export function Attendance() {
 
   return (
     <ListShell
-      eyebrow="Attendance"
+      eyebrow="People"
       title="Attendance"
-      lede="Month calendar — P present, A absent (rostered day with no attendance), L approved leave. Punch review stays on Punches."
+      lede="Browse by month, week, day, or worker — P present, A absent on a past rostered day, L approved leave."
       primary={<Link className="button" to="/hr/timesheets">Timesheets</Link>}
       secondary={(
         <button className="button button-quiet" type="button" onClick={() => setToolsOpen((v) => !v)}>
           {toolsOpen ? 'Hide tools' : 'Office tools'}
         </button>
       )}
-      stats={view === 'calendar' ? [
-        { key: 'workers', label: 'Workers', value: summary.workers, tone: 'green', icon: 'W' },
+      stats={needsCalendar ? [
+        { key: 'workers', label: 'Workers', value: grain === 'worker' ? visibleWorkers.length : summary.workers, tone: 'green', icon: 'W' },
         { key: 'present', label: 'Present days', value: summary.presentDays, tone: 'green', icon: 'P' },
         { key: 'absent', label: 'Absent days', value: summary.absentDays, tone: 'bad', icon: 'A' },
         { key: 'leave', label: 'Leave days', value: summary.leaveDays ?? 0, tone: 'warn', icon: 'L' },
       ] : [
-        { key: 'punches', label: 'Punches today', value: data?.punches?.length || 0, tone: 'green', icon: 'P' },
+        { key: 'punches', label: 'Punches', value: data?.punches?.length || 0, tone: 'green', icon: 'P' },
         { key: 'exceptions', label: 'Exceptions', value: data?.exceptions || 0, tone: 'gold', icon: '!' },
       ]}
       tabs={[
-        { value: 'calendar', label: 'Calendar' },
-        { value: 'punches', label: 'Punches', count: data?.exceptions },
+        { value: 'month', label: 'Month' },
+        { value: 'week', label: 'Week' },
+        { value: 'day', label: 'Day' },
+        { value: 'worker', label: 'By worker' },
       ]}
-      tab={view}
-      onTab={(value) => setParam('view', value === 'calendar' ? '' : value)}
+      tab={grain}
+      onTab={(value) => setParam('view', value)}
       toolbar={(
         <>
-          {view === 'calendar' ? (
+          {grain === 'month' || grain === 'worker' ? (
             <div className="cal-toolbar att-month-nav">
               <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, -1))}>Previous</button>
               <strong>{monthLabel(month)}</strong>
               <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, 1))}>Next</button>
             </div>
-          ) : (
+          ) : null}
+          {grain === 'week' ? (
+            <div className="cal-toolbar att-month-nav">
+              <button
+                className="button button-quiet"
+                type="button"
+                onClick={() => {
+                  const d = new Date(`${week}T12:00:00`);
+                  d.setDate(d.getDate() - 7);
+                  setParam('week', d.toISOString().slice(0, 10));
+                }}
+              >
+                Previous
+              </button>
+              <strong>Week of {week}</strong>
+              <button
+                className="button button-quiet"
+                type="button"
+                onClick={() => {
+                  const d = new Date(`${week}T12:00:00`);
+                  d.setDate(d.getDate() + 7);
+                  setParam('week', d.toISOString().slice(0, 10));
+                }}
+              >
+                Next
+              </button>
+              <label>Week starting
+                <input type="date" value={week} onChange={(e) => setParam('week', mondayOf(e.target.value))} />
+              </label>
+            </div>
+          ) : null}
+          {grain === 'day' ? (
             <label>Date<input type="date" value={date} onChange={(e) => setParam('date', e.target.value)} /></label>
-          )}
+          ) : null}
+          {grain === 'worker' ? (
+            <label>Worker
+              <select value={workerId} onChange={(e) => setParam('worker', e.target.value)}>
+                <option value="">All workers</option>
+                {(calendar?.workers || workers).map((worker) => (
+                  <option key={worker.id} value={worker.id}>{worker.name}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label>Site
             <select value={siteId} onChange={(e) => setParam('siteId', e.target.value)}>
               <option value="">All sites</option>
@@ -173,7 +249,7 @@ export function Attendance() {
               ))}
             </select>
           </label>
-          {view === 'calendar' ? (
+          {needsCalendar ? (
             <label>Search worker
               <input value={search} placeholder="Name" onChange={(e) => setParam('search', e.target.value)} />
             </label>
@@ -201,7 +277,7 @@ export function Attendance() {
                 workerIds: String(crew.workerIds || '').split(/[\s,]+/).map(Number).filter(Boolean),
               });
               setMessage(`Crew clock saved for ${result.count} worker(s).`);
-              if (view === 'calendar') setCalendar(await api.attendanceCalendar({ month, siteId }));
+              if (needsCalendar) setCalendar(await api.attendanceCalendar({ month, siteId }));
               else setData(await api.attendance({ date, siteId, exceptions: exceptionsOnly ? '1' : '' }));
             } catch (err) {
               setError(err.message);
@@ -259,15 +335,15 @@ export function Attendance() {
         </div>
       ) : null}
 
-      {view === 'calendar' ? (
+      {needsCalendar ? (
         visibleWorkers.length === 0 ? <div className="empty-card">No workers to show.</div> : (
           <div className="att-matrix-wrap">
             <table className="att-matrix">
               <thead>
                 <tr>
                   <th className="att-name-col">Worker</th>
-                  {calendar.dates.map((d) => (
-                    <th key={d} title={d}>{dayNum(d)}</th>
+                  {matrixDates.map((d) => (
+                    <th key={d} title={d}>{grain === 'week' ? d.slice(5) : dayNum(d)}</th>
                   ))}
                   <th>P</th>
                   <th>A</th>
@@ -275,25 +351,30 @@ export function Attendance() {
                 </tr>
               </thead>
               <tbody>
-                {visibleWorkers.map((worker) => (
-                  <tr key={worker.id}>
-                    <td className="att-name-col">
-                      <Link to={`/hr/workers/${worker.id}`}>{worker.name}</Link>
-                    </td>
-                    {calendar.dates.map((d) => {
-                      const mark = worker.marks?.[d] || '';
-                      const tone = mark === 'P' ? 'att-p' : mark === 'A' ? 'att-a' : mark === 'L' ? 'att-l' : 'att-blank';
-                      return (
-                        <td key={d} className={tone}>
-                          {mark || '·'}
-                        </td>
-                      );
-                    })}
-                    <td className="att-sum">{worker.presentCount}</td>
-                    <td className="att-sum">{worker.absentCount}</td>
-                    <td className="att-sum">{worker.leaveCount || 0}</td>
-                  </tr>
-                ))}
+                {visibleWorkers.map((worker) => {
+                  const present = matrixDates.filter((d) => worker.marks?.[d] === 'P').length;
+                  const absent = matrixDates.filter((d) => worker.marks?.[d] === 'A').length;
+                  const leave = matrixDates.filter((d) => worker.marks?.[d] === 'L').length;
+                  return (
+                    <tr key={worker.id}>
+                      <td className="att-name-col">
+                        <Link to={`/hr/workers/${worker.id}`}>{worker.name}</Link>
+                      </td>
+                      {matrixDates.map((d) => {
+                        const mark = worker.marks?.[d] || '';
+                        const tone = mark === 'P' ? 'att-p' : mark === 'A' ? 'att-a' : mark === 'L' ? 'att-l' : 'att-blank';
+                        return (
+                          <td key={d} className={tone}>
+                            {mark || '·'}
+                          </td>
+                        );
+                      })}
+                      <td className="att-sum">{grain === 'week' ? present : worker.presentCount}</td>
+                      <td className="att-sum">{grain === 'week' ? absent : worker.absentCount}</td>
+                      <td className="att-sum">{grain === 'week' ? leave : (worker.leaveCount || 0)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
             <p className="hint">P = present · A = absent on a past rostered day with no attendance · L = approved leave · future roster days stay blank</p>

@@ -215,7 +215,7 @@ export function JobOrder() {
       ]}
       moreActions={(
         <>
-          <Link className="button button-quiet" to="/hr/roster">Open roster</Link>
+          <Link className="button button-quiet" to="/hr/board">Open board</Link>
           {order.contractId ? (
             <Link className="button button-quiet" to={`/hr/contracts/${order.contractId}`}>Open contract</Link>
           ) : null}

@@ -155,6 +155,7 @@ export function MyShiftsWeek({
         };
       });
       setSelected((current) => (current?.id === saved.id ? { ...current, ...saved } : current));
+      window.dispatchEvent(new Event('egbe-queues'));
       onChanged?.();
     } catch (err) {
       setError(err.message);
@@ -178,6 +179,7 @@ export function MyShiftsWeek({
       }
       toast.success(`Accepted ${pending.length} shift(s).`);
       load(monthMode ? month : week);
+      window.dispatchEvent(new Event('egbe-queues'));
       onChanged?.();
       setSelected(null);
     } catch (err) {
@@ -238,60 +240,119 @@ export function MyShiftsWeek({
           {monthMode ? 'No shifts assigned to you in this month.' : 'No shifts assigned to you in this week.'}
         </div>
       ) : monthMode ? (
-        <div className="cal-grid me-shifts-month">
-          {weekdays.map((day) => <div key={day} className="cal-head">{day}</div>)}
-          {monthCells.map((date, index) => {
-            if (!date) return <div key={`pad-${index}`} className="cal-cell cal-empty" />;
-            const dayShifts = byDate[date] || [];
-            return (
-              <div key={date} className={`cal-cell me-shift-day${dayShifts.length ? ' has-shifts' : ''}`}>
-                <span className="cal-day">{Number(date.slice(-2))}</span>
-                <div className="me-shift-day-list">
+        <>
+          <div className="cal-grid me-shifts-month me-shifts-month-desktop">
+            {weekdays.map((day) => <div key={day} className="cal-head">{day}</div>)}
+            {monthCells.map((date, index) => {
+              if (!date) return <div key={`pad-${index}`} className="cal-cell cal-empty" />;
+              const dayShifts = byDate[date] || [];
+              return (
+                <div key={date} className={`cal-cell me-shift-day${dayShifts.length ? ' has-shifts' : ''}`}>
+                  <span className="cal-day">{Number(date.slice(-2))}</span>
+                  <div className="me-shift-day-list">
+                    {dayShifts.map((shift) => (
+                      <button
+                        key={shift.id}
+                        type="button"
+                        className={`me-shift-chip${shift.assignmentStatus === 'pending' ? ' is-pending' : ''}`}
+                        onClick={() => openShift(shift)}
+                      >
+                        <strong>{shift.startTime}–{shift.endTime}</strong>
+                        <span>{shift.siteName || shift.clientName}</span>
+                        <span className={`pill ${statusTone(shift.assignmentStatus)}`}>{shift.assignmentStatus}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="me-shifts-mobile-list me-shifts-month-list">
+            <p className="hint">All shifts this month</p>
+            {(board.dates || []).filter((date) => (byDate[date] || []).length).map((date) => (
+              <section className="me-shift-mobile-day" key={date}>
+                <header>
+                  <strong>{weekdayLabel(date)}</strong>
+                  <span className="pill">{(byDate[date] || []).length}</span>
+                </header>
+                {(byDate[date] || []).map((shift) => (
+                  <button
+                    key={shift.id}
+                    type="button"
+                    className={`me-shift-mobile-card${shift.assignmentStatus === 'pending' ? ' is-pending' : ''}`}
+                    onClick={() => openShift(shift)}
+                  >
+                    <div>
+                      <strong>{shift.startTime}–{shift.endTime}</strong>
+                      <p>{shift.clientName}</p>
+                      <p className="hint">{shift.siteName}{shift.payAmount ? ` · AED ${shift.payAmount}/day` : ''}</p>
+                    </div>
+                    <span className={`pill ${statusTone(shift.assignmentStatus)}`}>{shift.assignmentStatus}</span>
+                  </button>
+                ))}
+              </section>
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className={`roster-week me-shifts-week-desktop${compact ? ' me-shifts-compact' : ''}`}>
+            {(board.dates || []).map((date) => {
+              const dayShifts = byDate[date] || [];
+              return (
+                <article className="roster-day" key={date}>
+                  <div className="roster-day-head">
+                    <h3>{weekdayLabel(date)}</h3>
+                    <span className="pill">{dayShifts.length}</span>
+                  </div>
+                  {dayShifts.length ? dayShifts.map((shift) => (
+                    <button
+                      key={shift.id}
+                      type="button"
+                      className={`roster-shift me-shift-card${shift.assignmentStatus === 'pending' ? ' roster-shift-open' : ''}`}
+                      onClick={() => openShift(shift)}
+                    >
+                      <strong>{shift.startTime}–{shift.endTime}</strong>
+                      <p>{shift.clientName}</p>
+                      <p className="hint">{shift.siteName}</p>
+                      {shift.payAmount ? <p className="hint">AED {shift.payAmount}/day</p> : null}
+                      <span className={`pill ${statusTone(shift.assignmentStatus)}`}>{shift.assignmentStatus}</span>
+                    </button>
+                  )) : <p className="hint">No shift</p>}
+                </article>
+              );
+            })}
+          </div>
+          <div className="me-shifts-mobile-list">
+            {(board.dates || []).map((date) => {
+              const dayShifts = byDate[date] || [];
+              if (!dayShifts.length) return null;
+              return (
+                <section className="me-shift-mobile-day" key={date}>
+                  <header>
+                    <strong>{weekdayLabel(date)}</strong>
+                    <span className="pill">{dayShifts.length}</span>
+                  </header>
                   {dayShifts.map((shift) => (
                     <button
                       key={shift.id}
                       type="button"
-                      className={`me-shift-chip${shift.assignmentStatus === 'pending' ? ' is-pending' : ''}`}
+                      className={`me-shift-mobile-card${shift.assignmentStatus === 'pending' ? ' is-pending' : ''}`}
                       onClick={() => openShift(shift)}
                     >
-                      <strong>{shift.startTime}–{shift.endTime}</strong>
-                      <span>{shift.siteName || shift.clientName}</span>
+                      <div>
+                        <strong>{shift.startTime}–{shift.endTime}</strong>
+                        <p>{shift.clientName}</p>
+                        <p className="hint">{shift.siteName}{shift.payAmount ? ` · AED ${shift.payAmount}/day` : ''}</p>
+                      </div>
                       <span className={`pill ${statusTone(shift.assignmentStatus)}`}>{shift.assignmentStatus}</span>
                     </button>
                   ))}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className={`roster-week${compact ? ' me-shifts-compact' : ''}`}>
-          {(board.dates || []).map((date) => {
-            const dayShifts = byDate[date] || [];
-            return (
-              <article className="roster-day" key={date}>
-                <div className="roster-day-head">
-                  <h3>{weekdayLabel(date)}</h3>
-                  <span className="pill">{dayShifts.length}</span>
-                </div>
-                {dayShifts.length ? dayShifts.map((shift) => (
-                  <button
-                    key={shift.id}
-                    type="button"
-                    className={`roster-shift me-shift-card${shift.assignmentStatus === 'pending' ? ' roster-shift-open' : ''}`}
-                    onClick={() => openShift(shift)}
-                  >
-                    <strong>{shift.startTime}–{shift.endTime}</strong>
-                    <p>{shift.clientName}</p>
-                    <p className="hint">{shift.siteName}</p>
-                    {shift.payAmount ? <p className="hint">AED {shift.payAmount}/day</p> : null}
-                    <span className={`pill ${statusTone(shift.assignmentStatus)}`}>{shift.assignmentStatus}</span>
-                  </button>
-                )) : <p className="hint">No shift</p>}
-              </article>
-            );
-          })}
-        </div>
+                </section>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {selected ? (

@@ -7,9 +7,9 @@ export function MeShifts() {
     <ListShell
       eyebrow="Operations"
       title="My shifts"
-      lede="Your roster for the month — same shift detail and accept/reject flow as HR roster assignments."
+      lede="Your month board — tap a shift for map, pay, and accept or reject. New assignments show as pending."
     >
-      <SectionCard title="Month roster" lede="Tap a shift for site map, pay, and accept or reject.">
+      <SectionCard title="Month roster" lede="Full month calendar — tap any shift for map, pay, and accept or reject.">
         <MyShiftsWeek view="month" />
       </SectionCard>
     </ListShell>

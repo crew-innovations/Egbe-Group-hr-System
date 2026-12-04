@@ -6,6 +6,7 @@ import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { LedgerSummary, LedgerTable } from '../components/LedgerTable';
 import { useToast } from '../toast';
+import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
 function monthNow() {
@@ -31,11 +32,28 @@ const TABS = [
   { value: 'clients', label: 'Clients' },
 ];
 
-export function Finance() {
+const TAB_META = {
+  own: {
+    title: 'Own workers',
+    lede: 'Own-employee ledgers, advances, allowances, and payslips — broader finance view for payroll staff.',
+  },
+  supplied: {
+    title: 'Supplied workers',
+    lede: 'Supplied-worker ledgers and unpaid accepted shift pay for the selected period.',
+  },
+  clients: {
+    title: 'Clients',
+    lede: 'Client AR ledgers, job-order invoicing, and payment receipts.',
+  },
+};
+
+export function Finance({ forcedTab } = {}) {
   const { user } = useAuth();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some((item) => item.value === params.get('tab')) ? params.get('tab') : 'own';
+  const tab = TABS.some((item) => item.value === forcedTab)
+    ? forcedTab
+    : (TABS.some((item) => item.value === params.get('tab')) ? params.get('tab') : 'own');
   const [period, setPeriod] = useState(monthNow);
   const [rows, setRows] = useState([]);
   const [selectedId, setSelectedId] = useState('');
@@ -54,6 +72,9 @@ export function Finance() {
   const [pendingAllowances, setPendingAllowances] = useState([]);
   const [markPaidBusyId, setMarkPaidBusyId] = useState(null);
   const [clientJobOrders, setClientJobOrders] = useState([]);
+  const [pdfPreview, setPdfPreview] = useState(null);
+  const [partySearch, setPartySearch] = useState('');
+  const [panel, setPanel] = useState('ledger');
 
   const canWorkers = user.caps.requestManage || user.caps.workerEditPay;
   const canPay = user.caps.workerEditPay;
@@ -67,6 +88,42 @@ export function Finance() {
     () => rows.find((row) => String(row.id) === String(selectedId)) || null,
     [rows, selectedId],
   );
+
+  const filteredRows = useMemo(() => {
+    const q = partySearch.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((row) => (
+      String(row.name || '').toLowerCase().includes(q)
+      || String(row.trade || '').toLowerCase().includes(q)
+    ));
+  }, [rows, partySearch]);
+
+  const panelTabs = useMemo(() => {
+    if (tab === 'clients') {
+      return [
+        { id: 'ledger', label: 'Ledger' },
+        { id: 'jobs', label: 'Job orders' },
+        { id: 'receipts', label: 'Receipts' },
+      ];
+    }
+    if (tab === 'supplied') {
+      return [
+        { id: 'ledger', label: 'Ledger' },
+        { id: 'pay', label: 'Shift pay' },
+        { id: 'queue', label: 'Approvals' },
+      ];
+    }
+    return [
+      { id: 'ledger', label: 'Ledger' },
+      { id: 'payroll', label: 'Payslips' },
+      { id: 'queue', label: 'Approvals' },
+    ];
+  }, [tab]);
+
+  useEffect(() => {
+    setPanel('ledger');
+    setPartySearch('');
+  }, [tab]);
 
   const tabRelationship = tab === 'supplied' ? 'supplied' : 'own';
   const advancesForTab = useMemo(
@@ -285,14 +342,40 @@ export function Finance() {
     }
   }
 
-  async function generateOwnPayslip() {
+  async function generateSelectedPayslipPdf() {
+    if (!canPay || !selectedId) {
+      toast.error('Select a worker first.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const draft = await api.payslipPrefill({ workerId: selectedId, period });
+      const saved = await api.generatePayslip({ ...draft, issue: true });
+      toast.success(`Payslip PDF ready for ${saved.workerName || selected?.name || 'worker'}.`);
+      setPdfPreview({
+        title: `Payslip · ${saved.period}`,
+        src: api.payslipPdfUrl(saved.id),
+        downloadHref: api.payslipPdfUrl(saved.id, { download: true }),
+      });
+      await loadList();
+      if (selectedId) await loadLedger(selectedId);
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function generateAllPayslips() {
     if (!canPay) return;
     setBusy(true);
     setError('');
     try {
       const created = await api.createPayrollRun({ period, runType: 'monthly' });
       await api.advancePayrollRun(created.run.id, { step: 'approve' });
-      toast.success(`Payslips generated and locked for ${period}.`);
+      toast.success(`Payslips generated and locked for all employees · ${period}.`);
       const runData = await api.payrollRuns();
       setRuns(runData.runs || []);
       await loadList();
@@ -487,105 +570,181 @@ export function Finance() {
   const lockedRuns = (runs || []).filter((run) => run.status === 'locked');
   const periodRun = (runs || []).find((run) => run.period === period && ['locked', 'paid', 'draft', 'hr_checked', 'finance_approved', 'director_approved'].includes(run.status));
 
+  const meta = TAB_META[tab] || TAB_META.own;
+
   return (
     <ListShell
       eyebrow="Finance"
-      title="Finance"
-      lede="Own employees, supplied workers, and clients — ledgers first. Advances reduce the balance automatically."
-      secondary={<Link className="button button-quiet" to="/hr/invoices">Invoices</Link>}
-      tabs={TABS.filter((item) => {
+      title={meta.title}
+      lede={meta.lede}
+      secondary={(
+        <>
+          {tab === 'own' ? <Link className="button button-quiet" to="/hr/payslips">Payslips</Link> : null}
+          {tab === 'clients' ? <Link className="button button-quiet" to="/hr/invoices">Invoices</Link> : null}
+          {!forcedTab ? null : (
+            <>
+              {tab !== 'own' && canWorkers ? <Link className="button button-quiet" to="/hr/finance/own">Own</Link> : null}
+              {tab !== 'supplied' && canWorkers ? <Link className="button button-quiet" to="/hr/finance/supplied">Supplied</Link> : null}
+              {tab !== 'clients' && canClients ? <Link className="button button-quiet" to="/hr/finance/clients">Clients</Link> : null}
+            </>
+          )}
+        </>
+      )}
+      tabs={forcedTab ? undefined : TABS.filter((item) => {
         if (item.value === 'clients') return canClients;
         return canWorkers;
       })}
-      tab={tab}
-      onTab={setTab}
-      toolbar={tab !== 'clients' ? (
-        <label>Month
-          <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} />
-        </label>
-      ) : null}
+      tab={forcedTab ? undefined : tab}
+      onTab={forcedTab ? undefined : setTab}
+      toolbar={(
+        <>
+          {tab !== 'clients' ? (
+            <label>Month
+              <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} />
+            </label>
+          ) : null}
+          <label className="finance-search">
+            Search {tab === 'clients' ? 'client' : 'worker'}
+            <input
+              value={partySearch}
+              placeholder="Name…"
+              onChange={(e) => setPartySearch(e.target.value)}
+            />
+          </label>
+        </>
+      )}
+      stats={[
+        { key: 'parties', label: tab === 'clients' ? 'Clients' : 'Workers', value: filteredRows.length, tone: 'green', icon: 'P' },
+        {
+          key: 'balance',
+          label: selected ? 'Selected balance' : 'Pick a row',
+          value: selected?.balance ?? '—',
+          tone: 'gold',
+          icon: 'B',
+        },
+        {
+          key: 'open',
+          label: tab === 'clients' ? 'Open invoices' : 'Advances open',
+          value: selected
+            ? (tab === 'clients' ? selected.openInvoices : selected.advancesOpen)
+            : '—',
+          tone: 'warn',
+          icon: '!',
+        },
+      ]}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
       {tab === 'clients' && !rows.length ? (
         <div className="empty-card">No clients yet.</div>
       ) : (
-        <div className="finance-layout">
-          <SectionCard title={tab === 'clients' ? 'Clients' : 'Workers'} lede="Select a row to open the ledger.">
+        <div className="finance-layout finance-workspace">
+          <SectionCard
+            title={tab === 'clients' ? 'Clients' : 'People'}
+            lede="Tap a card to open their workspace."
+          >
             {!rows.length ? (
               <div className="empty-card">No {tab === 'own' ? 'own' : 'supplied'} workers yet.</div>
+            ) : !filteredRows.length ? (
+              <div className="empty-card">No matches for “{partySearch}”.</div>
             ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Name</th>
-                      {tab === 'clients' ? <th>Open AR</th> : <th>Trade</th>}
-                      {tab !== 'clients' ? <th>Monthly</th> : null}
-                      <th>Balance</th>
-                      <th title={tab === 'clients' ? 'Unpaid final invoices' : 'Advance/loan amounts still outstanding (requested, approved, or recovering)'}>
-                        {tab === 'clients' ? 'Open invoices' : 'Advances open'}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row) => (
-                      <tr
-                        key={row.id}
-                        className={String(selectedId) === String(row.id) ? 'is-selected' : ''}
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => setSelectedId(String(row.id))}
-                      >
-                        <td><strong>{row.name}</strong></td>
-                        {tab === 'clients' ? <td>{row.openAr}</td> : <td>{row.trade || '—'}</td>}
-                        {tab !== 'clients' ? <td>{row.basic || '—'}</td> : null}
-                        <td><strong>{row.balance}</strong></td>
-                        <td>{tab === 'clients' ? row.openInvoices : row.advancesOpen}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="finance-party-list">
+                {filteredRows.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    className={`finance-party-card${String(selectedId) === String(row.id) ? ' is-selected' : ''}`}
+                    onClick={() => {
+                      setSelectedId(String(row.id));
+                      setPanel('ledger');
+                    }}
+                  >
+                    <div className="finance-party-main">
+                      <strong>{row.name}</strong>
+                      <span className="hint">
+                        {tab === 'clients'
+                          ? `AR ${row.openAr || '0.00'} · ${row.openInvoices || 0} open`
+                          : `${row.trade || 'Worker'} · basic ${row.basic || '—'}`}
+                      </span>
+                    </div>
+                    <div className="finance-party-balance">
+                      <span>Balance</span>
+                      <strong>{row.balance}</strong>
+                    </div>
+                  </button>
+                ))}
               </div>
             )}
           </SectionCard>
 
-          <div className="stack">
-            {selected && ledger ? (
-              <SectionCard
-                title={`${selected.name} · ledger`}
-                lede={tab === 'clients'
-                  ? 'Job order bills post as debit (−). Payment received posts as credit (+).'
-                  : 'Basic salary and accepted shift pay add (+). Payments, advances and recoveries subtract (−). Advances open is cash still owed back (not yet fully recovered).'}
-                actions={(
-                  <button className="button button-quiet" type="button" onClick={downloadLedgerCsv}>
-                    Download ledger
-                  </button>
-                )}
-              >
-                <LedgerSummary
-                  summary={ledger.summary}
-                  extra={tab === 'clients'
-                    ? [{ key: 'ar', label: 'Open AR', value: selected.openAr }]
-                    : [{
-                      key: 'adv',
-                      label: 'Advances open',
-                      value: selected.advancesOpen || ledger.summary.pending,
-                      hint: 'Outstanding advances/loans still to recover',
-                    }]}
-                />
-                <LedgerTable
-                  entries={ledger.entries}
-                  summary={ledger.summary}
-                  settleBusy={Boolean(markPaidBusyId)}
-                  canManage={tab === 'clients' ? canCollect : canPay}
-                  onSettle={(tab === 'clients' ? canCollect : canPay) ? settleLedgerEntry : undefined}
-                  onSave={(tab === 'clients' ? canCollect : canPay) ? saveLedgerEntry : undefined}
-                  onDelete={(tab === 'clients' ? canCollect : canPay) ? deleteLedgerEntry : undefined}
-                />
-              </SectionCard>
-            ) : selectedId ? <PageSkeleton rows={4} /> : null}
+          <div className="stack finance-workspace-main">
+            {selected ? (
+              <div className="finance-focus-bar">
+                <div>
+                  <p className="eyebrow">{tab === 'clients' ? 'Client' : 'Worker'}</p>
+                  <h2>{selected.name}</h2>
+                  <p className="hint">
+                    Balance <strong>{selected.balance}</strong>
+                    {tab === 'clients'
+                      ? ` · AR ${selected.openAr || '0.00'}`
+                      : ` · Advances open ${selected.advancesOpen || '0.00'}`}
+                  </p>
+                </div>
+                <div className="filter-tabs finance-panel-tabs">
+                  {panelTabs.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`filter-tab${panel === item.id ? ' is-on' : ''}`}
+                      onClick={() => setPanel(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="empty-card">Select someone on the left to open their ledger and actions.</div>
+            )}
 
-            {tab === 'clients' && selectedId ? (
+            {selected && panel === 'ledger' ? (
+              ledger ? (
+                <SectionCard
+                  title="Ledger"
+                  lede={tab === 'clients'
+                    ? 'Bills debit (−). Payments credit (+).'
+                    : 'Pay credits (+). Payments, advances and recoveries debit (−).'}
+                  actions={(
+                    <button className="button button-quiet" type="button" onClick={downloadLedgerCsv}>
+                      Download CSV
+                    </button>
+                  )}
+                >
+                  <LedgerSummary
+                    summary={ledger.summary}
+                    extra={tab === 'clients'
+                      ? [{ key: 'ar', label: 'Open AR', value: selected.openAr }]
+                      : [{
+                        key: 'adv',
+                        label: 'Advances open',
+                        value: selected.advancesOpen || ledger.summary.pending,
+                        hint: 'Outstanding advances/loans still to recover',
+                      }]}
+                  />
+                  <LedgerTable
+                    entries={ledger.entries}
+                    summary={ledger.summary}
+                    settleBusy={Boolean(markPaidBusyId)}
+                    canManage={tab === 'clients' ? canCollect : canPay}
+                    onSettle={(tab === 'clients' ? canCollect : canPay) ? settleLedgerEntry : undefined}
+                    onSave={(tab === 'clients' ? canCollect : canPay) ? saveLedgerEntry : undefined}
+                    onDelete={(tab === 'clients' ? canCollect : canPay) ? deleteLedgerEntry : undefined}
+                  />
+                </SectionCard>
+              ) : <PageSkeleton rows={4} />
+            ) : null}
+
+            {tab === 'clients' && selectedId && panel === 'jobs' ? (
               <SectionCard
                 title="Job orders"
                 lede="Invoice posts the agreed bill as a ledger debit. Receipts credit the ledger."
@@ -648,11 +807,14 @@ export function Finance() {
               </SectionCard>
             ) : null}
 
-            {tab === 'own' && canPay ? (
-              <SectionCard title="Payslip / WPS" lede="Generate locked payslips for the month, download WPS, then mark paid after bank transfer.">
+            {tab === 'own' && canPay && panel === 'payroll' ? (
+              <SectionCard title="Payslip / WPS" lede="Generate a PDF for the selected employee, or run payroll for everyone. WPS and mark-paid stay on the full run.">
                 <div className="actions">
-                  <button className="button" type="button" disabled={busy} onClick={generateOwnPayslip}>
-                    {busy ? 'Working…' : `Generate payslip · ${period}`}
+                  <button className="button" type="button" disabled={busy || !selectedId} onClick={generateSelectedPayslipPdf}>
+                    {busy ? 'Working…' : `Generate PDF · ${selected?.name || 'selected worker'}`}
+                  </button>
+                  <button className="button button-quiet" type="button" disabled={busy} onClick={generateAllPayslips}>
+                    {busy ? 'Working…' : `Generate all · ${period}`}
                   </button>
                   {periodRun?.status === 'locked' || periodRun?.status === 'paid' ? (
                     <a className="button button-quiet" href={api.payrollWpsUrl(periodRun.id)}>Download WPS</a>
@@ -685,7 +847,7 @@ export function Finance() {
               </SectionCard>
             ) : null}
 
-            {tab === 'supplied' && canPay ? (
+            {tab === 'supplied' && canPay && panel === 'pay' ? (
               <SectionCard title="Pay unpaid accepted shifts" lede="Settles shift pay on the ledger for the selected period.">
                 <div className="filters">
                   <label>Mode
@@ -740,7 +902,7 @@ export function Finance() {
               </SectionCard>
             ) : null}
 
-            {tab === 'clients' && canCollect ? (
+            {tab === 'clients' && canCollect && panel === 'receipts' ? (
               <SectionCard title="Record amount received" lede="Final invoices with an open balance.">
                 {!openInvoices.length ? (
                   <div className="empty-card">
@@ -796,9 +958,8 @@ export function Finance() {
                 )}
               </SectionCard>
             ) : null}
-          </div>
 
-          {tab !== 'clients' && canWorkers ? (
+            {tab !== 'clients' && canWorkers && panel === 'queue' ? (
             <div className="finance-advance-row">
               <SectionCard
                 title="Worker requests"
@@ -1050,9 +1211,16 @@ export function Finance() {
                 </SectionCard>
               )}
             </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       )}
+      <PdfPreviewModal
+        title={pdfPreview?.title || 'Payslip'}
+        src={pdfPreview?.src}
+        downloadHref={pdfPreview?.downloadHref}
+        onClose={() => setPdfPreview(null)}
+      />
     </ListShell>
   );
 }

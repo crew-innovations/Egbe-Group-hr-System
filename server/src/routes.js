@@ -3816,11 +3816,64 @@ export function registerRoutes(app) {
     return { worker, warnings };
   }
 
+  function monthDates(monthKey) {
+    const [year, mon] = String(monthKey || '').split('-').map(Number);
+    if (!year || !mon) return [];
+    const last = new Date(year, mon, 0).getDate();
+    const dates = [];
+    for (let d = 1; d <= last; d += 1) {
+      dates.push(`${year}-${String(mon).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+    }
+    return dates;
+  }
+
+  function yearMonthKeys(year) {
+    const y = Number(year) || new Date().getFullYear();
+    return Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, '0')}`);
+  }
+
   app.get('/api/roster', async (req, res) => {
     requirePortal(req.user);
     if (!req.user.caps.roster) throw new HttpError(403, 'You do not have access to this screen.');
-    const week = mondayOf(req.query.week);
-    const dates = weekDates(week);
+    const grain = ['day', 'week', 'month', 'year'].includes(String(req.query.grain || ''))
+      ? String(req.query.grain)
+      : 'week';
+    let anchor = '';
+    let dates = [];
+    let periodKey = '';
+    let shiftFrom = '';
+    let shiftTo = '';
+    if (grain === 'day') {
+      anchor = String(req.query.day || req.query.week || isoDays(0)).slice(0, 10);
+      dates = [anchor];
+      periodKey = anchor;
+      shiftFrom = anchor;
+      shiftTo = anchor;
+    } else if (grain === 'month') {
+      const month = String(req.query.month || req.query.week || '').slice(0, 7)
+        || (() => {
+          const now = new Date();
+          return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        })();
+      dates = monthDates(month);
+      anchor = dates[0] || `${month}-01`;
+      periodKey = month;
+      shiftFrom = dates[0];
+      shiftTo = dates[dates.length - 1];
+    } else if (grain === 'year') {
+      const year = String(req.query.year || req.query.week || new Date().getFullYear()).slice(0, 4);
+      dates = yearMonthKeys(year);
+      anchor = `${year}-01-01`;
+      periodKey = year;
+      shiftFrom = `${year}-01-01`;
+      shiftTo = `${year}-12-31`;
+    } else {
+      anchor = mondayOf(req.query.week);
+      dates = weekDates(anchor);
+      periodKey = anchor;
+      shiftFrom = dates[0];
+      shiftTo = dates[dates.length - 1];
+    }
     const sitesResult = await query(
       `SELECT s.*, c.legal_name, c.status AS client_status, c.internal
        FROM sites s JOIN clients c ON c.id = s.client_id ORDER BY c.legal_name, s.name`,
@@ -3833,9 +3886,9 @@ export function registerRoutes(app) {
       ? await query(
         `SELECT r.*, w.name AS worker_name
          FROM roster_shifts r LEFT JOIN workers w ON w.id = r.worker_id
-         WHERE r.site_id = $1 AND r.work_date = ANY($2::text[])
+         WHERE r.site_id = $1 AND r.work_date >= $2 AND r.work_date <= $3
          ORDER BY r.work_date, r.start_time, r.id`,
-        [siteId, dates],
+        [siteId, shiftFrom, shiftTo],
       )
       : { rows: [] };
     const workers = (await visibleWorkerRows(req.user, { light: true, withSteps: true })).map((worker) => ({
@@ -3845,7 +3898,10 @@ export function registerRoutes(app) {
       relationship: worker.identity.relationship,
     }));
     res.json({
-      week,
+      grain,
+      week: grain === 'week' ? anchor : mondayOf(anchor),
+      anchor,
+      periodKey,
       dates,
       sites,
       siteId,
@@ -4199,14 +4255,14 @@ export function registerRoutes(app) {
         await createNotification(row.created_by, {
           title: 'Shift rejected',
           body: `${worker.name} rejected ${row.work_date} at ${row.site_name}: ${reason}`,
-          link: '/hr/roster',
+          link: '/hr/board',
           kind: 'roster',
         });
       } else {
         await notifyOfficeCap('roster', {
           title: 'Shift rejected',
           body: `${worker.name} rejected ${row.work_date} at ${row.site_name}: ${reason}`,
-          link: '/hr/roster',
+          link: '/hr/board',
           kind: 'roster',
         });
       }
@@ -4217,17 +4273,30 @@ export function registerRoutes(app) {
   app.get('/api/workers/:id/shifts', async (req, res) => {
     requirePortal(req.user);
     await findWorker(req.user, req.params.id);
-    const result = await query(
-      `SELECT r.*, s.name AS site_name, c.legal_name AS client_name
+    const month = String(req.query.month || '').trim().slice(0, 7);
+    const from = String(req.query.from || '').trim().slice(0, 10);
+    const to = String(req.query.to || '').trim().slice(0, 10);
+    let sql = `SELECT r.*, s.name AS site_name, c.legal_name AS client_name
        FROM roster_shifts r
        JOIN sites s ON s.id = r.site_id
        JOIN clients c ON c.id = s.client_id
-       WHERE r.worker_id = $1
-       ORDER BY r.work_date DESC, r.start_time DESC
-       LIMIT 120`,
-      [req.params.id],
-    );
+       WHERE r.worker_id = $1`;
+    const params = [req.params.id];
+    if (/^\d{4}-\d{2}$/.test(month)) {
+      const dates = monthDates(month);
+      params.push(dates[0], dates[dates.length - 1]);
+      sql += ` AND r.work_date >= $2 AND r.work_date <= $3`;
+    } else if (from && to) {
+      params.push(from, to);
+      sql += ` AND r.work_date >= $2 AND r.work_date <= $3`;
+    }
+    sql += ` ORDER BY r.work_date ASC, r.start_time ASC`;
+    if (!month && !(from && to)) sql += ' LIMIT 120';
+    const result = await query(sql, params);
     res.json({
+      month: month || null,
+      from: from || null,
+      to: to || null,
       shifts: result.rows.map((row) => ({
         ...mapRosterShift(row),
         siteName: row.site_name,

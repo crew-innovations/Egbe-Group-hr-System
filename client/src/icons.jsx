@@ -17,7 +17,8 @@ function Paths({ name }) {
   if (name === 'staff') return <><circle cx="8" cy="15" r="3" /><path d="M10.2 13.2 18 5.5" /><path d="M16 5.5h3.5V9" /><path d="M14.5 8.5 16 10" /></>;
   if (name === 'edit') return <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>;
   if (name === 'trash') return <><path d="M4 7h16" /><path d="M9 7V5h6v2" /><path d="M7 7l1 13h8l1-13" /><path d="M10 11v6" /><path d="M14 11v6" /></>;
-  if (name === 'close') return <><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></>;
+  if (name === 'close') return <><path d="M6 6l12 12" /><path d="M18 6 6 18" /></>;
+  if (name === 'search') return <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>;
   if (name === 'reopen') return <><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /></>;
   if (name === 'menu') return <><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h10" /></>;
   if (name === 'signout') return <><path d="M9 6H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h4" /><path d="M14 16l4-4-4-4" /><path d="M8 12h10" /></>;

@@ -43,6 +43,8 @@ const MeProfile = lazy(() => import('./screens/MeProfile').then((m) => ({ defaul
 const MeShifts = lazy(() => import('./screens/MeShifts').then((m) => ({ default: m.MeShifts })));
 const MeTimesheets = lazy(() => import('./screens/MeTimesheets').then((m) => ({ default: m.MeTimesheets })));
 const Finance = lazy(() => import('./screens/Finance').then((m) => ({ default: m.Finance })));
+const Payslips = lazy(() => import('./screens/Payslips').then((m) => ({ default: m.Payslips })));
+const Shifts = lazy(() => import('./screens/Shifts').then((m) => ({ default: m.Shifts })));
 const WorkerAccount = lazy(() => import('./screens/WorkerAccount').then((m) => ({ default: m.WorkerAccount })));
 const Register = lazy(() => import('./screens/Register').then((m) => ({ default: m.Register })));
 const Requests = lazy(() => import('./screens/Requests').then((m) => ({ default: m.Requests })));
@@ -115,22 +117,28 @@ export function App() {
           <Route path="sites/:id" element={<Site />} />
           <Route path="contracts" element={<Contracts />} />
           <Route path="contracts/:id" element={<Contract />} />
-          <Route path="roster" element={<Roster />} />
+          <Route path="shifts" element={<Shifts />} />
+          <Route path="board" element={<Roster />} />
+          <Route path="roster" element={<Navigate to="/hr/board" replace />} />
           <Route path="job-orders" element={<JobOrders />} />
           <Route path="job-orders/:id" element={<JobOrder />} />
           <Route path="attendance" element={<Attendance />} />
+          <Route path="payslips" element={<Payslips />} />
           <Route path="timesheets" element={<Timesheets />} />
           <Route path="timesheets/:id" element={<Timesheet />} />
           <Route path="leave" element={<Leave />} />
-          <Route path="finance" element={<Finance />} />
-          <Route path="money" element={<Navigate to="/hr/finance?tab=own" replace />} />
-          <Route path="advances" element={<Navigate to="/hr/finance?tab=own" replace />} />
-          <Route path="expenses" element={<Navigate to="/hr/finance?tab=own" replace />} />
-          <Route path="deductions" element={<Navigate to="/hr/finance?tab=own" replace />} />
-          <Route path="payroll" element={<Navigate to="/hr/finance?tab=own" replace />} />
+          <Route path="finance" element={<Navigate to="/hr/finance/own" replace />} />
+          <Route path="finance/own" element={<Finance forcedTab="own" />} />
+          <Route path="finance/supplied" element={<Finance forcedTab="supplied" />} />
+          <Route path="finance/clients" element={<Finance forcedTab="clients" />} />
+          <Route path="money" element={<Navigate to="/hr/finance/own" replace />} />
+          <Route path="advances" element={<Navigate to="/hr/finance/own" replace />} />
+          <Route path="expenses" element={<Navigate to="/hr/finance/own" replace />} />
+          <Route path="deductions" element={<Navigate to="/hr/finance/own" replace />} />
+          <Route path="payroll" element={<Navigate to="/hr/finance/own" replace />} />
           <Route path="invoices" element={<Invoices />} />
           <Route path="invoices/:id" element={<Invoice />} />
-          <Route path="accounts" element={<Navigate to="/hr/finance?tab=clients" replace />} />
+          <Route path="accounts" element={<Navigate to="/hr/finance/clients" replace />} />
           <Route path="settings" element={<Settings />} />
           <Route path="guide" element={<SystemGuide />} />
           <Route path="audit" element={<Audit />} />

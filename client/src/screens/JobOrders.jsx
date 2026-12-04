@@ -118,7 +118,7 @@ export function JobOrders() {
       eyebrow="Operations"
       title="Job orders"
       lede="Client requests bridged to a site and roster — from open order to matched crew."
-      secondary={<Link className="button button-quiet" to="/hr/roster">Roster</Link>}
+      secondary={<Link className="button button-quiet" to="/hr/board">Board</Link>}
       primary={(user.caps.clientWrite || user.caps.roster) ? (
         <button className="button" type="button" onClick={() => setCreating(true)}>New job order</button>
       ) : null}

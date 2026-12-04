@@ -1,3 +1,4 @@
+import { IconButton } from '../icons';
 import { SiteMapPicker } from './SiteMapPicker';
 
 function statusTone(status) {
@@ -26,7 +27,7 @@ export function ShiftDetailModal({ shift, onClose, onRespond, busy, rejectReason
             <h2>{shift.siteName}</h2>
             <p className="hint">{shift.workDate} · {shift.startTime}–{shift.endTime}</p>
           </div>
-          <button className="button button-quiet" type="button" onClick={onClose}>Close</button>
+          <IconButton name="close" label="Close" onClick={onClose} />
         </div>
 
         <div className="shift-detail-body">
