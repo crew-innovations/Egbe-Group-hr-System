@@ -31,15 +31,24 @@ export async function createNotification(userId, { title, body = '', link = '', 
   return mapNotification(saved.rows[0]);
 }
 
+async function notifyUserIds(userIds, { title, body = '', link = '', kind = 'info' }) {
+  const ids = [...new Set((userIds || []).map(Number).filter(Boolean))];
+  if (!ids.length || !title) return;
+  await query(
+    `INSERT INTO notifications (user_id, title, body, link, kind)
+     SELECT x.user_id, $2, $3, $4, $5
+     FROM unnest($1::int[]) AS x(user_id)`,
+    [ids, String(title).trim(), String(body || '').trim(), String(link || '').trim(), kind || 'info'],
+  );
+}
+
 export async function notifyWorkerUsers(workerId, payload) {
   if (!workerId) return;
   const users = await query(
     `SELECT id FROM users WHERE worker_id = $1 AND role = 'worker'`,
     [workerId],
   );
-  for (const row of users.rows) {
-    await createNotification(row.id, payload);
-  }
+  await notifyUserIds(users.rows.map((row) => row.id), payload);
 }
 
 export async function notifyOfficeCap(cap, payload) {
@@ -49,14 +58,10 @@ export async function notifyOfficeCap(cap, payload) {
     `SELECT id FROM users WHERE role = ANY($1::text[])`,
     [roles],
   );
-  for (const row of users.rows) {
-    await createNotification(row.id, payload);
-  }
+  await notifyUserIds(users.rows.map((row) => row.id), payload);
 }
 
 export async function notifyAllWorkers(payload) {
   const users = await query(`SELECT id FROM users WHERE role = 'worker' AND worker_id IS NOT NULL`);
-  for (const row of users.rows) {
-    await createNotification(row.id, payload);
-  }
+  await notifyUserIds(users.rows.map((row) => row.id), payload);
 }

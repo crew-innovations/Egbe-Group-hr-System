@@ -4,6 +4,8 @@ import { useToast } from '../toast';
 import { ShiftDetailModal } from './ShiftDetailModal';
 import { PageSkeleton } from './Skeleton';
 
+const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
 function mondayOf(iso) {
   const date = new Date(`${(iso || '').slice(0, 10)}T12:00:00`);
   if (Number.isNaN(date.getTime())) return mondayOf(new Date().toISOString().slice(0, 10));
@@ -17,6 +19,22 @@ function shiftWeek(week, delta) {
   const date = new Date(`${week}T12:00:00`);
   date.setDate(date.getDate() + (delta * 7));
   return date.toISOString().slice(0, 10);
+}
+
+function currentMonth() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function shiftMonth(month, delta) {
+  const [year, mon] = String(month || currentMonth()).split('-').map(Number);
+  const date = new Date(year, mon - 1 + delta, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function monthLabel(month) {
+  const [year, mon] = String(month || currentMonth()).split('-').map(Number);
+  return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date(year, mon - 1, 1));
 }
 
 function weekdayLabel(date) {
@@ -36,11 +54,15 @@ function statusTone(status) {
 export function MyShiftsWeek({
   compact = false,
   initialWeek,
+  initialMonth,
+  view = 'week',
   showToolbar = true,
   onChanged,
 }) {
   const toast = useToast();
+  const monthMode = view === 'month';
   const [week, setWeek] = useState(() => mondayOf(initialWeek || new Date().toISOString().slice(0, 10)));
+  const [month, setMonth] = useState(() => initialMonth || currentMonth());
   const [board, setBoard] = useState(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
@@ -48,7 +70,18 @@ export function MyShiftsWeek({
   const [busy, setBusy] = useState(false);
   const [busyAll, setBusyAll] = useState(false);
 
-  function load(nextWeek = week) {
+  function load(anchor) {
+    if (monthMode) {
+      const nextMonth = anchor || month;
+      api.myShifts({ range: 'month', month: nextMonth })
+        .then((data) => {
+          setBoard(data);
+          setMonth(data.anchor || nextMonth);
+        })
+        .catch((err) => setError(err.message));
+      return;
+    }
+    const nextWeek = anchor || week;
     api.myShifts({ range: 'week', week: nextWeek })
       .then((data) => {
         setBoard(data);
@@ -58,11 +91,17 @@ export function MyShiftsWeek({
   }
 
   useEffect(() => {
-    const next = mondayOf(initialWeek || week);
-    setWeek(next);
     setBoard(null);
-    load(next);
-  }, [initialWeek]);
+    if (monthMode) {
+      const next = initialMonth || month;
+      setMonth(next);
+      load(next);
+    } else {
+      const next = mondayOf(initialWeek || week);
+      setWeek(next);
+      load(next);
+    }
+  }, [initialWeek, initialMonth, view]);
 
   const byDate = useMemo(() => {
     const map = {};
@@ -73,6 +112,13 @@ export function MyShiftsWeek({
     }
     return map;
   }, [board]);
+
+  const monthCells = useMemo(() => {
+    if (!monthMode || !board?.dates?.length) return [];
+    const first = new Date(`${board.dates[0]}T12:00:00`);
+    const pad = (first.getDay() + 6) % 7;
+    return [...Array(pad).fill(null), ...board.dates];
+  }, [board, monthMode]);
 
   const pending = useMemo(
     () => (board?.shifts || []).filter((shift) => shift.assignmentStatus === 'pending'),
@@ -120,7 +166,8 @@ export function MyShiftsWeek({
 
   async function acceptAllPending() {
     if (!pending.length) return;
-    if (!window.confirm(`Accept all ${pending.length} pending shift(s) this week?`)) return;
+    const label = monthMode ? 'this month' : 'this week';
+    if (!window.confirm(`Accept all ${pending.length} pending shift(s) ${label}?`)) return;
     setBusyAll(true);
     setError('');
     try {
@@ -130,13 +177,13 @@ export function MyShiftsWeek({
         await api.respondMyShift(shift.id, { decision: 'accepted' });
       }
       toast.success(`Accepted ${pending.length} shift(s).`);
-      load(week);
+      load(monthMode ? month : week);
       onChanged?.();
       setSelected(null);
     } catch (err) {
       setError(err.message);
       toast.error(err.message);
-      load(week);
+      load(monthMode ? month : week);
     } finally {
       setBusyAll(false);
     }
@@ -149,16 +196,33 @@ export function MyShiftsWeek({
     load(next);
   }
 
+  function goMonth(delta) {
+    const next = shiftMonth(month, delta);
+    setMonth(next);
+    setBoard(null);
+    load(next);
+  }
+
   if (error && !board) return <p className="banner banner-bad">{error}</p>;
   if (!board) return <PageSkeleton cards={compact ? 1 : 2} rows={4} />;
 
   return (
     <div className="stack">
       {showToolbar ? (
-        <div className="cal-toolbar att-month-nav" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-          <button className="button button-quiet" type="button" onClick={() => goWeek(-1)}>Previous week</button>
-          <strong>Week of {weekdayLabel(week)}</strong>
-          <button className="button button-quiet" type="button" onClick={() => goWeek(1)}>Next week</button>
+        <div className="cal-toolbar att-month-nav att-nav-colored" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+          {monthMode ? (
+            <>
+              <button className="button button-att-nav" type="button" onClick={() => goMonth(-1)}>Previous</button>
+              <strong>{monthLabel(month)}</strong>
+              <button className="button button-att-nav" type="button" onClick={() => goMonth(1)}>Next</button>
+            </>
+          ) : (
+            <>
+              <button className="button button-att-nav" type="button" onClick={() => goWeek(-1)}>Previous week</button>
+              <strong>Week of {weekdayLabel(week)}</strong>
+              <button className="button button-att-nav" type="button" onClick={() => goWeek(1)}>Next week</button>
+            </>
+          )}
           {pending.length ? (
             <button className="button" type="button" disabled={busyAll} onClick={acceptAllPending}>
               {busyAll ? 'Accepting…' : `Accept all pending (${pending.length})`}
@@ -168,8 +232,38 @@ export function MyShiftsWeek({
       ) : null}
 
       {error ? <p className="banner banner-bad">{error}</p> : null}
+
       {!board.shifts.length ? (
-        <div className="empty-card">No shifts assigned to you in this week.</div>
+        <div className="empty-card">
+          {monthMode ? 'No shifts assigned to you in this month.' : 'No shifts assigned to you in this week.'}
+        </div>
+      ) : monthMode ? (
+        <div className="cal-grid me-shifts-month">
+          {weekdays.map((day) => <div key={day} className="cal-head">{day}</div>)}
+          {monthCells.map((date, index) => {
+            if (!date) return <div key={`pad-${index}`} className="cal-cell cal-empty" />;
+            const dayShifts = byDate[date] || [];
+            return (
+              <div key={date} className={`cal-cell me-shift-day${dayShifts.length ? ' has-shifts' : ''}`}>
+                <span className="cal-day">{Number(date.slice(-2))}</span>
+                <div className="me-shift-day-list">
+                  {dayShifts.map((shift) => (
+                    <button
+                      key={shift.id}
+                      type="button"
+                      className={`me-shift-chip${shift.assignmentStatus === 'pending' ? ' is-pending' : ''}`}
+                      onClick={() => openShift(shift)}
+                    >
+                      <strong>{shift.startTime}–{shift.endTime}</strong>
+                      <span>{shift.siteName || shift.clientName}</span>
+                      <span className={`pill ${statusTone(shift.assignmentStatus)}`}>{shift.assignmentStatus}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className={`roster-week${compact ? ' me-shifts-compact' : ''}`}>
           {(board.dates || []).map((date) => {

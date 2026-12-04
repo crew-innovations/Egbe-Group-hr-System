@@ -36,7 +36,7 @@ export function descriptorDistance(a, b) {
   return Math.sqrt(sum);
 }
 
-export function faceMatch(stored, live, threshold = 0.6) {
+export function faceMatch(stored, live, threshold = 0.55) {
   const distance = descriptorDistance(stored, live);
   if (distance == null) return { result: 'skipped', score: null };
   return { result: distance <= threshold ? 'matched' : 'not_matched', score: distance };

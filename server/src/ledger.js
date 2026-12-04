@@ -48,18 +48,8 @@ export async function postLedgerEntry({
 
   const refTypeKey = refType || '';
   const refIdKey = refId != null && refId !== '' ? String(refId) : '';
-  // Keyed rows are always idempotent — avoids ledger_entries_ref_unique races.
+  // Keyed rows are idempotent — UPDATE in place so ids / settled_amount stay stable.
   const keyed = Boolean(refTypeKey && refIdKey);
-  const shouldReplace = keyed || upsert;
-
-  async function clearKeyed() {
-    if (!keyed) return;
-    await query(
-      `DELETE FROM ledger_entries
-       WHERE party_type = $1 AND party_id = $2 AND kind = $3 AND ref_type = $4 AND ref_id = $5`,
-      [partyType, partyId, kind, refTypeKey, refIdKey],
-    );
-  }
 
   async function insertRow() {
     const balanceBefore = await partyBalance(partyType, partyId);
@@ -70,8 +60,8 @@ export async function postLedgerEntry({
     const inserted = await query(
       `INSERT INTO ledger_entries
         (party_type, party_id, entry_date, kind, direction, amount, balance_after,
-         ref_type, ref_id, period, note, created_by)
-       VALUES ($1,$2,COALESCE($3::timestamptz, now()),$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ref_type, ref_id, period, note, created_by, settled_amount)
+       VALUES ($1,$2,COALESCE($3::timestamptz, now()),$4,$5,$6,$7,$8,$9,$10,$11,$12,'0')
        RETURNING *`,
       [
         partyType,
@@ -91,13 +81,61 @@ export async function postLedgerEntry({
     return inserted.rows[0];
   }
 
-  if (shouldReplace) await clearKeyed();
+  if (keyed) {
+    const existing = await query(
+      `SELECT * FROM ledger_entries
+       WHERE party_type = $1 AND party_id = $2 AND kind = $3 AND ref_type = $4 AND ref_id = $5
+       ORDER BY id DESC LIMIT 1`,
+      [partyType, partyId, kind, refTypeKey, refIdKey],
+    );
+    if (existing.rowCount) {
+      const row = existing.rows[0];
+      const settled = Math.min(amt, Math.max(0, money(row.settled_amount)));
+      const updated = await query(
+        `UPDATE ledger_entries SET
+           direction = $2,
+           amount = $3,
+           settled_amount = $4,
+           period = CASE WHEN $5 <> '' THEN $5 ELSE period END,
+           note = CASE WHEN $6 <> '' THEN $6 ELSE note END,
+           entry_date = COALESCE($7::timestamptz, entry_date),
+           created_by = COALESCE($8, created_by)
+         WHERE id = $1
+         RETURNING *`,
+        [
+          row.id,
+          direction,
+          moneyText(amt),
+          moneyText(settled),
+          period || '',
+          note || '',
+          entryDate,
+          createdBy,
+        ],
+      );
+      return updated.rows[0];
+    }
+  }
+
   try {
     return await insertRow();
   } catch (err) {
     if (err?.code === '23505' && keyed) {
-      await clearKeyed();
-      return insertRow();
+      const again = await query(
+        `SELECT id FROM ledger_entries
+         WHERE party_type = $1 AND party_id = $2 AND kind = $3 AND ref_type = $4 AND ref_id = $5
+         ORDER BY id DESC LIMIT 1`,
+        [partyType, partyId, kind, refTypeKey, refIdKey],
+      );
+      if (again.rowCount) {
+        return postLedgerEntry({
+          partyType, partyId, kind, direction, amount, refType, refId, period, note, createdBy, entryDate, upsert,
+        });
+      }
+    }
+    // Legacy upsert path for non-keyed callers that still pass upsert:true
+    if (upsert && !keyed) {
+      throw err;
     }
     throw err;
   }
@@ -129,10 +167,12 @@ const KIND_LABELS = {
   invoice: 'Invoice billed',
   job_order_bill: 'Job order billed',
   invoice_payment: 'Payment received',
+  ledger_settlement: 'Payment / settlement',
   adjustment: 'Adjustment',
 };
 
-const MARKABLE_KINDS = new Set(['profile_accrual', 'payslip', 'shift_pay']);
+const WORKER_SETTLE_KINDS = new Set(['profile_accrual', 'payslip', 'shift_pay', 'expense']);
+const CLIENT_SETTLE_KINDS = new Set(['invoice', 'job_order_bill']);
 
 export async function readPartyLedger(partyType, partyId) {
   const result = await query(
@@ -147,11 +187,13 @@ export async function readPartyLedger(partyType, partyId) {
       .filter((row) => row.kind === 'salary_payment' && row.period)
       .map((row) => String(row.period)),
   );
-  const paidShiftRefs = new Set(
-    result.rows
-      .filter((row) => row.kind === 'shift_payment' && row.ref_id)
-      .map((row) => String(row.ref_id)),
-  );
+  // Shift payment amounts by roster shift id (supports partial — use paid amount, not "any payment = full").
+  const shiftPaidByRef = new Map();
+  for (const row of result.rows) {
+    if (row.kind !== 'shift_payment' || !row.ref_id) continue;
+    const key = String(row.ref_id);
+    shiftPaidByRef.set(key, Math.max(shiftPaidByRef.get(key) || 0, money(row.amount)));
+  }
 
   // Recompute running balance chronologically for display accuracy
   let balance = 0;
@@ -163,16 +205,22 @@ export async function readPartyLedger(partyType, partyId) {
       balance += row.direction === 'credit' ? amt : -amt;
     }
     const period = row.period || '';
-    const isMarkable = partyType === 'worker'
-      && row.direction === 'credit'
-      && MARKABLE_KINDS.has(row.kind)
-      && money(row.amount) > 0;
-    let paid = false;
-    if (row.kind === 'shift_pay') {
-      paid = paidShiftRefs.has(String(row.ref_id || ''));
-    } else if (period) {
-      paid = paidPeriods.has(String(period));
+    let settled = money(row.settled_amount);
+    if (row.kind === 'shift_pay' && row.ref_id) {
+      const paidOnShift = shiftPaidByRef.get(String(row.ref_id)) || 0;
+      settled = Math.max(settled, Math.min(amt, paidOnShift));
+    } else if (period && paidPeriods.has(String(period)) && row.kind === 'profile_accrual') {
+      // Full salary payment for the period settles the whole accrual.
+      settled = Math.max(settled, amt);
     }
+    settled = Math.min(amt, Math.max(0, settled));
+    const remaining = Math.max(0, amt - settled);
+    const canSettle = partyType === 'worker'
+      ? (row.direction === 'credit' && WORKER_SETTLE_KINDS.has(row.kind) && remaining > 0.001)
+      : (row.direction === 'debit' && CLIENT_SETTLE_KINDS.has(row.kind) && remaining > 0.001);
+    const paid = remaining <= 0.001 && amt > 0 && (
+      WORKER_SETTLE_KINDS.has(row.kind) || CLIENT_SETTLE_KINDS.has(row.kind)
+    );
     return {
       id: row.id,
       date: row.entry_date,
@@ -180,19 +228,24 @@ export async function readPartyLedger(partyType, partyId) {
       label: KIND_LABELS[row.kind] || row.kind,
       amount: moneyText(amt),
       direction: row.direction,
+      signedAmount: row.direction === 'credit' ? moneyText(amt) : moneyText(-amt),
       debit: row.direction === 'debit' ? moneyText(amt) : '',
       credit: row.direction === 'credit' ? moneyText(amt) : '',
       balance: moneyText(balance),
-      status: paid ? 'paid' : '',
+      status: paid ? 'paid' : (settled > 0.001 ? 'partial' : ''),
+      settledAmount: moneyText(settled),
+      remainingAmount: moneyText(remaining),
       note: row.note || '',
       period,
       refType: row.ref_type || '',
       refId: row.ref_id || '',
-      canMarkPaid: isMarkable && !paid,
+      canMarkPaid: canSettle,
+      canSettle,
     };
   });
 
-  const entries = [...chronological].reverse();
+  // Oldest on top → newest below (chronological)
+  const entries = chronological;
   const credits = chronological
     .filter((e) => e.direction === 'credit')
     .reduce((s, e) => s + money(e.amount), 0);
@@ -204,6 +257,8 @@ export async function readPartyLedger(partyType, partyId) {
     summary: {
       credits: moneyText(credits),
       debits: moneyText(debits),
+      creditsSigned: `+${moneyText(credits)}`,
+      debitsSigned: `-${moneyText(debits)}`,
       balance: moneyText(balance),
       // Legacy aliases for MePay / Money screens
       paidOut: moneyText(partyType === 'worker' ? credits : debits),
@@ -215,26 +270,23 @@ export async function readPartyLedger(partyType, partyId) {
   };
 }
 
-/** Ensure profile accrual exists for a worker/month when basic pay is set. */
+/** Ensure profile accrual exists for a worker/month when basic pay is set.
+ *  Profile allowances are NOT accrued here — they post only after an approved claim.
+ */
 export async function ensureProfileAccrual(worker, period, createdBy = null) {
   const basic = money(worker.pay?.basic);
   if (basic <= 0 || !period) return null;
-  const allowances = money(worker.pay?.allowHousing)
-    + money(worker.pay?.allowTransport)
-    + money(worker.pay?.allowFood)
-    + money(worker.pay?.allowOther);
-  const total = basic + allowances;
   const basis = worker.pay?.payBasis || 'monthly';
   return postLedgerEntry({
     partyType: 'worker',
     partyId: worker.id,
     kind: 'profile_accrual',
     direction: 'credit',
-    amount: total,
+    amount: basic,
     refType: 'profile',
     refId: `${worker.id}:${period}`,
     period,
-    note: basis === 'monthly' ? `Monthly salary · ${period}` : `Expected ${basis} pay · ${period}`,
+    note: basis === 'monthly' ? `Basic salary · ${period}` : `Expected ${basis} basic · ${period}`,
     createdBy,
     upsert: true,
   });

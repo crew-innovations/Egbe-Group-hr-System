@@ -1,13 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
-import { ListShell } from '../components/ListShell';
 import {
   formatClockTime, formatLiveTime, formatLongDate, isPresentToday, quickSignOut, signedInPunch,
 } from '../clockState';
 import { Icon } from '../icons';
 import { PendingShifts } from './PendingShifts';
+import { ShiftDetailModal } from './ShiftDetailModal';
 import { PageSkeleton } from './Skeleton';
+
+function weekdayLabel(date) {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    }).format(new Date(`${date}T12:00:00`));
+  } catch {
+    return date;
+  }
+}
 
 function greeting() {
   const hour = new Date().getHours();
@@ -43,6 +55,7 @@ export function MeHome() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [selectedShift, setSelectedShift] = useState(null);
 
   function load() {
     api.myHome().then(setHome).catch((err) => setError(err.message));
@@ -54,6 +67,15 @@ export function MeHome() {
   }
 
   useEffect(() => { load(); }, []);
+
+  async function openUpcoming(shift) {
+    try {
+      const detail = await api.myShift(shift.id);
+      setSelectedShift(detail);
+    } catch {
+      setSelectedShift(shift);
+    }
+  }
 
   if (error && !home) return <p className="page banner banner-bad">{error}</p>;
   if (!home) return <PageSkeleton cards={2} rows={5} />;
@@ -125,7 +147,57 @@ export function MeHome() {
         </div>
       </div>
 
-      <PendingShifts />
+      <div className="section-card me-card">
+        <div className="section-card-head">
+          <div>
+            <h3>This week’s shifts</h3>
+            <p className="hint">Pending and assigned shifts. Tap for details — same accept flow as My shifts.</p>
+          </div>
+          <Link className="button button-quiet" to="/me/shifts">Open shifts</Link>
+        </div>
+        <PendingShifts onChanged={load} />
+      </div>
+
+      <div className="section-card me-card">
+        <div className="section-card-head">
+          <div>
+            <h3>Upcoming events</h3>
+            <p className="hint">Accepted shifts from today onward. Tap for details.</p>
+          </div>
+          <Link className="button button-quiet" to="/me/shifts">All shifts</Link>
+        </div>
+        {(home.upcomingShifts || []).length ? (
+          <ul className="upcoming-shift-list">
+            {home.upcomingShifts.map((shift) => (
+              <li key={shift.id}>
+                <button type="button" className="upcoming-shift-item" onClick={() => openUpcoming(shift)}>
+                  <div>
+                    <strong>{weekdayLabel(shift.workDate)}</strong>
+                    <span className="hint">{shift.startTime}–{shift.endTime}</span>
+                  </div>
+                  <div>
+                    <strong>{shift.clientName || 'Client'}</strong>
+                    <span className="hint">{shift.siteName || 'Site'}</span>
+                  </div>
+                  <div className="upcoming-shift-meta">
+                    {shift.payAmount ? <span>AED {shift.payAmount}</span> : null}
+                    <span className="pill">accepted</span>
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="empty-card">No accepted upcoming shifts yet. Accept a pending assignment to see it here.</div>
+        )}
+      </div>
+
+      {selectedShift ? (
+        <ShiftDetailModal
+          shift={selectedShift}
+          onClose={() => setSelectedShift(null)}
+        />
+      ) : null}
 
       {(home.announcements || []).length ? (
         <div className="section-card me-card">

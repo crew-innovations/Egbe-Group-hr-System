@@ -229,6 +229,15 @@ export const api = {
   advancePayrollRun: (id, body) => request(`/payroll/runs/${id}/advance`, { method: 'POST', body }),
   issueOnePayslip: (body) => request('/payroll/issue-one', { method: 'POST', body }),
   markPayrollPaid: (body) => request('/payroll/mark-paid', { method: 'POST', body }),
+  settleLedgerEntry: (partyType, partyId, entryId, body) => (
+    request(`/ledger/${partyType}/${partyId}/entries/${entryId}/settle`, { method: 'POST', body })
+  ),
+  updateLedgerEntry: (partyType, partyId, entryId, body) => (
+    request(`/ledger/${partyType}/${partyId}/entries/${entryId}`, { method: 'PATCH', body })
+  ),
+  deleteLedgerEntry: (partyType, partyId, entryId) => (
+    request(`/ledger/${partyType}/${partyId}/entries/${entryId}`, { method: 'DELETE' })
+  ),
   payrollWpsUrl: (id) => `/api/payroll/runs/${id}/wps`,
   invoices: (params) => {
     const query = new URLSearchParams();

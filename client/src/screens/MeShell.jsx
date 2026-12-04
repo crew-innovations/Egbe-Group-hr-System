@@ -74,8 +74,10 @@ export function MeShell() {
       <div className="main me-main">
         <header className="top">
           <div className="who">
-            <strong>{user.name}</strong>
-            <small>Worker</small>
+            <div>
+              <strong>{user.name}</strong>
+              <small>Worker · EGBE</small>
+            </div>
           </div>
           <div className="top-actions">
             <NotificationsBell />

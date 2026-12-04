@@ -449,8 +449,10 @@ function mapRosterShift(row) {
     paidAt: row.paid_at || null,
     payNote: row.pay_note || '',
     jobOrderId: row.job_order_id || null,
-    assignmentStatus: row.assignment_status || (row.worker_id ? 'accepted' : 'open'),
+    assignmentStatus: row.assignment_status || (row.worker_id ? 'pending' : 'open'),
     rejectReason: row.reject_reason || '',
+    siteName: row.site_name || '',
+    clientName: row.client_name || '',
   };
 }
 
@@ -2336,6 +2338,21 @@ export function registerRoutes(app) {
        ORDER BY created_at DESC, id DESC LIMIT 5`,
       [today],
     );
+    const upcoming = await query(
+      `SELECT r.*, s.name AS site_name, s.address AS site_address, s.lat AS site_lat, s.lng AS site_lng,
+              s.radius_m AS site_radius_m, s.supervisor_name AS site_supervisor,
+              s.induction_note AS site_induction, s.indoor_outdoor,
+              c.legal_name AS client_name
+       FROM roster_shifts r
+       JOIN sites s ON s.id = r.site_id
+       JOIN clients c ON c.id = s.client_id
+       WHERE r.worker_id = $1
+         AND r.assignment_status = 'accepted'
+         AND r.work_date >= $2
+       ORDER BY r.work_date, r.start_time
+       LIMIT 12`,
+      [worker.id, today],
+    );
     res.json({
       name: worker.name,
       readiness: ready.status,
@@ -2359,6 +2376,16 @@ export function registerRoutes(app) {
       },
       payslip: payslip.rowCount ? publicPayslip(payslip.rows[0]) : null,
       latestPayslip: latestPayslip.rowCount ? publicPayslip(latestPayslip.rows[0]) : null,
+      upcomingShifts: upcoming.rows.map((row) => ({
+        id: row.id,
+        workDate: row.work_date,
+        startTime: row.start_time,
+        endTime: row.end_time,
+        siteName: row.site_name || '',
+        clientName: row.client_name || '',
+        payAmount: row.pay_amount != null && row.pay_amount !== '' ? String(row.pay_amount) : '',
+        assignmentStatus: row.assignment_status || 'accepted',
+      })),
       announcements: announcements.rows.map(publicAnnouncement),
     });
   });
@@ -3705,6 +3732,10 @@ export function registerRoutes(app) {
 
   async function ensureAcceptedShiftAttendance(shift, actorId) {
     if (!shift?.worker_id || !shift.site_id || !shift.work_date) return;
+    // Future / same-day accepts stay unmarked until the worker clocks in.
+    // Only backfill when accepting a past shift after the day already passed.
+    const today = dubaiDate();
+    if (String(shift.work_date) >= today) return;
     const existing = await query(
       `SELECT kind FROM punches
        WHERE worker_id = $1 AND site_id = $2 AND work_date = $3 AND status = 'accepted'`,
@@ -3826,12 +3857,18 @@ export function registerRoutes(app) {
   async function syncShiftPayLedger(shift, createdBy) {
     const workerId = shift.worker_id;
     const payAmount = money(shift.pay_amount);
-    if (!workerId || payAmount <= 0) {
-      if (shift.id) {
-        await removeLedgerRef('worker', workerId || 0, 'shift_pay', 'roster_shift', shift.id).catch(() => {});
+    const status = shift.assignment_status || (workerId ? 'pending' : 'open');
+    if (!workerId || payAmount <= 0 || status !== 'accepted') {
+      if (shift.id && workerId) {
+        await removeLedgerRef('worker', workerId, 'shift_pay', 'roster_shift', shift.id).catch(() => {});
+        await removeLedgerRef('worker', workerId, 'shift_payment', 'roster_shift_pay', shift.id).catch(() => {});
       }
       return;
     }
+    const workerRow = await query('SELECT pay FROM workers WHERE id = $1', [workerId]);
+    const pay = workerRow.rows[0]?.pay || {};
+    const hasBasic = money(pay.basic) > 0;
+    const period = String(shift.work_date || '').slice(0, 7);
     await postLedgerEntry({
       partyType: 'worker',
       partyId: workerId,
@@ -3840,7 +3877,10 @@ export function registerRoutes(app) {
       amount: payAmount,
       refType: 'roster_shift',
       refId: shift.id,
-      note: `Shift ${shift.work_date} pay`,
+      period,
+      note: hasBasic
+        ? `Shift ${shift.work_date} · added to pay`
+        : `Shift ${shift.work_date} pay`,
       createdBy,
       upsert: true,
     });
@@ -3854,11 +3894,21 @@ export function registerRoutes(app) {
         amount: paid,
         refType: 'roster_shift_pay',
         refId: shift.id,
-        note: shift.pay_note || `Shift payment ${shift.work_date}`,
+        period,
+        note: shift.pay_note
+          || (hasBasic
+            ? `Shift payment ${shift.work_date} · deducted from pay`
+            : `Shift payment ${shift.work_date}`),
         createdBy,
         entryDate: shift.paid_at,
         upsert: true,
       });
+      await query(
+        `UPDATE ledger_entries SET settled_amount = LEAST(CAST(amount AS numeric), $2)::text
+         WHERE party_type = 'worker' AND party_id = $1 AND kind = 'shift_pay'
+           AND ref_type = 'roster_shift' AND ref_id = $3`,
+        [workerId, moneyText(paid), String(shift.id)],
+      ).catch(() => {});
     }
   }
 
@@ -3903,12 +3953,12 @@ export function registerRoutes(app) {
     }
     if (workerId) {
       const rangeLabel = dates.length === 1 ? dates[0] : `${dates[0]} → ${dates[dates.length - 1]}`;
-      await notifyWorkerUsers(workerId, {
+      notifyWorkerUsers(workerId, {
         title: 'Shift assigned — please accept or reject',
         body: `${site.clientName || siteFound.rows[0].legal_name} · ${site.name} · ${rangeLabel}, ${startTime}–${endTime}${payAmount ? ` · AED ${payAmount}/day` : ''}`,
         link: '/me/shifts',
         kind: 'roster',
-      });
+      }).catch(() => {});
     }
     const mapped = createdRows.map((row) => ({
       ...mapRosterShift({ ...row, worker_name: workerName }),
@@ -3970,12 +4020,12 @@ export function registerRoutes(app) {
       ],
     );
     if (workerId && (workerChanged || req.body.reassign)) {
-      await notifyWorkerUsers(workerId, {
+      notifyWorkerUsers(workerId, {
         title: 'Shift assigned — please accept or reject',
         body: `${site.clientName || siteFound.rows[0].legal_name} · ${site.name} on ${workDate}, ${startTime}–${endTime}${payAmount ? ` · AED ${payAmount}/day` : ''}`,
         link: '/me/shifts',
         kind: 'roster',
-      });
+      }).catch(() => {});
     }
     if (row.worker_id && row.worker_id !== workerId) {
       await removeLedgerRef('worker', row.worker_id, 'shift_pay', 'roster_shift', row.id);
@@ -4316,12 +4366,19 @@ export function registerRoutes(app) {
       `SELECT worker_id, work_date FROM roster_shifts
        WHERE work_date >= $1 AND work_date <= $2
          AND worker_id IS NOT NULL
-         AND COALESCE(assignment_status, 'accepted') <> 'rejected'${rosterSite}`,
+         AND COALESCE(assignment_status, 'accepted') = 'accepted'${rosterSite}`,
       rosterParams,
+    );
+    // Leave is worker-level (not site-scoped).
+    const leaveRows = await query(
+      `SELECT worker_id, start_date, end_date FROM leave_requests
+       WHERE status = 'approved' AND start_date <= $2 AND end_date >= $1`,
+      [from, to],
     );
 
     const presentByWorker = new Map();
     const rosteredByWorker = new Map();
+    const leaveByWorker = new Map();
     function addMark(map, workerId, date) {
       if (!map.has(workerId)) map.set(workerId, new Set());
       map.get(workerId).add(date);
@@ -4329,11 +4386,23 @@ export function registerRoutes(app) {
     for (const row of punches.rows) addMark(presentByWorker, row.worker_id, row.work_date);
     for (const row of lines.rows) addMark(presentByWorker, row.worker_id, row.work_date);
     for (const row of roster.rows) addMark(rosteredByWorker, row.worker_id, row.work_date);
+    for (const row of leaveRows.rows) {
+      const cursor = new Date(`${row.start_date}T12:00:00`);
+      const last = new Date(`${row.end_date}T12:00:00`);
+      let guard = 0;
+      while (cursor <= last && guard < 62) {
+        const stamp = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+        if (stamp >= from && stamp <= to) addMark(leaveByWorker, row.worker_id, stamp);
+        cursor.setDate(cursor.getDate() + 1);
+        guard += 1;
+      }
+    }
 
     const dates = [];
     for (let day = 1; day <= daysInMonth; day += 1) {
       dates.push(`${month}-${String(day).padStart(2, '0')}`);
     }
+    const today = dubaiDate();
 
     const sites = (await query(
       `SELECT s.*, c.legal_name FROM sites s JOIN clients c ON c.id = s.client_id ORDER BY c.legal_name, s.name`,
@@ -4346,21 +4415,27 @@ export function registerRoutes(app) {
     workers = workers.map((worker) => {
       const present = presentByWorker.get(worker.id) || new Set();
       const rostered = rosteredByWorker.get(worker.id) || new Set();
+      const onLeave = leaveByWorker.get(worker.id) || new Set();
       const marks = {};
       let presentCount = 0;
       let absentCount = 0;
+      let leaveCount = 0;
       for (const date of dates) {
         let mark = '';
-        if (present.has(date)) {
+        if (onLeave.has(date)) {
+          mark = 'L';
+          leaveCount += 1;
+        } else if (present.has(date)) {
           mark = 'P';
           presentCount += 1;
-        } else if (rostered.has(date)) {
+        } else if (rostered.has(date) && date < today) {
+          // Past rostered day with no attendance (and not leave) = absent.
           mark = 'A';
           absentCount += 1;
         }
         marks[date] = mark;
       }
-      return { ...worker, marks, presentCount, absentCount };
+      return { ...worker, marks, presentCount, absentCount, leaveCount };
     });
 
     res.json({
@@ -4372,6 +4447,7 @@ export function registerRoutes(app) {
         workers: workers.length,
         presentDays: workers.reduce((sum, w) => sum + w.presentCount, 0),
         absentDays: workers.reduce((sum, w) => sum + w.absentCount, 0),
+        leaveDays: workers.reduce((sum, w) => sum + (w.leaveCount || 0), 0),
       },
     });
   });
@@ -4578,7 +4654,14 @@ export function registerRoutes(app) {
     );
     const roster = await query(
       `SELECT work_date FROM roster_shifts
-       WHERE worker_id = $1 AND work_date >= $2 AND work_date <= $3`,
+       WHERE worker_id = $1 AND work_date >= $2 AND work_date <= $3
+         AND COALESCE(assignment_status, 'accepted') = 'accepted'`,
+      [worker.id, from, to],
+    );
+    const leaveRows = await query(
+      `SELECT start_date, end_date FROM leave_requests
+       WHERE worker_id = $1 AND status = 'approved'
+         AND start_date <= $3 AND end_date >= $2`,
       [worker.id, from, to],
     );
     const present = new Set([
@@ -4586,12 +4669,26 @@ export function registerRoutes(app) {
       ...lines.rows.map((row) => row.work_date),
     ]);
     const rostered = new Set(roster.rows.map((row) => row.work_date));
+    const onLeave = new Set();
+    for (const row of leaveRows.rows) {
+      const cursor = new Date(`${row.start_date}T12:00:00`);
+      const last = new Date(`${row.end_date}T12:00:00`);
+      let guard = 0;
+      while (cursor <= last && guard < 62) {
+        const stamp = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+        if (stamp >= from && stamp <= to) onLeave.add(stamp);
+        cursor.setDate(cursor.getDate() + 1);
+        guard += 1;
+      }
+    }
+    const today = dubaiDate();
     const days = [];
     for (let day = 1; day <= daysInMonth; day += 1) {
       const date = `${month}-${String(day).padStart(2, '0')}`;
       let mark = '';
-      if (present.has(date)) mark = 'P';
-      else if (rostered.has(date)) mark = 'A';
+      if (onLeave.has(date)) mark = 'L';
+      else if (present.has(date)) mark = 'P';
+      else if (rostered.has(date) && date < today) mark = 'A';
       days.push({ date, mark });
     }
     res.json({ month, days });
@@ -5077,10 +5174,22 @@ export function registerRoutes(app) {
       overtimePay += Number(row.ot_hours || 0) * (rate || 0);
     }
     const basic = money(pay.basic);
-    const allowHousing = money(pay.allowHousing);
-    const allowTransport = money(pay.allowTransport);
-    const allowFood = money(pay.allowFood);
-    const allowOther = money(pay.allowOther);
+    // Allowances only after worker claim + HR approval for this period.
+    const approvedAllow = await query(
+      `SELECT kind, amount FROM allowance_claims
+       WHERE worker_id = $1 AND period = $2 AND status = 'approved'`,
+      [workerId, month],
+    );
+    const allowByKind = { housing: 0, transport: 0, food: 0, other: 0 };
+    for (const row of approvedAllow.rows) {
+      if (Object.prototype.hasOwnProperty.call(allowByKind, row.kind)) {
+        allowByKind[row.kind] = money(row.amount);
+      }
+    }
+    const allowHousing = allowByKind.housing;
+    const allowTransport = allowByKind.transport;
+    const allowFood = allowByKind.food;
+    const allowOther = allowByKind.other;
     const daily = daysInMonth ? basic / daysInMonth : 0;
     const unpaidDeduction = daily * leave.unpaidTaken;
     const gross = basic + allowHousing + allowTransport + allowFood + allowOther + overtimePay;

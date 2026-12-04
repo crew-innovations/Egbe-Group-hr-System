@@ -388,42 +388,90 @@ export function WorkerProfile({ creating = false }) {
         </SectionCard>
       ) : null}
       {section === 'pay' ? (
-        <SectionCard title="Pay">
-        <div className="stack">
+        <SectionCard title="Pay" lede="Basic accrues on the ledger. Allowances are claim caps — they credit the account only after the worker claims and HR approves.">
+        <div className="stack pay-profile-stack">
           {!worker.pay ? (
             <p className="empty-card">Pay details are hidden for your role on this profile.</p>
           ) : (
-          <div className="grid">
-            {String(worker.identity?.relationship || '') === 'supplied' ? (
-              <p className="hint" style={{ gridColumn: '1 / -1' }}>
-                Supplied worker — paid from Roster shifts via Payroll → Supplied pay (daily/weekly/monthly). Profile rate is used to suggest shift amounts.
-              </p>
-            ) : (
-              <p className="hint" style={{ gridColumn: '1 / -1' }}>
-                Own employee — monthly payroll includes basic + housing/transport/food/other allowances. Advances and loans are recovered on the payslip.
-              </p>
-            )}
-            {!worker.can.pay ? <p className="hint" style={{ gridColumn: '1 / -1' }}>Read-only — you can view pay but not edit it.</p> : null}
-            {['basic', 'allowHousing', 'allowTransport', 'allowFood', 'allowOther', 'paidLeavePerMonth', 'iban', 'wpsId'].map((key) => (
-              <Text key={key} label={labels[key] || key} value={worker.pay[key] ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, [key]: value } })} />
-            ))}
-            <Field label="Pay basis">
-              <select value={worker.pay.payBasis || 'monthly'} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, payBasis: event.target.value } })}>
-                <option value="monthly">Per month</option>
-                <option value="daily">Per day</option>
-                <option value="hourly">Per hour</option>
-              </select>
-            </Field>
-            <label className="check"><input type="checkbox" checked={Boolean(worker.pay.emirati)} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, emirati: event.target.checked } })} /> Emirati</label>
-            <div style={{ gridColumn: '1 / -1' }}>
-              <h3>Site rates (optional)</h3>
-              <p className="hint">Override the profile rate when the worker is placed on a specific site. Leave empty to use the default basic + basis.</p>
-              <SiteRatesEditor
-                rates={Array.isArray(worker.pay.siteRates) ? worker.pay.siteRates : []}
-                disabled={!worker.can.pay}
-                onChange={(siteRates) => setWorker({ ...worker, pay: { ...worker.pay, siteRates } })}
-              />
+          <>
+          <div className="pay-profile-block">
+            <div className="pay-profile-block-head">
+              <h3>Basic & banking</h3>
+              {String(worker.identity?.relationship || '') === 'supplied' ? (
+                <p className="hint">Supplied worker — paid from roster shifts. Profile rate suggests shift amounts.</p>
+              ) : (
+                <p className="hint">Own employee — basic posts monthly; advances/loans recover on the payslip.</p>
+              )}
             </div>
+            {!worker.can.pay ? <p className="hint">Read-only — you can view pay but not edit it.</p> : null}
+            <div className="grid pay-profile-grid">
+              <Text label={labels.basic} value={worker.pay.basic ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, basic: value } })} />
+              <Field label="Pay basis">
+                <select value={worker.pay.payBasis || 'monthly'} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, payBasis: event.target.value } })}>
+                  <option value="monthly">Per month</option>
+                  <option value="daily">Per day</option>
+                  <option value="hourly">Per hour</option>
+                </select>
+              </Field>
+              <Text label={labels.paidLeavePerMonth} value={worker.pay.paidLeavePerMonth ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, paidLeavePerMonth: value } })} />
+              <label className="check pay-profile-check"><input type="checkbox" checked={Boolean(worker.pay.emirati)} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, emirati: event.target.checked } })} /> Emirati</label>
+              <Text label={labels.iban} value={worker.pay.iban ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, iban: value } })} />
+              <Text label={labels.wpsId} value={worker.pay.wpsId ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, wpsId: value } })} />
+            </div>
+          </div>
+
+          <div className="pay-profile-block">
+            <div className="pay-profile-block-head">
+              <h3>Claimable allowances</h3>
+              <p className="hint">Set the monthly cap and turn claim on. Amount reaches ledger/account only when the worker requests it and HR approves.</p>
+            </div>
+            <div className="pay-allowance-list">
+              {[
+                { amountKey: 'allowHousing', enabledKey: 'allowHousingEnabled', label: 'Housing' },
+                { amountKey: 'allowTransport', enabledKey: 'allowTransportEnabled', label: 'Transport' },
+                { amountKey: 'allowFood', enabledKey: 'allowFoodEnabled', label: 'Food' },
+                { amountKey: 'allowOther', enabledKey: 'allowOtherEnabled', label: 'Other' },
+              ].map((item) => (
+                <div className="pay-allowance-row" key={item.amountKey}>
+                  <label className="check pay-allowance-toggle">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(worker.pay[item.enabledKey])}
+                      disabled={!worker.can.pay}
+                      onChange={(event) => setWorker({
+                        ...worker,
+                        pay: { ...worker.pay, [item.enabledKey]: event.target.checked },
+                      })}
+                    />
+                    <span>Claimable</span>
+                  </label>
+                  <label className="pay-allowance-field">{item.label} cap (AED)
+                    <input
+                      value={worker.pay[item.amountKey] ?? ''}
+                      disabled={!worker.can.pay}
+                      onChange={(event) => setWorker({
+                        ...worker,
+                        pay: { ...worker.pay, [item.amountKey]: event.target.value },
+                      })}
+                    />
+                  </label>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="pay-profile-block">
+            <div className="pay-profile-block-head">
+              <h3>Site rates (optional)</h3>
+              <p className="hint">Override the profile rate when the worker is placed on a specific site.</p>
+            </div>
+            <SiteRatesEditor
+              rates={Array.isArray(worker.pay.siteRates) ? worker.pay.siteRates : []}
+              disabled={!worker.can.pay}
+              onChange={(siteRates) => setWorker({ ...worker, pay: { ...worker.pay, siteRates } })}
+            />
+          </div>
+          <div className="grid">
             {worker.pay.pendingBank ? (
               <div className="banner" style={{ gridColumn: '1 / -1' }}>
                 Pending bank change: IBAN {worker.pay.pendingBank.iban || '—'} · WPS {worker.pay.pendingBank.wpsId || '—'}
@@ -450,13 +498,14 @@ export function WorkerProfile({ creating = false }) {
             ) : null}
             {worker.can.pay ? <div className="actions"><button className="button" type="button" disabled={saving === 'pay'} onClick={() => saveSection('pay')}>{saving === 'pay' ? 'Saving…' : 'Save pay'}</button></div> : null}
           </div>
+          </>
           )}
           {worker.can.pay ? (
-            <div className="panel form-card">
+            <div className="panel form-card pay-profile-slip">
               <div className="page-head">
                 <div>
                   <h2>Generate payslip</h2>
-                  <p className="hint">Prefill from pay profile and locked hours, edit amounts, then preview or issue the branded PDF.</p>
+                  <p className="hint">Prefill from basic + approved allowance claims and locked hours, then preview or issue.</p>
                 </div>
                 <button
                   className="button button-quiet"

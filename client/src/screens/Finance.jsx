@@ -188,18 +188,24 @@ export function Finance() {
       toast.error('No ledger lines to download.');
       return;
     }
-    const header = ['Date', 'Type', 'Reference', 'Period', 'Credit', 'Debit', 'Balance'];
+    const header = ['Date', 'Type', 'Notes', 'Period', 'Amount', 'Paid', 'Remaining', 'Balance'];
     const lines = [
       header,
-      ...ledger.entries.map((row) => [
-        row.date ? String(row.date).slice(0, 10) : '',
-        row.label || row.kind || '',
-        row.note || '',
-        row.period || '',
-        row.credit || '',
-        row.debit || '',
-        row.balance || '',
-      ]),
+      ...ledger.entries.map((row) => {
+        const amount = row.signedAmount != null && row.signedAmount !== ''
+          ? row.signedAmount
+          : (row.credit ? `+${row.credit}` : (row.debit ? `-${row.debit}` : ''));
+        return [
+          row.date ? String(row.date).slice(0, 10) : '',
+          row.label || row.kind || '',
+          row.note || '',
+          row.period || '',
+          amount,
+          row.settledAmount || '0.00',
+          row.remainingAmount || '',
+          row.balance || '',
+        ];
+      }),
     ];
     const csv = lines.map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -299,23 +305,117 @@ export function Finance() {
     }
   }
 
-  async function markLedgerPaid(row) {
-    if (!canPay || !selectedId) return;
+  function ledgerPartyType() {
+    return tab === 'clients' ? 'client' : 'worker';
+  }
+
+  async function settleLedgerEntry(row, payload) {
+    const canSettle = tab === 'clients' ? canCollect : canPay;
+    if (!canSettle || !selectedId) return;
     setMarkPaidBusyId(row.id);
     setError('');
     try {
-      const result = await api.markPayrollPaid({
-        workerId: Number(selectedId),
-        period: row.period || period,
-        entryId: row.id,
+      const result = await api.settleLedgerEntry(ledgerPartyType(), selectedId, row.id, {
+        mode: payload.mode,
+        amount: Number(payload.amount),
+        note: payload.note,
+        kind: row.kind,
+        refType: row.refType,
+        refId: row.refId,
       });
-      if (result.ledger) setLedger(result.ledger);
-      else await loadLedger(selectedId);
-      toast.success(result.kind === 'shift' ? 'Shift marked paid.' : 'Payslip generated and marked paid.');
-      await loadList();
+      if (result.ledger) {
+        setLedger(result.ledger);
+        setRows((current) => current.map((item) => (
+          String(item.id) === String(selectedId)
+            ? {
+              ...item,
+              balance: result.ledger.summary.balance,
+              credits: result.ledger.summary.credits,
+              debits: result.ledger.summary.debits,
+            }
+            : item
+        )));
+      } else await loadLedger(selectedId);
+      toast.success(payload.mode === 'partial'
+        ? `Paid AED ${result.paidAmount}. Remaining AED ${result.remainingAmount}.`
+        : 'Marked fully paid.');
+      loadList().catch(() => {});
     } catch (err) {
       setError(err.message);
       toast.error(err.message);
+      throw err;
+    } finally {
+      setMarkPaidBusyId(null);
+    }
+  }
+
+  async function saveLedgerEntry(row, draft) {
+    const canManage = tab === 'clients' ? canCollect : canPay;
+    if (!canManage || !selectedId) return;
+    setMarkPaidBusyId(row.id);
+    setError('');
+    try {
+      const result = await api.updateLedgerEntry(ledgerPartyType(), selectedId, row.id, {
+        amount: Number(draft.amount),
+        direction: draft.direction,
+        note: draft.note,
+        period: draft.period,
+        date: draft.date,
+        settledAmount: draft.settledAmount,
+        kind: row.kind,
+        refType: row.refType,
+        refId: row.refId,
+      });
+      if (result.ledger) {
+        setLedger(result.ledger);
+        setRows((current) => current.map((item) => (
+          String(item.id) === String(selectedId)
+            ? {
+              ...item,
+              balance: result.ledger.summary.balance,
+              credits: result.ledger.summary.credits,
+              debits: result.ledger.summary.debits,
+            }
+            : item
+        )));
+      } else await loadLedger(selectedId);
+      toast.success('Ledger entry updated. Balance recalculated.');
+      loadList().catch(() => {});
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+      throw err;
+    } finally {
+      setMarkPaidBusyId(null);
+    }
+  }
+
+  async function deleteLedgerEntry(row) {
+    const canManage = tab === 'clients' ? canCollect : canPay;
+    if (!canManage || !selectedId) return;
+    setMarkPaidBusyId(row.id);
+    setError('');
+    try {
+      const result = await api.deleteLedgerEntry(ledgerPartyType(), selectedId, row.id);
+      if (result.ledger) {
+        setLedger(result.ledger);
+        setRows((current) => current.map((item) => (
+          String(item.id) === String(selectedId)
+            ? {
+              ...item,
+              balance: result.ledger.summary.balance,
+              credits: result.ledger.summary.credits,
+              debits: result.ledger.summary.debits,
+            }
+            : item
+        )));
+      } else await loadLedger(selectedId);
+      toast.success('Ledger entry deleted. Balance recalculated.');
+      loadList().catch(() => {});
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+      throw err;
     } finally {
       setMarkPaidBusyId(null);
     }
@@ -423,7 +523,9 @@ export function Finance() {
                       {tab === 'clients' ? <th>Open AR</th> : <th>Trade</th>}
                       {tab !== 'clients' ? <th>Monthly</th> : null}
                       <th>Balance</th>
-                      <th>{tab === 'clients' ? 'Open invoices' : 'Advances'}</th>
+                      <th title={tab === 'clients' ? 'Unpaid final invoices' : 'Advance/loan amounts still outstanding (requested, approved, or recovering)'}>
+                        {tab === 'clients' ? 'Open invoices' : 'Advances open'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -452,8 +554,8 @@ export function Finance() {
               <SectionCard
                 title={`${selected.name} · ledger`}
                 lede={tab === 'clients'
-                  ? 'Job order bills post as debit. Payment received posts as credit.'
-                  : 'Monthly salary and shift pay increase the balance. Advances and payouts reduce it.'}
+                  ? 'Job order bills post as debit (−). Payment received posts as credit (+).'
+                  : 'Basic salary and accepted shift pay add (+). Payments, advances and recoveries subtract (−). Advances open is cash still owed back (not yet fully recovered).'}
                 actions={(
                   <button className="button button-quiet" type="button" onClick={downloadLedgerCsv}>
                     Download ledger
@@ -464,13 +566,21 @@ export function Finance() {
                   summary={ledger.summary}
                   extra={tab === 'clients'
                     ? [{ key: 'ar', label: 'Open AR', value: selected.openAr }]
-                    : [{ key: 'adv', label: 'Advances open', value: selected.advancesOpen || ledger.summary.pending }]}
+                    : [{
+                      key: 'adv',
+                      label: 'Advances open',
+                      value: selected.advancesOpen || ledger.summary.pending,
+                      hint: 'Outstanding advances/loans still to recover',
+                    }]}
                 />
                 <LedgerTable
                   entries={ledger.entries}
-                  showActions={tab !== 'clients' && canPay}
-                  onMarkPaid={tab !== 'clients' && canPay ? markLedgerPaid : undefined}
-                  markPaidBusyId={markPaidBusyId}
+                  summary={ledger.summary}
+                  settleBusy={Boolean(markPaidBusyId)}
+                  canManage={tab === 'clients' ? canCollect : canPay}
+                  onSettle={(tab === 'clients' ? canCollect : canPay) ? settleLedgerEntry : undefined}
+                  onSave={(tab === 'clients' ? canCollect : canPay) ? saveLedgerEntry : undefined}
+                  onDelete={(tab === 'clients' ? canCollect : canPay) ? deleteLedgerEntry : undefined}
                 />
               </SectionCard>
             ) : selectedId ? <PageSkeleton rows={4} /> : null}
@@ -694,7 +804,7 @@ export function Finance() {
                 title="Worker requests"
                 lede={`${tab === 'supplied' ? 'Supplied' : 'Own'} workers’ advance, loan, and expense requests from the Pay portal.`}
               >
-                <div className="chips" style={{ marginTop: 0 }}>
+                <div className="filter-tabs finance-request-tabs">
                   {[
                     { id: 'all', label: `All (${advancesForTab.length + loansForTab.length + expensesForTab.length + allowancesForTab.length})` },
                     { id: 'advances', label: `Advance (${advancesForTab.length})` },
@@ -705,7 +815,7 @@ export function Finance() {
                     <button
                       key={item.id}
                       type="button"
-                      className={`chip${queueFilter === item.id ? ' chip-on' : ''}`}
+                      className={`filter-tab${queueFilter === item.id ? ' is-on' : ''}`}
                       onClick={() => setQueue(item.id)}
                     >
                       {item.label}
@@ -882,7 +992,7 @@ export function Finance() {
                                 <button className="button" type="button" disabled={busy} onClick={async () => {
                                   try {
                                     await api.decideAllowanceClaim(row.id, { status: 'approved' });
-                                    toast.success('Allowance approved');
+                                    toast.success('Allowance approved — credited to ledger');
                                     window.dispatchEvent(new Event('egbe-queues'));
                                     loadList();
                                   } catch (err) { toast.error(err.message); }

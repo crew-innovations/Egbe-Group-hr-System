@@ -6,13 +6,17 @@ import { SectionCard } from '../components/DetailShell';
 import {
   formatClockTime, quickSignOut, readLocation, signedInPunch,
 } from '../clockState';
-import { captureFromVideo, loadFaceModels } from '../face';
+import { analyzeVideoFrame, loadFaceModels } from '../face';
 import { Icon } from '../icons';
 import { PageSkeleton } from './Skeleton';
+
+const GOOD_FRAMES_NEEDED = 3;
 
 export function MeClock() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const submittingRef = useRef(false);
+  const goodFramesRef = useRef(0);
   const [data, setData] = useState(null);
   const [siteId, setSiteId] = useState('');
   const [shiftId, setShiftId] = useState('');
@@ -23,6 +27,8 @@ export function MeClock() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
+  const [guidance, setGuidance] = useState('Starting camera…');
+  const [scanTone, setScanTone] = useState('wait');
   const [location, setLocation] = useState(null);
   const [locationError, setLocationError] = useState('');
   const [locating, setLocating] = useState(false);
@@ -88,6 +94,8 @@ export function MeClock() {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
           setCameraReady(true);
+          setGuidance('Look straight at the camera');
+          setScanTone('wait');
         }
       } catch {
         setError('Camera access is needed for face clock. You can still use a PIN if HR set one.');
@@ -103,6 +111,94 @@ export function MeClock() {
     };
   }, [needCamera]);
 
+  async function punchIn({ photo = '', descriptor = null, pinValue = '' } = {}) {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const coords = location || await readLocation();
+      setLocation(coords);
+      let deviceFingerprint = localStorage.getItem('egbe-device-fp') || '';
+      if (!deviceFingerprint) {
+        deviceFingerprint = `web-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
+        localStorage.setItem('egbe-device-fp', deviceFingerprint);
+      }
+      const punch = await api.clockPunch({
+        siteId: Number(siteId),
+        shiftId: shiftId ? Number(shiftId) : null,
+        kind: 'in',
+        source: tabletMode ? 'tablet' : (usePin ? 'pin' : 'phone'),
+        pin: usePin || tabletMode ? (pinValue || pin) : undefined,
+        photo,
+        descriptor,
+        deviceFingerprint,
+        ...coords,
+      });
+      setMessage(punch.exception
+        ? 'Punch saved as an exception. A supervisor will review it.'
+        : 'Signed in for today.');
+      setPin('');
+      goodFramesRef.current = 0;
+      await load();
+    } catch (err) {
+      setError(err.message);
+      setGuidance(err.message.includes('Face') || err.message.includes('match')
+        ? 'Face did not match your enrolled photo. Remove glasses/cap and try again.'
+        : 'Try again — face the camera clearly');
+      setScanTone('bad');
+      goodFramesRef.current = 0;
+      refreshLocation();
+    } finally {
+      submittingRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!needCamera || !cameraReady || busy || !location || !data?.sites?.length) return undefined;
+    if (!data.hasFacePhoto) return undefined;
+    let cancelled = false;
+    let timer;
+
+    async function tick() {
+      if (cancelled || submittingRef.current || !videoRef.current) return;
+      try {
+        const frame = await analyzeVideoFrame(videoRef.current);
+        if (cancelled) return;
+        const quality = frame.quality || { ok: false, guidance: 'Show your face', issues: ['no_face'] };
+        setGuidance(quality.guidance);
+        if (quality.issues?.includes('glasses') || quality.issues?.includes('cap')) {
+          setScanTone('bad');
+          goodFramesRef.current = 0;
+        } else if (!quality.ok) {
+          setScanTone('wait');
+          goodFramesRef.current = 0;
+        } else {
+          goodFramesRef.current += 1;
+          setScanTone(goodFramesRef.current >= GOOD_FRAMES_NEEDED ? 'good' : 'ready');
+          if (goodFramesRef.current >= GOOD_FRAMES_NEEDED && frame.descriptor) {
+            setGuidance('Face matched pose — signing in…');
+            await punchIn({ photo: frame.photo, descriptor: frame.descriptor });
+            return;
+          }
+        }
+      } catch {
+        setGuidance('Hold still while we scan your face');
+        setScanTone('wait');
+        goodFramesRef.current = 0;
+      }
+      timer = setTimeout(tick, 700);
+    }
+
+    timer = setTimeout(tick, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [needCamera, cameraReady, busy, location, siteId, shiftId, data?.sites?.length, data?.hasFacePhoto]);
+
   if (error && !data) return <p className="page banner banner-bad">{error}</p>;
   if (!data) return <PageSkeleton rows={5} />;
 
@@ -116,50 +212,9 @@ export function MeClock() {
     }
   }
 
-  async function submitIn(event) {
+  async function submitPin(event) {
     event.preventDefault();
-    setError('');
-    setMessage('');
-    setBusy(true);
-    try {
-      const coords = location || await readLocation();
-      setLocation(coords);
-      let photo = '';
-      let descriptor = null;
-      if (!usePin) {
-        if (!videoRef.current || !cameraReady) throw new Error('Camera is not ready yet.');
-        const capture = await captureFromVideo(videoRef.current);
-        photo = capture.photo;
-        descriptor = capture.descriptor;
-        if (!descriptor) throw new Error('No face found. Face the camera and try again.');
-      }
-      let deviceFingerprint = localStorage.getItem('egbe-device-fp') || '';
-      if (!deviceFingerprint) {
-        deviceFingerprint = `web-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-        localStorage.setItem('egbe-device-fp', deviceFingerprint);
-      }
-      const punch = await api.clockPunch({
-        siteId: Number(siteId),
-        shiftId: shiftId ? Number(shiftId) : null,
-        kind: 'in',
-        source: tabletMode ? 'tablet' : (usePin ? 'pin' : 'phone'),
-        pin: usePin || tabletMode ? pin : undefined,
-        photo,
-        descriptor,
-        deviceFingerprint,
-        ...coords,
-      });
-      setMessage(punch.exception
-        ? 'Punch saved as an exception. A supervisor will review it.'
-        : 'Signed in for today.');
-      setPin('');
-      await load();
-    } catch (err) {
-      setError(err.message);
-      refreshLocation();
-    } finally {
-      setBusy(false);
-    }
+    await punchIn({ pinValue: pin });
   }
 
   async function signOutPunch() {
@@ -194,6 +249,7 @@ export function MeClock() {
         <SectionCard title="Before you continue">
           <p>
             Sign-in is rejected if your face or location does not match the site.
+            No caps or glasses — your face must match the photo HR enrolled.
           </p>
           <div className="form-actions">
             <button className="button" type="button" onClick={acceptPrivacy}>I understand — continue</button>
@@ -266,7 +322,7 @@ export function MeClock() {
     <ListShell
       eyebrow="Clock"
       title="Sign in"
-      lede="Face + site location required. Once per day; then only Sign out."
+      lede="Face scans automatically. No caps or glasses. Must match your enrolled photo."
       stats={[
         { key: 'sites', label: 'Sites today', value: data.sites.length, tone: 'green', icon: 'S' },
         { key: 'loc', label: 'Location', value: location ? 'Ready' : 'Needed', tone: location ? 'green' : 'gold', icon: 'GPS' },
@@ -289,63 +345,76 @@ export function MeClock() {
         </p>
       ) : null}
       <SectionCard title="Today’s punch">
-        <form onSubmit={submitIn}>
-          <div className="field-stack">
-            <label>Site / shift
-              <select required value={`${siteId}|${shiftId}`} onChange={(e) => {
-                const [nextSite, nextShift] = e.target.value.split('|');
-                setSiteId(nextSite);
-                setShiftId(nextShift || '');
-              }}>
-                {data.sites.length === 0 ? <option value="">No rostered site today</option> : null}
-                {data.sites.map((site) => (
-                  <option key={`${site.siteId}-${site.shiftId || 'p'}`} value={`${site.siteId}|${site.shiftId || ''}`}>
-                    {site.clientName} / {site.siteName}
-                    {site.startTime ? ` · ${site.startTime}–${site.endTime}` : ' · current placement'}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <p className={location ? 'hint' : 'banner banner-bad'}>{locationHint}</p>
-          {!location ? (
-            <button className="button button-quiet" type="button" onClick={refreshLocation}>Retry location</button>
-          ) : null}
-          {!usePin ? (
-            <div className="camera-box">
-              <video ref={videoRef} playsInline muted />
-              <p className="hint">{cameraReady ? 'Look at the camera, then submit.' : 'Starting camera…'}</p>
+        <div className="field-stack">
+          <label>Site / shift
+            <select required value={`${siteId}|${shiftId}`} onChange={(e) => {
+              const [nextSite, nextShift] = e.target.value.split('|');
+              setSiteId(nextSite);
+              setShiftId(nextShift || '');
+              goodFramesRef.current = 0;
+            }}>
+              {data.sites.length === 0 ? <option value="">No rostered site today</option> : null}
+              {data.sites.map((site) => (
+                <option key={`${site.siteId}-${site.shiftId || 'p'}`} value={`${site.siteId}|${site.shiftId || ''}`}>
+                  {site.clientName} / {site.siteName}
+                  {site.startTime ? ` · ${site.startTime}–${site.endTime}` : ' · current placement'}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className={location ? 'hint' : 'banner banner-bad'}>{locationHint}</p>
+        {!location ? (
+          <button className="button button-quiet" type="button" onClick={refreshLocation}>Retry location</button>
+        ) : null}
+
+        {!usePin ? (
+          <div className={`camera-box clock-scan clock-scan-${scanTone}`}>
+            <video ref={videoRef} playsInline muted />
+            <div className="clock-scan-guide" aria-live="polite">
+              <strong>{busy ? 'Signing in…' : guidance}</strong>
+              <p className="hint">
+                {cameraReady
+                  ? 'Auto-scan is on. Look left or right if asked. No cap or glasses.'
+                  : 'Starting camera…'}
+              </p>
             </div>
-          ) : (
+          </div>
+        ) : (
+          <form onSubmit={submitPin}>
             <label>Clock PIN
               <input inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} required={usePin} />
             </label>
-          )}
-          {data.hasClockPin ? (
-            <label className="check">
-              <input type="checkbox" checked={usePin} onChange={(e) => setUsePin(e.target.checked)} />
-              Use PIN instead of face
-            </label>
-          ) : null}
+            <div className="form-actions">
+              <button className="button" type="submit" disabled={busy || !data.sites.length || !location}>
+                {busy ? 'Checking…' : 'Sign in with PIN'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {data.hasClockPin ? (
           <label className="check">
-            <input
-              type="checkbox"
-              checked={tabletMode}
-              onChange={(e) => {
-                const on = e.target.checked;
-                setTabletMode(on);
-                localStorage.setItem('egbe-tablet-clock', on ? '1' : '0');
-                if (on) setUsePin(true);
-              }}
-            />
-            Site tablet mode (shared device · PIN preferred)
+            <input type="checkbox" checked={usePin} onChange={(e) => {
+              setUsePin(e.target.checked);
+              goodFramesRef.current = 0;
+            }} />
+            Use PIN instead of face
           </label>
-          <div className="form-actions">
-            <button className="button" type="submit" disabled={busy || !data.sites.length || !location}>
-              {busy ? 'Checking…' : 'Sign in'}
-            </button>
-          </div>
-        </form>
+        ) : null}
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={tabletMode}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setTabletMode(on);
+              localStorage.setItem('egbe-tablet-clock', on ? '1' : '0');
+              if (on) setUsePin(true);
+            }}
+          />
+          Site tablet mode (shared device · PIN preferred)
+        </label>
       </SectionCard>
     </ListShell>
   );

@@ -13,9 +13,15 @@ export function ShiftDetailModal({ shift, onClose, onRespond, busy, rejectReason
 
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
-      <div className="modal-card" role="dialog" aria-modal="true" aria-label="Shift details" onClick={(event) => event.stopPropagation()}>
-        <div className="modal-head">
-          <div>
+      <div
+        className="modal-card shift-detail-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Shift details"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="modal-head shift-detail-head">
+          <div className="shift-detail-title">
             <p className="eyebrow">{shift.clientName}</p>
             <h2>{shift.siteName}</h2>
             <p className="hint">{shift.workDate} · {shift.startTime}–{shift.endTime}</p>
@@ -23,43 +29,45 @@ export function ShiftDetailModal({ shift, onClose, onRespond, busy, rejectReason
           <button className="button button-quiet" type="button" onClick={onClose}>Close</button>
         </div>
 
-        <div className="stack" style={{ padding: '0 1.1rem 1.1rem' }}>
-          <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+        <div className="shift-detail-body">
+          <div className="shift-detail-status">
             <span className={`pill ${statusTone(shift.assignmentStatus)}`}>{shift.assignmentStatus || '—'}</span>
             {shift.payAmount ? <strong>AED {shift.payAmount} / day</strong> : null}
           </div>
 
-          <div className="facts">
-            <article className="fact"><span>Client</span><strong>{shift.clientName || '—'}</strong></article>
-            <article className="fact"><span>Site</span><strong>{shift.siteName || '—'}</strong></article>
-            <article className="fact"><span>Date</span><strong>{shift.workDate}</strong></article>
-            <article className="fact"><span>Time</span><strong>{shift.startTime}–{shift.endTime}</strong></article>
-            <article className="fact"><span>Pay</span><strong>{shift.payAmount ? `AED ${shift.payAmount}/day` : 'Not set'}</strong></article>
-            <article className="fact"><span>Type</span><strong>{shift.indoorOutdoor || '—'}</strong></article>
+          <div className="shift-detail-facts">
+            <article className="shift-detail-fact"><span>Client</span><strong>{shift.clientName || '—'}</strong></article>
+            <article className="shift-detail-fact"><span>Site</span><strong>{shift.siteName || '—'}</strong></article>
+            <article className="shift-detail-fact"><span>Date</span><strong>{shift.workDate}</strong></article>
+            <article className="shift-detail-fact"><span>Time</span><strong>{shift.startTime}–{shift.endTime}</strong></article>
+            <article className="shift-detail-fact"><span>Pay</span><strong>{shift.payAmount ? `AED ${shift.payAmount}/day` : 'Not set'}</strong></article>
+            <article className="shift-detail-fact"><span>Type</span><strong>{shift.indoorOutdoor || '—'}</strong></article>
           </div>
 
-          {shift.siteAddress ? <p><strong>Address:</strong> {shift.siteAddress}</p> : null}
-          {shift.siteSupervisor ? <p><strong>Supervisor:</strong> {shift.siteSupervisor}</p> : null}
-          {shift.siteInduction ? <p><strong>Induction:</strong> {shift.siteInduction}</p> : null}
-          {shift.notes ? <p><strong>Notes:</strong> {shift.notes}</p> : null}
+          {shift.siteAddress ? <p className="shift-detail-note"><strong>Address:</strong> {shift.siteAddress}</p> : null}
+          {shift.siteSupervisor ? <p className="shift-detail-note"><strong>Supervisor:</strong> {shift.siteSupervisor}</p> : null}
+          {shift.siteInduction ? <p className="shift-detail-note"><strong>Induction:</strong> {shift.siteInduction}</p> : null}
+          {shift.notes ? <p className="shift-detail-note"><strong>Notes:</strong> {shift.notes}</p> : null}
           {shift.rejectReason ? <p className="banner banner-bad">Rejected: {shift.rejectReason}</p> : null}
 
-          <div>
-            <h3 style={{ marginBottom: '0.4rem' }}>Site location</h3>
+          <div className="shift-detail-map-block">
+            <h3>Site location</h3>
             {hasMap ? (
-              <SiteMapPicker
-                lat={shift.siteLat}
-                lng={shift.siteLng}
-                radiusM={shift.siteRadiusM || 150}
-                disabled
-              />
+              <div className="shift-detail-map">
+                <SiteMapPicker
+                  lat={shift.siteLat}
+                  lng={shift.siteLng}
+                  radiusM={shift.siteRadiusM || 150}
+                  disabled
+                />
+              </div>
             ) : (
               <div className="empty-card">No map pin is set for this site yet. Ask office to set the site location.</div>
             )}
           </div>
 
           {pending ? (
-            <div className="stack">
+            <div className="shift-detail-respond">
               <label>Reject reason (required to reject)
                 <input
                   value={rejectReason || ''}

@@ -3,22 +3,31 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { ListShell } from '../components/ListShell';
+import { IconButton } from '../icons';
 import { useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 function weekdayLabel(date) {
   try {
-    return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(`${date}T12:00:00`));
+    return new Intl.DateTimeFormat(undefined, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    }).format(new Date(`${date}T12:00:00`));
   } catch {
     return date;
   }
 }
 
-function statusClass(status) {
-  if (status === 'rejected') return 'roster-chip-rejected';
-  if (status === 'pending') return 'roster-chip-pending';
-  if (status === 'accepted') return 'roster-chip-accepted';
-  return 'roster-chip-open';
+function statusOf(shift) {
+  return shift.assignmentStatus || (shift.workerId ? 'pending' : 'open');
+}
+
+function statusTone(status) {
+  if (status === 'pending') return 'pill-wait';
+  if (status === 'rejected') return 'pill-bad';
+  if (status === 'open') return 'pill-warn';
+  return '';
 }
 
 export function Roster() {
@@ -37,7 +46,8 @@ export function Roster() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [saving, setSaving] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
-  const [panel, setPanel] = useState({ workerId: '', payAmount: '', paidAmount: '' });
+  const [editing, setEditing] = useState(false);
+  const [panel, setPanel] = useState({ workerId: '', payAmount: '', notes: '', startTime: '08:00', endTime: '17:00' });
 
   function load() {
     const query = {};
@@ -64,7 +74,7 @@ export function Roster() {
       for (const item of list) {
         const exists = shifts.some((shift) => shift.id === item.id);
         shifts = exists
-          ? shifts.map((shift) => (shift.id === item.id ? { ...shift, ...item } : item.id === shift.id ? item : shift))
+          ? shifts.map((shift) => (shift.id === item.id ? { ...shift, ...item } : shift))
           : [...shifts, item];
       }
       return { ...current, shifts };
@@ -73,12 +83,30 @@ export function Roster() {
 
   function removeShiftLocal(id) {
     setBoard((current) => (current ? { ...current, shifts: current.shifts.filter((shift) => shift.id !== id) } : current));
-    if (selectedId === id) setSelectedId(null);
+    if (selectedId === id) {
+      setSelectedId(null);
+      setEditing(false);
+    }
+  }
+
+  function openShiftDetail(id) {
+    setSelectedId(id);
+    setEditing(false);
+  }
+
+  function closeShiftPanel() {
+    setSelectedId(null);
+    setEditing(false);
   }
 
   useEffect(() => {
     if (user.caps.roster) load();
   }, [user.caps.roster, params]);
+
+  const selectedSite = useMemo(
+    () => (board?.sites || []).find((site) => String(site.id) === String(board?.siteId)) || null,
+    [board],
+  );
 
   const selected = useMemo(
     () => (board?.shifts || []).find((shift) => shift.id === selectedId) || null,
@@ -90,15 +118,81 @@ export function Roster() {
     setPanel({
       workerId: selected.workerId ? String(selected.workerId) : '',
       payAmount: selected.payAmount || '',
-      paidAmount: '',
+      notes: selected.notes || '',
+      startTime: selected.startTime || '08:00',
+      endTime: selected.endTime || '17:00',
     });
   }, [selectedId]);
+
+  const q = search.trim().toLowerCase();
+
+  function matchesFilters(shift) {
+    if (statusFilter !== 'all' && statusOf(shift) !== statusFilter) return false;
+    if (!q) return true;
+    return String(shift.workerName || '').toLowerCase().includes(q)
+      || String(shift.notes || '').toLowerCase().includes(q)
+      || String(shift.startTime || '').includes(q)
+      || String(shift.payAmount || '').includes(q);
+  }
+
+  const workerRows = useMemo(() => {
+    if (!board) return [];
+    const map = new Map();
+
+    for (const worker of board.workers || []) {
+      if (q && !worker.name.toLowerCase().includes(q)) continue;
+      map.set(String(worker.id), {
+        key: String(worker.id),
+        workerId: worker.id,
+        name: worker.name,
+        shiftsByDate: Object.fromEntries((board.dates || []).map((date) => [date, []])),
+      });
+    }
+
+    map.set('open', {
+      key: 'open',
+      workerId: null,
+      name: 'Open slots',
+      shiftsByDate: Object.fromEntries((board.dates || []).map((date) => [date, []])),
+    });
+
+    for (const shift of board.shifts || []) {
+      if (!matchesFilters(shift)) continue;
+      const key = shift.workerId ? String(shift.workerId) : 'open';
+      if (!map.has(key)) {
+        if (q && !(shift.workerName || '').toLowerCase().includes(q)) continue;
+        map.set(key, {
+          key,
+          workerId: shift.workerId || null,
+          name: shift.workerName || 'Unknown worker',
+          shiftsByDate: Object.fromEntries((board.dates || []).map((date) => [date, []])),
+        });
+      }
+      const row = map.get(key);
+      if (!row.shiftsByDate[shift.workDate]) row.shiftsByDate[shift.workDate] = [];
+      row.shiftsByDate[shift.workDate].push(shift);
+    }
+
+    const openRow = map.get('open');
+    const hasOpen = openRow && Object.values(openRow.shiftsByDate).some((list) => list.length);
+    const rows = [...map.values()].filter((row) => {
+      if (row.key === 'open') return hasOpen;
+      return true;
+    });
+
+    rows.sort((a, b) => {
+      if (a.key === 'open') return 1;
+      if (b.key === 'open') return -1;
+      return a.name.localeCompare(b.name);
+    });
+    return rows;
+  }, [board, search, statusFilter]);
 
   const stats = useMemo(() => {
     if (!board) return [];
     const shifts = board.shifts || [];
     const assigned = shifts.filter((s) => s.workerId).length;
-    const pending = shifts.filter((s) => s.assignmentStatus === 'pending').length;
+    const pending = shifts.filter((s) => statusOf(s) === 'pending').length;
     const open = shifts.filter((s) => !s.workerId).length;
     return [
       { key: 'shifts', label: 'Shifts this week', value: shifts.length, tone: 'green', icon: 'R' },
@@ -132,7 +226,7 @@ export function Roster() {
       const list = created.shifts || [created];
       setWarnings(created.warnings || list[0]?.warnings || []);
       const note = draft.workerId
-        ? `Assigned ${list.length} day(s) — worker must accept.`
+        ? `Assigned ${list.length} day(s) — waiting for worker approval.`
         : `Saved ${list.length} open shift(s).`;
       setMessage(note);
       toast.success(note);
@@ -156,9 +250,6 @@ export function Roster() {
     }
   }
 
-  const allWorkers = board.workers || [];
-  const q = search.trim().toLowerCase();
-
   function setParam(key, value) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -166,22 +257,11 @@ export function Roster() {
     setParams(next, { replace: true });
   }
 
-  function matchesFilters(shift) {
-    if (statusFilter !== 'all') {
-      const status = shift.assignmentStatus || (shift.workerId ? 'accepted' : 'open');
-      if (status !== statusFilter) return false;
-    }
-    if (!q) return true;
-    return String(shift.workerName || '').toLowerCase().includes(q)
-      || String(shift.notes || '').toLowerCase().includes(q)
-      || String(shift.startTime || '').includes(q);
-  }
-
   return (
     <ListShell
       eyebrow="Operations"
       title="Roster"
-      lede="Compact week board. Click a shift chip to assign, set pay, or delete."
+      lede={selectedSite ? `${selectedSite.clientName} · ${selectedSite.name}` : 'Workers down the first column, days across the top. Click a shift for details.'}
       primary={board.siteId ? <button className="button" type="button" onClick={() => setParam('new', '1')}>Add shift</button> : null}
       secondary={board.siteId ? <Link className="button button-quiet" to={`/hr/sites/${board.siteId}`}>Site details</Link> : null}
       stats={stats}
@@ -196,8 +276,8 @@ export function Roster() {
           <label>Week starting
             <input type="date" value={board.week} onChange={(e) => setParams({ site: String(board.siteId || ''), week: e.target.value })} />
           </label>
-          <label>Find
-            <input value={search} placeholder="Worker or note" onChange={(e) => setSearch(e.target.value)} />
+          <label>Find worker
+            <input value={search} placeholder="Worker name" onChange={(e) => setSearch(e.target.value)} />
           </label>
         </>
       )}
@@ -208,7 +288,7 @@ export function Roster() {
 
       {!board.siteId ? <div className="empty-card">Create a site first, then open the roster.</div> : (
         <>
-          <div className="chips" style={{ marginTop: '0.75rem' }}>
+          <div className="filter-tabs" style={{ marginTop: '0.75rem' }}>
             {[
               { id: 'all', label: 'All' },
               { id: 'pending', label: 'Pending' },
@@ -219,7 +299,7 @@ export function Roster() {
               <button
                 key={item.id}
                 type="button"
-                className={`chip${statusFilter === item.id ? ' chip-on' : ''}`}
+                className={`filter-tab${statusFilter === item.id ? ' is-on' : ''}`}
                 onClick={() => setStatusFilter(item.id)}
               >
                 {item.label}
@@ -233,40 +313,26 @@ export function Roster() {
                 <h3>Add shift</h3>
                 <button className="button button-quiet" type="button" onClick={() => setParam('new', '')}>Cancel</button>
               </div>
+              <p className="hint">Assigning a worker keeps the shift pending until they accept.</p>
               <div className="grid">
                 <label>Start date
-                  <input
-                    type="date"
-                    required
-                    value={draft.startDate}
-                    onChange={(e) => setDraft({
-                      ...draft,
-                      startDate: e.target.value,
-                      endDate: draft.endDate && draft.endDate < e.target.value ? e.target.value : draft.endDate,
-                    })}
-                  />
+                  <input type="date" required value={draft.startDate} onChange={(e) => setDraft({
+                    ...draft,
+                    startDate: e.target.value,
+                    endDate: draft.endDate && draft.endDate < e.target.value ? e.target.value : draft.endDate,
+                  })} />
                 </label>
                 <label>End date
-                  <input
-                    type="date"
-                    required
-                    value={draft.endDate || draft.startDate}
-                    min={draft.startDate}
-                    onChange={(e) => setDraft({ ...draft, endDate: e.target.value })}
-                  />
+                  <input type="date" required value={draft.endDate || draft.startDate} min={draft.startDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} />
                 </label>
                 <label>Start<input type="time" value={draft.startTime} onChange={(e) => setDraft({ ...draft, startTime: e.target.value })} /></label>
                 <label>End<input type="time" value={draft.endTime} onChange={(e) => setDraft({ ...draft, endTime: e.target.value })} /></label>
                 <label>Worker
                   <select value={draft.workerId} onChange={(e) => setDraft({ ...draft, workerId: e.target.value })}>
                     <option value="">Open shift</option>
-                    {allWorkers
-                      .filter((worker) => !q || worker.name.toLowerCase().includes(q))
-                      .map((worker) => (
-                        <option key={worker.id} value={worker.id}>
-                          {worker.name}{worker.readiness === 'blocked' ? ' (docs incomplete)' : ''}
-                        </option>
-                      ))}
+                    {(board.workers || []).map((worker) => (
+                      <option key={worker.id} value={worker.id}>{worker.name}</option>
+                    ))}
                   </select>
                 </label>
                 <label>Pay (AED / day)
@@ -280,164 +346,211 @@ export function Roster() {
             </form>
           ) : null}
 
-          <div className="roster-board">
-            <div className="roster-week">
-              {board.dates.map((date) => {
-                const dayShifts = board.shifts.filter((shift) => shift.workDate === date && matchesFilters(shift));
-                return (
-                  <article className="roster-day" key={date}>
-                    <div className="roster-day-head">
-                      <h3>{weekdayLabel(date)}</h3>
-                      <span className="pill">{dayShifts.length}</span>
-                    </div>
-                    {dayShifts.length ? dayShifts.map((shift) => {
-                      const status = shift.assignmentStatus || (shift.workerId ? 'accepted' : 'open');
-                      return (
-                        <button
-                          type="button"
-                          key={shift.id}
-                          className={`roster-chip ${statusClass(status)}${selectedId === shift.id ? ' is-selected' : ''}`}
-                          onClick={() => setSelectedId(shift.id)}
-                        >
-                          <strong>{shift.startTime}–{shift.endTime}</strong>
-                          <span>{shift.workerName || 'Open slot'}</span>
-                          <span className="roster-chip-meta">
-                            {status}
-                            {shift.payAmount ? ` · AED ${shift.payAmount}` : ''}
-                          </span>
-                        </button>
-                      );
-                    }) : <p className="hint">No shifts</p>}
-                    <button
-                      className="button button-quiet roster-add-day"
-                      type="button"
-                      onClick={() => {
-                        setDraft((current) => ({ ...current, startDate: date, endDate: date }));
-                        setParam('new', '1');
-                      }}
-                    >
-                      + Shift
-                    </button>
-                  </article>
-                );
-              })}
+          <div className={`roster-table-layout${selected ? ' has-panel' : ''}`}>
+            <div className="roster-table-card section-card">
+              <div className="roster-matrix-scroll">
+                <table className="roster-neat-table">
+                  <thead>
+                    <tr>
+                      <th className="roster-neat-worker">Worker</th>
+                      {(board.dates || []).map((date) => (
+                        <th key={date}>
+                          <div className="roster-neat-day">
+                            <strong>{weekdayLabel(date)}</strong>
+                            <span className="hint">{date}</span>
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {workerRows.length ? workerRows.map((row) => (
+                      <tr key={row.key}>
+                        <th className="roster-neat-worker">
+                          <div className="roster-neat-worker-cell">
+                            <strong>{row.name}</strong>
+                            {row.key === 'open' ? <span className="pill pill-warn">open</span> : null}
+                          </div>
+                        </th>
+                        {(board.dates || []).map((date) => {
+                          const cells = row.shiftsByDate[date] || [];
+                          return (
+                            <td key={`${row.key}-${date}`}>
+                              <div className="roster-neat-cell">
+                                {cells.length ? cells.map((shift) => {
+                                  const status = statusOf(shift);
+                                  const pay = shift.payAmount || shift.paidAmount || '';
+                                  return (
+                                    <button
+                                      type="button"
+                                      key={shift.id}
+                                      className={`roster-neat-shift ${status}${selectedId === shift.id ? ' is-selected' : ''}`}
+                                      onClick={() => openShiftDetail(shift.id)}
+                                    >
+                                      <strong>{shift.startTime}–{shift.endTime}</strong>
+                                      <span className={`pill ${statusTone(status)}`}>{status}</span>
+                                      <div className="roster-neat-pay">
+                                        {pay ? <>Pay <strong>AED {pay}</strong></> : <span className="hint">No pay set</span>}
+                                      </div>
+                                      {shift.notes ? <div className="hint">{shift.notes}</div> : null}
+                                    </button>
+                                  );
+                                }) : (
+                                  <button
+                                    type="button"
+                                    className="roster-neat-empty"
+                                    onClick={() => {
+                                      setDraft((current) => ({
+                                        ...current,
+                                        startDate: date,
+                                        endDate: date,
+                                        workerId: row.workerId ? String(row.workerId) : '',
+                                      }));
+                                      setParam('new', '1');
+                                    }}
+                                  >
+                                    + Add
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    )) : (
+                      <tr>
+                        <td colSpan={(board.dates?.length || 0) + 1}>
+                          <div className="empty-card">No workers or shifts in this view.</div>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
-            <aside className="roster-panel section-card">
-              {!selected ? (
-                <>
-                  <h3>Shift details</h3>
-                  <p className="hint">Select a chip to assign a worker, set pay, mark paid, or delete.</p>
-                </>
-              ) : (
-                <>
-                  <div className="section-card-head">
-                    <div>
-                      <h3>{selected.workDate}</h3>
-                      <p className="hint">{selected.startTime}–{selected.endTime}</p>
-                    </div>
-                    <button className="button button-quiet" type="button" onClick={() => setSelectedId(null)}>Close</button>
+            {selected ? (
+              <aside className="roster-panel section-card">
+                <div className="section-card-head">
+                  <div>
+                    <h3>{editing ? 'Edit shift' : 'Shift detail'}</h3>
+                    <p className="hint">{selected.workDate} · {selected.startTime}–{selected.endTime}</p>
                   </div>
-                  <p>
-                    <span className={`pill ${selected.assignmentStatus === 'pending' ? 'pill-wait' : selected.assignmentStatus === 'rejected' ? 'pill-bad' : ''}`}>
-                      {selected.assignmentStatus || (selected.workerId ? 'accepted' : 'open')}
-                    </span>
-                  </p>
-                  {selected.rejectReason ? <p className="hint">Reject reason: {selected.rejectReason}</p> : null}
-                  {selected.notes ? <p className="hint">{selected.notes}</p> : null}
-
-                  <label>Worker
-                    <select
-                      value={panel.workerId}
-                      onChange={(e) => setPanel({ ...panel, workerId: e.target.value })}
-                    >
-                      <option value="">Open</option>
-                      {allWorkers.map((worker) => (
-                        <option key={worker.id} value={worker.id}>{worker.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>Pay (AED / day)
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={panel.payAmount}
-                      onChange={(e) => setPanel({ ...panel, payAmount: e.target.value })}
-                    />
-                  </label>
-                  <div className="form-actions">
-                    <button
-                      className="button"
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          const workerId = panel.workerId ? Number(panel.workerId) : null;
-                          const saved = selected.assignmentStatus === 'rejected' && workerId
-                            ? await api.reassignShift(selected.id, { workerId, payAmount: panel.payAmount })
-                            : await api.updateShift(selected.id, {
-                              workerId,
-                              payAmount: panel.payAmount === '' ? '' : panel.payAmount,
-                            });
-                          patchShift(saved);
-                          setMessage(workerId ? 'Saved — waiting for accept if newly assigned.' : 'Shift updated.');
-                          toast.success('Shift saved.');
-                        } catch (err) {
-                          setError(err.message);
-                          toast.error(err.message);
-                        }
-                      }}
-                    >
-                      Save
-                    </button>
-                    {selected.workerId && selected.payAmount && Number(selected.paidAmount || 0) < Number(selected.payAmount) ? (
-                      <>
-                        <input
-                          style={{ width: '6rem' }}
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          placeholder="Paid amt"
-                          value={panel.paidAmount}
-                          onChange={(e) => setPanel({ ...panel, paidAmount: e.target.value })}
-                        />
-                        <button
-                          className="button button-quiet"
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const saved = await api.payShift(selected.id, { amount: panel.paidAmount || selected.payAmount });
-                              patchShift({ ...selected, ...saved });
-                              toast.success('Shift payment recorded.');
-                            } catch (err) {
-                              toast.error(err.message);
-                            }
-                          }}
-                        >
-                          Mark paid
-                        </button>
-                      </>
+                  <div className="roster-panel-actions">
+                    {!editing ? (
+                      <IconButton name="edit" label="Edit shift" onClick={() => setEditing(true)} />
                     ) : null}
-                    <button
-                      className="button button-quiet"
-                      type="button"
-                      onClick={async () => {
-                        if (!window.confirm('Delete this shift?')) return;
-                        try {
-                          await api.deleteShift(selected.id);
-                          removeShiftLocal(selected.id);
-                          toast.success('Shift deleted.');
-                        } catch (err) {
-                          toast.error(err.message);
-                        }
-                      }}
-                    >
-                      Delete
-                    </button>
+                    <button className="button button-quiet" type="button" onClick={closeShiftPanel}>Close</button>
                   </div>
-                </>
-              )}
-            </aside>
+                </div>
+
+                {!editing ? (
+                  <div className="roster-shift-detail">
+                    <p>
+                      <span className={`pill ${statusTone(statusOf(selected))}`}>{statusOf(selected)}</span>
+                    </p>
+                    <dl className="roster-detail-list">
+                      <div>
+                        <dt>Worker</dt>
+                        <dd>{selected.workerName || 'Open slot'}</dd>
+                      </div>
+                      <div>
+                        <dt>Time</dt>
+                        <dd>{selected.startTime}–{selected.endTime}</dd>
+                      </div>
+                      <div>
+                        <dt>Pay</dt>
+                        <dd>
+                          {(selected.payAmount || selected.paidAmount)
+                            ? `AED ${selected.payAmount || selected.paidAmount}`
+                            : 'Not set'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Notes</dt>
+                        <dd>{selected.notes || '—'}</dd>
+                      </div>
+                    </dl>
+                    {selected.rejectReason ? <p className="hint">Reject reason: {selected.rejectReason}</p> : null}
+                  </div>
+                ) : (
+                  <>
+                    <p>
+                      <span className={`pill ${statusTone(statusOf(selected))}`}>{statusOf(selected)}</span>
+                    </p>
+                    {selected.rejectReason ? <p className="hint">Reject reason: {selected.rejectReason}</p> : null}
+                    <label>Worker
+                      <select value={panel.workerId} onChange={(e) => setPanel({ ...panel, workerId: e.target.value })}>
+                        <option value="">Open</option>
+                        {(board.workers || []).map((worker) => (
+                          <option key={worker.id} value={worker.id}>{worker.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>Start
+                      <input type="time" value={panel.startTime} onChange={(e) => setPanel({ ...panel, startTime: e.target.value })} />
+                    </label>
+                    <label>End
+                      <input type="time" value={panel.endTime} onChange={(e) => setPanel({ ...panel, endTime: e.target.value })} />
+                    </label>
+                    <label>Pay (AED / day)
+                      <input type="number" min="0" step="0.01" value={panel.payAmount} onChange={(e) => setPanel({ ...panel, payAmount: e.target.value })} />
+                    </label>
+                    <label>Notes
+                      <input value={panel.notes} onChange={(e) => setPanel({ ...panel, notes: e.target.value })} />
+                    </label>
+                    <p className="hint">Saving an assignment stays pending until the worker accepts.</p>
+                    <div className="form-actions">
+                      <button
+                        className="button"
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const workerId = panel.workerId ? Number(panel.workerId) : null;
+                            const body = {
+                              workerId,
+                              startTime: panel.startTime,
+                              endTime: panel.endTime,
+                              payAmount: panel.payAmount === '' ? '' : panel.payAmount,
+                              notes: panel.notes,
+                            };
+                            const saved = selected.assignmentStatus === 'rejected' && workerId
+                              ? await api.reassignShift(selected.id, body)
+                              : await api.updateShift(selected.id, body);
+                            patchShift(saved);
+                            setEditing(false);
+                            toast.success(workerId ? 'Saved — waiting for approval.' : 'Shift updated.');
+                          } catch (err) {
+                            toast.error(err.message);
+                          }
+                        }}
+                      >
+                        Save
+                      </button>
+                      <button className="button button-quiet" type="button" onClick={() => setEditing(false)}>
+                        Cancel
+                      </button>
+                      <button
+                        className="button button-quiet"
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm('Delete this shift?')) return;
+                          try {
+                            await api.deleteShift(selected.id);
+                            removeShiftLocal(selected.id);
+                            toast.success('Shift deleted.');
+                          } catch (err) {
+                            toast.error(err.message);
+                          }
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </>
+                )}
+              </aside>
+            ) : null}
           </div>
         </>
       )}

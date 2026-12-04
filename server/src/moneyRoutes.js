@@ -223,7 +223,11 @@ export function registerMoneyRoutes(app, ctx) {
       query(`SELECT * FROM payslips WHERE worker_id = $1 ORDER BY id`, [workerId]),
       query(`SELECT * FROM expense_claims WHERE worker_id = $1 ORDER BY id`, [workerId]),
       query(
-        `SELECT * FROM roster_shifts WHERE worker_id = $1 AND pay_amount IS NOT NULL AND pay_amount <> '' ORDER BY id`,
+        `SELECT * FROM roster_shifts
+         WHERE worker_id = $1
+           AND pay_amount IS NOT NULL AND pay_amount <> ''
+           AND COALESCE(assignment_status, 'pending') = 'accepted'
+         ORDER BY id`,
         [workerId],
       ),
     ]);
@@ -280,22 +284,30 @@ export function registerMoneyRoutes(app, ctx) {
       });
     }
     for (const row of shifts.rows) {
+      const period = String(row.work_date || '').slice(0, 7);
       await postLedgerEntry({
         partyType: 'worker', partyId: workerId, kind: 'shift_pay', direction: 'credit',
-        amount: row.pay_amount, refType: 'roster_shift', refId: row.id,
-        note: `Shift ${row.work_date}`, entryDate: row.created_at, upsert: true,
+        amount: row.pay_amount, refType: 'roster_shift', refId: row.id, period,
+        note: `Shift ${row.work_date} · added to pay`, entryDate: row.created_at, upsert: true,
       });
       if (money(row.paid_amount) > 0) {
         await postLedgerEntry({
           partyType: 'worker', partyId: workerId, kind: 'shift_payment', direction: 'debit',
-          amount: row.paid_amount, refType: 'roster_shift_pay', refId: row.id,
-          note: `Shift payment ${row.work_date}`, entryDate: row.paid_at || row.created_at, upsert: true,
+          amount: row.paid_amount, refType: 'roster_shift_pay', refId: row.id, period,
+          note: `Shift payment ${row.work_date} · deducted from pay`,
+          entryDate: row.paid_at || row.created_at, upsert: true,
         });
       }
     }
   }
 
   async function backfillClientLedger(clientId) {
+    const existing = await query(
+      `SELECT COUNT(*)::int AS count FROM ledger_entries WHERE party_type = 'client' AND party_id = $1`,
+      [clientId],
+    );
+    // New invoices/payments post live; only seed an empty client ledger once.
+    if (existing.rows[0].count > 0) return;
     const invoices = await query(
       `SELECT * FROM invoices WHERE client_id = $1 AND status = 'final' ORDER BY id`,
       [clientId],
@@ -374,7 +386,6 @@ export function registerMoneyRoutes(app, ctx) {
     for (const worker of workers) {
       const pay = worker.pay || {};
       const basic = money(pay.basic);
-      const allowances = money(pay.allowHousing) + money(pay.allowTransport) + money(pay.allowFood) + money(pay.allowOther);
       const siteRates = Array.isArray(pay.siteRates) ? pay.siteRates : [];
       if (basic > 0) await ensureProfileAccrual(worker, period, req.user.id);
       rows.push({
@@ -386,7 +397,8 @@ export function registerMoneyRoutes(app, ctx) {
         allowTransport: moneyText(pay.allowTransport),
         allowFood: moneyText(pay.allowFood),
         allowOther: moneyText(pay.allowOther),
-        grossMonthly: basic > 0 ? moneyText(basic + allowances) : '',
+        // Caps only — allowances credit the account after claim approval.
+        grossMonthly: basic > 0 ? moneyText(basic) : '',
         payBasis: pay.payBasis || (basic > 0 ? 'monthly' : ''),
         hasProfilePay: basic > 0,
         siteRateCount: siteRates.length,
@@ -422,7 +434,8 @@ export function registerMoneyRoutes(app, ctx) {
       let earned = rate.amount;
       if (rate.basis === 'daily') earned = rate.amount * workedDays;
       else if (rate.basis === 'hourly') earned = rate.amount * totalHours;
-      earned += money(pay.allowHousing) + money(pay.allowTransport) + money(pay.allowFood) + money(pay.allowOther);
+      const approvedAllow = await approvedAllowanceAmounts(worker.id, month);
+      earned += approvedAllow.housing + approvedAllow.transport + approvedAllow.food + approvedAllow.other;
 
       const paid = await query(
         `SELECT COALESCE(SUM(net::numeric),0)::float AS paid,
@@ -497,36 +510,55 @@ export function registerMoneyRoutes(app, ctx) {
     }
     const relationship = String(req.query.relationship || 'own').toLowerCase() === 'supplied' ? 'supplied' : 'own';
     const period = String(req.query.period || '').trim() || new Date().toISOString().slice(0, 7);
-    const workers = await visibleWorkerRows(req.user, { light: true, withSteps: false });
-    const rows = [];
-    for (const worker of workers) {
-      const rel = String(worker.identity?.relationship || '').toLowerCase() === 'supplied' ? 'supplied' : 'own';
-      if (rel !== relationship) continue;
-      if (relationship === 'own' && money(worker.pay?.basic) > 0) {
-        await ensureProfileAccrual(worker, period, req.user.id);
-      }
-      const ledger = await readPartyLedger('worker', worker.id);
-      const pendingAdv = await query(
-        `SELECT COALESCE(SUM(CAST(amount AS numeric)),0)::float AS total,
-                COUNT(*)::int AS count
-         FROM advances
-         WHERE worker_id = $1 AND status IN ('requested','supervisor_ok','hr_ok','recovering','finance_paid')`,
-        [worker.id],
-      );
-      rows.push({
+    const workers = (await visibleWorkerRows(req.user, { light: true, withSteps: false }))
+      .filter((worker) => {
+        const rel = String(worker.identity?.relationship || '').toLowerCase() === 'supplied' ? 'supplied' : 'own';
+        return rel === relationship;
+      });
+    const ids = workers.map((worker) => worker.id);
+    const [balances, advances] = ids.length
+      ? await Promise.all([
+        query(
+          `SELECT party_id,
+             COALESCE(SUM(CASE WHEN direction = 'credit' THEN CAST(amount AS numeric) ELSE 0 END), 0)::float AS credits,
+             COALESCE(SUM(CASE WHEN direction = 'debit' THEN CAST(amount AS numeric) ELSE 0 END), 0)::float AS debits
+           FROM ledger_entries
+           WHERE party_type = 'worker' AND party_id = ANY($1::int[])
+           GROUP BY party_id`,
+          [ids],
+        ),
+        query(
+          `SELECT worker_id,
+             COALESCE(SUM(CAST(amount AS numeric)), 0)::float AS total,
+             COUNT(*)::int AS count
+           FROM advances
+           WHERE worker_id = ANY($1::int[])
+             AND status IN ('requested','supervisor_ok','hr_ok','recovering','finance_paid')
+           GROUP BY worker_id`,
+          [ids],
+        ),
+      ])
+      : [{ rows: [] }, { rows: [] }];
+    const balMap = new Map(balances.rows.map((row) => [Number(row.party_id), row]));
+    const advMap = new Map(advances.rows.map((row) => [Number(row.worker_id), row]));
+    const rows = workers.map((worker) => {
+      const bal = balMap.get(worker.id) || { credits: 0, debits: 0 };
+      const adv = advMap.get(worker.id) || { total: 0, count: 0 };
+      const credits = Number(bal.credits || 0);
+      const debits = Number(bal.debits || 0);
+      return {
         id: worker.id,
         name: worker.name,
-        relationship: rel,
+        relationship,
         trade: worker.identity?.trade || '',
         basic: money(worker.pay?.basic) > 0 ? moneyText(worker.pay.basic) : '',
-        balance: ledger.summary.balance,
-        credits: ledger.summary.credits,
-        debits: ledger.summary.debits,
-        advancesOpen: moneyText(pendingAdv.rows[0].total || 0),
-        advancesCount: pendingAdv.rows[0].count || 0,
-      });
-    }
-    rows.sort((a, b) => a.name.localeCompare(b.name));
+        balance: moneyText(credits - debits),
+        credits: moneyText(credits),
+        debits: moneyText(debits),
+        advancesOpen: moneyText(adv.total || 0),
+        advancesCount: adv.count || 0,
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name));
     res.json({ relationship, period, workers: rows });
   });
 
@@ -535,11 +567,21 @@ export function registerMoneyRoutes(app, ctx) {
     if (!req.user.caps.clientRead && !req.user.caps.workerEditPay) {
       throw new HttpError(403, 'You cannot open client finance.');
     }
-    const clients = await query(`SELECT id, legal_name, status FROM clients ORDER BY legal_name`);
-    const invoices = await query(
-      `SELECT id, client_id, number, status, total, paid_total
-       FROM invoices WHERE status = 'final' ORDER BY id DESC`,
-    );
+    const [clients, invoices, balances] = await Promise.all([
+      query(`SELECT id, legal_name, status FROM clients ORDER BY legal_name`),
+      query(
+        `SELECT client_id, total, paid_total
+         FROM invoices WHERE status = 'final'`,
+      ),
+      query(
+        `SELECT party_id,
+           COALESCE(SUM(CASE WHEN direction = 'debit' THEN CAST(amount AS numeric) ELSE 0 END), 0)::float AS debits,
+           COALESCE(SUM(CASE WHEN direction = 'credit' THEN CAST(amount AS numeric) ELSE 0 END), 0)::float AS credits
+         FROM ledger_entries
+         WHERE party_type = 'client'
+         GROUP BY party_id`,
+      ),
+    ]);
     const byClient = new Map();
     for (const inv of invoices.rows) {
       const balance = money(inv.total) - money(inv.paid_total);
@@ -550,21 +592,23 @@ export function registerMoneyRoutes(app, ctx) {
       }
       byClient.set(inv.client_id, bag);
     }
-    const rows = [];
-    for (const client of clients.rows) {
-      const ledger = await buildClientLedger(client.id);
+    const balMap = new Map(balances.rows.map((row) => [Number(row.party_id), row]));
+    const rows = clients.rows.map((client) => {
+      const bal = balMap.get(client.id) || { credits: 0, debits: 0 };
       const bag = byClient.get(client.id) || { openAr: 0, openInvoices: 0 };
-      rows.push({
+      const credits = Number(bal.credits || 0);
+      const debits = Number(bal.debits || 0);
+      return {
         id: client.id,
         name: client.legal_name,
         status: client.status || '',
-        balance: ledger.summary.balance,
+        balance: moneyText(debits - credits),
         openAr: moneyText(bag.openAr),
         openInvoices: bag.openInvoices,
-        credits: ledger.summary.credits,
-        debits: ledger.summary.debits,
-      });
-    }
+        credits: moneyText(credits),
+        debits: moneyText(debits),
+      };
+    });
     res.json({ clients: rows });
   });
 
@@ -1141,6 +1185,22 @@ export function registerMoneyRoutes(app, ctx) {
       `UPDATE allowance_claims SET status=$2, reason=$3, decided_by=$4, decided_at=now() WHERE id=$1`,
       [row.id, status, reason, req.user.id],
     );
+    if (status === 'approved' && money(row.amount) > 0) {
+      const label = ALLOWANCE_KINDS[row.kind]?.label || row.kind;
+      await postLedgerEntry({
+        partyType: 'worker',
+        partyId: row.worker_id,
+        kind: 'allowance_claim',
+        direction: 'credit',
+        amount: row.amount,
+        refType: 'allowance_claim',
+        refId: row.id,
+        period: row.period,
+        note: `${label} approved · ${row.period}`,
+        createdBy: req.user.id,
+        upsert: true,
+      });
+    }
     await writeAudit({
       actorId: req.user.id, action: status === 'approved' ? 'allowance.approve' : 'allowance.refuse',
       entityType: 'allowance_claim', entityId: row.id,
@@ -1149,7 +1209,7 @@ export function registerMoneyRoutes(app, ctx) {
     await notifyWorkerUsers(row.worker_id, {
       title: status === 'approved' ? 'Allowance approved' : 'Allowance refused',
       body: status === 'approved'
-        ? `Your ${ALLOWANCE_KINDS[row.kind]?.label || row.kind} claim for ${row.period} was approved.`
+        ? `Your ${ALLOWANCE_KINDS[row.kind]?.label || row.kind} claim for ${row.period} was approved and added to your ledger.`
         : reason,
       link: '/me/pay',
       kind: 'allowance',
@@ -1229,11 +1289,12 @@ export function registerMoneyRoutes(app, ctx) {
       const rate = await resolveWorkerRate(worker, from, to);
       const rateAmount = rate.amount;
       const basis = rate.basis;
-      // Profile allowances are paid automatically for own staff (HR-set monthly amounts).
-      const allowHousing = money(pay.allowHousing);
-      const allowTransport = money(pay.allowTransport);
-      const allowFood = money(pay.allowFood);
-      const allowOther = money(pay.allowOther);
+      // Allowances enter pay/ledger only after the worker claims and HR approves.
+      const approvedAllow = await approvedAllowanceAmounts(worker.id, month);
+      const allowHousing = approvedAllow.housing;
+      const allowTransport = approvedAllow.transport;
+      const allowFood = approvedAllow.food;
+      const allowOther = approvedAllow.other;
 
       if (runType === 'final') {
         const lastDay = String(contract.contractEnd || contract.lastDay || '').trim();
@@ -1304,13 +1365,28 @@ export function registerMoneyRoutes(app, ctx) {
           otherDeductions += money(d.amount);
         }
       }
+      // Accepted shift pay in this period is added to pay; amounts already paid on shifts are subtracted.
+      const shifts = await query(
+        `SELECT id, pay_amount, paid_amount, work_date FROM roster_shifts
+         WHERE worker_id = $1
+           AND work_date >= $2 AND work_date <= $3
+           AND COALESCE(assignment_status, 'pending') = 'accepted'
+           AND pay_amount IS NOT NULL AND pay_amount <> ''`,
+        [worker.id, from, to],
+      );
+      let shiftPay = 0;
+      let shiftAlreadyPaid = 0;
+      for (const shift of shifts.rows) {
+        shiftPay += money(shift.pay_amount);
+        shiftAlreadyPaid += Math.min(money(shift.paid_amount), money(shift.pay_amount));
+      }
       const gratuityProvision = (basis === 'monthly' ? rateAmount : daily * daysInMonth) * gratuityFactor;
-      const gross = basic + allowHousing + allowTransport + allowFood + allowOther + overtimePay + leavePay;
-      const net = Math.max(0, gross - unpaidDeduction - otherDeductions - advanceRecovery);
+      const gross = basic + allowHousing + allowTransport + allowFood + allowOther + overtimePay + leavePay + shiftPay;
+      const net = Math.max(0, gross - unpaidDeduction - otherDeductions - advanceRecovery - shiftAlreadyPaid);
       const wpsOk = Boolean(String(pay.wpsId || '').trim() && String(pay.iban || '').trim());
       if (runType === 'final') {
         // Always include leavers with a contract end in/near period even if zero hours.
-      } else if (rateAmount <= 0 && ts.rows.length === 0 && advanceRecovery <= 0 && otherDeductions <= 0) {
+      } else if (rateAmount <= 0 && ts.rows.length === 0 && shiftPay <= 0 && advanceRecovery <= 0 && otherDeductions <= 0) {
         continue;
       }
       lines.push({
@@ -1331,6 +1407,8 @@ export function registerMoneyRoutes(app, ctx) {
         allowOther: moneyText(allowOther),
         overtimePay: moneyText(overtimePay),
         leavePay: moneyText(leavePay),
+        shiftPay: moneyText(shiftPay),
+        shiftAlreadyPaid: moneyText(shiftAlreadyPaid),
         advanceRecovery: moneyText(advanceRecovery),
         otherDeductions: moneyText(otherDeductions),
         unpaidDeduction: moneyText(unpaidDeduction),
@@ -1880,6 +1958,8 @@ export function registerMoneyRoutes(app, ctx) {
       { label: 'Other allowance', amount: line.allowOther },
       { label: 'Overtime', amount: line.overtimePay },
       { label: 'Leave pay', amount: line.leavePay },
+      { label: 'Shift pay (added to pay)', amount: line.shiftPay || '0.00' },
+      { label: 'Shift already paid (deducted)', amount: moneyText(-money(line.shiftAlreadyPaid)) },
       { label: 'Advance recovery', amount: moneyText(-money(line.advanceRecovery)) },
       { label: 'Other deductions', amount: moneyText(-money(line.otherDeductions)) },
       { label: 'Unpaid leave deduction', amount: moneyText(-money(line.unpaidDeduction)) },
@@ -1908,7 +1988,9 @@ export function registerMoneyRoutes(app, ctx) {
     if (workerRow.rowCount) {
       await ensureProfileAccrual(mapWorker(workerRow.rows[0]), period, createdBy);
     }
-    if (money(line.net) > 0) {
+    // Keep profile/shift ledger lines as the pay account; do not re-credit payslip net when basic is set.
+    const hasBasic = workerRow.rowCount && money(mapWorker(workerRow.rows[0]).pay?.basic) > 0;
+    if (!hasBasic && money(line.net) > 0) {
       await postLedgerEntry({
         partyType: 'worker', partyId: workerId, kind: 'payslip', direction: 'credit',
         amount: line.net, refType: 'payslip', refId: slipId, period,
@@ -1928,6 +2010,39 @@ export function registerMoneyRoutes(app, ctx) {
         amount: line.net, refType: 'salary_payment', refId: `${workerId}:${period}`, period,
         note: `Salary paid · ${period}`, createdBy, upsert: true,
       });
+      // Settle accepted shifts in this period against pay (mark roster + shift_pay lines settled).
+      const periodShifts = await query(
+        `SELECT id, pay_amount, paid_amount FROM roster_shifts
+         WHERE worker_id = $1
+           AND work_date >= $2 AND work_date <= $3
+           AND COALESCE(assignment_status, 'pending') = 'accepted'
+           AND pay_amount IS NOT NULL AND pay_amount <> ''`,
+        [workerId, monthBounds(period).from, monthBounds(period).to],
+      );
+      for (const shift of periodShifts.rows) {
+        const due = money(shift.pay_amount);
+        if (due <= 0) continue;
+        await query(
+          `UPDATE roster_shifts SET paid_amount = $2, paid_at = now(), pay_note = $3 WHERE id = $1`,
+          [shift.id, moneyText(due), `Included in salary paid · ${period}`],
+        );
+        // Salary payment debit already includes unpaid shift pay — only mark the shift credit settled.
+        // Drop any prior per-shift payment debit so we do not double-subtract from pay.
+        await removeLedgerRef('worker', workerId, 'shift_payment', 'roster_shift_pay', shift.id).catch(() => {});
+        await query(
+          `UPDATE ledger_entries SET settled_amount = amount
+           WHERE party_type = 'worker' AND party_id = $1 AND kind = 'shift_pay'
+             AND ref_type = 'roster_shift' AND ref_id = $2`,
+          [workerId, String(shift.id)],
+        ).catch(() => {});
+      }
+      if (hasBasic) {
+        await query(
+          `UPDATE ledger_entries SET settled_amount = amount
+           WHERE party_type = 'worker' AND party_id = $1 AND kind = 'profile_accrual' AND period = $2`,
+          [workerId, period],
+        ).catch(() => {});
+      }
     }
     await notifyWorkerUsers(workerId, {
       title: markPaid ? 'Salary paid' : 'Pay receipt ready',
@@ -1991,6 +2106,10 @@ export function registerMoneyRoutes(app, ctx) {
           amount, refType: 'roster_shift_pay', refId: shift.rows[0].id,
           note: `Shift payment ${shift.rows[0].work_date}`, createdBy: req.user.id, upsert: true,
         });
+        await query(
+          `UPDATE ledger_entries SET settled_amount = $2 WHERE id = $1`,
+          [row.id, moneyText(amount)],
+        );
         const ledger = await buildWorkerLedger(workerId, period);
         return res.json({ ok: true, kind: 'shift', ledger });
       }
@@ -1999,6 +2118,255 @@ export function registerMoneyRoutes(app, ctx) {
     const slip = await issueWorkerPayslip(workerId, period, req.user.id, { markPaid: true });
     const ledger = await buildWorkerLedger(workerId, period);
     res.json({ ok: true, kind: 'salary', slip, ledger });
+  });
+
+  app.post('/api/ledger/:partyType/:partyId/entries/:entryId/settle', async (req, res) => {
+    requirePortal(req.user);
+    const partyType = String(req.params.partyType || '');
+    let partyId = Number(req.params.partyId);
+    const entryId = Number(req.params.entryId);
+    if (!['worker', 'client'].includes(partyType) || !partyId || !entryId) {
+      throw new HttpError(400, 'Choose a ledger entry.');
+    }
+    if (partyType === 'worker' && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot settle worker ledger lines.');
+    }
+    if (partyType === 'client' && !req.user.caps.clientWrite && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot settle client ledger lines.');
+    }
+
+    let found = await query(
+      `SELECT * FROM ledger_entries WHERE id = $1 AND party_type = $2 AND party_id = $3`,
+      [entryId, partyType, partyId],
+    );
+    // Fallback if the UI still holds a stale id after an older delete+insert upsert.
+    if (!found.rowCount) {
+      found = await query(
+        `SELECT * FROM ledger_entries WHERE id = $1 AND party_type = $2`,
+        [entryId, partyType],
+      );
+      if (found.rowCount && Number(found.rows[0].party_id) === partyId) {
+        // ok
+      } else if (req.body.refType && req.body.refId != null && req.body.kind) {
+        found = await query(
+          `SELECT * FROM ledger_entries
+           WHERE party_type = $1 AND party_id = $2 AND kind = $3 AND ref_type = $4 AND ref_id = $5
+           ORDER BY id DESC LIMIT 1`,
+          [partyType, partyId, String(req.body.kind), String(req.body.refType), String(req.body.refId)],
+        );
+      } else {
+        found = { rowCount: 0, rows: [] };
+      }
+    }
+    if (!found.rowCount) throw new HttpError(404, 'That ledger line was not found. Refresh the ledger and try again.');
+    const row = found.rows[0];
+    partyId = Number(row.party_id);
+    const total = money(row.amount);
+    const already = money(row.settled_amount);
+    const remaining = Math.max(0, total - already);
+    if (remaining <= 0.001) throw new HttpError(400, 'This line is already fully settled.');
+
+    const mode = String(req.body.mode || 'full').toLowerCase() === 'partial' ? 'partial' : 'full';
+    let payAmount = mode === 'partial' ? money(req.body.amount) : remaining;
+    if (payAmount <= 0) throw new HttpError(400, 'Enter how much is paid.');
+    if (payAmount > remaining + 0.009) {
+      throw new HttpError(400, `Paid amount cannot exceed the remaining AED ${moneyText(remaining)}.`);
+    }
+    // Keep partials strictly below full remaining so "remaining" stays visible.
+    if (mode === 'partial' && payAmount + 0.009 >= remaining) {
+      payAmount = remaining;
+    } else {
+      payAmount = Math.min(payAmount, remaining);
+    }
+    const nextSettled = Number((already + payAmount).toFixed(2));
+    const note = String(req.body.note || '').trim()
+      || `${mode === 'partial' ? 'Partial' : 'Full'} settlement · ${row.note || row.kind}`;
+
+    if (partyType === 'worker') {
+      if (row.direction !== 'credit') throw new HttpError(400, 'Only amounts owed to the worker can be settled here.');
+      if (row.kind === 'shift_pay' && row.ref_id) {
+        const shift = await query(`SELECT * FROM roster_shifts WHERE id = $1 AND worker_id = $2`, [row.ref_id, partyId]);
+        if (shift.rowCount) {
+          const nextPaid = money(shift.rows[0].paid_amount) + payAmount;
+          await query(
+            `UPDATE roster_shifts SET paid_amount = $2, paid_at = now(), pay_note = $3 WHERE id = $1`,
+            [shift.rows[0].id, moneyText(nextPaid), note],
+          );
+          await postLedgerEntry({
+            partyType: 'worker', partyId, kind: 'shift_payment', direction: 'debit',
+            amount: nextPaid, refType: 'roster_shift_pay', refId: shift.rows[0].id,
+            note: `Shift payment ${shift.rows[0].work_date}`, createdBy: req.user.id, upsert: true,
+          });
+        }
+      } else {
+        await postLedgerEntry({
+          partyType: 'worker', partyId, kind: 'ledger_settlement', direction: 'debit',
+          amount: payAmount, refType: 'ledger_entry_pay', refId: `${entryId}-${Date.now()}`,
+          period: row.period || '', note, createdBy: req.user.id,
+        });
+        if (row.kind === 'profile_accrual' || row.kind === 'payslip') {
+          if (mode === 'full' || nextSettled + 0.001 >= total) {
+            await issueWorkerPayslip(partyId, row.period || monthBounds().month, req.user.id, { markPaid: true }).catch(() => {});
+          }
+        }
+      }
+    } else {
+      if (row.direction !== 'debit') throw new HttpError(400, 'Only billed amounts can be settled for a client.');
+      let invoiceId = null;
+      if (row.kind === 'invoice' && row.ref_id) invoiceId = Number(row.ref_id);
+      else if (row.kind === 'job_order_bill' && row.ref_id) {
+        const line = await query(
+          `SELECT invoice_id FROM invoice_lines WHERE job_order_id = $1 ORDER BY id DESC LIMIT 1`,
+          [Number(row.ref_id)],
+        );
+        if (line.rowCount) invoiceId = line.rows[0].invoice_id;
+      }
+      if (invoiceId) {
+        const inv = await query(`SELECT * FROM invoices WHERE id = $1 AND client_id = $2`, [invoiceId, partyId]);
+        if (!inv.rowCount) throw new HttpError(404, 'Linked invoice was not found.');
+        if (inv.rows[0].status !== 'final') {
+          await query(`UPDATE invoices SET status='final', issued_at=COALESCE(issued_at, now()), finalized_by=$2 WHERE id=$1`, [
+            invoiceId, req.user.id,
+          ]);
+        }
+        const payment = await query(
+          `INSERT INTO invoice_payments (invoice_id, amount, method, cheque_date, note, recorded_by)
+           VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+          [
+            invoiceId, moneyText(payAmount),
+            ['transfer', 'cheque', 'cash'].includes(req.body.method) ? req.body.method : 'transfer',
+            String(req.body.chequeDate || '').trim(),
+            note, req.user.id,
+          ],
+        );
+        const paid = money(inv.rows[0].paid_total) + payAmount;
+        await query(`UPDATE invoices SET paid_total = $2 WHERE id = $1`, [invoiceId, moneyText(paid)]);
+        await postLedgerEntry({
+          partyType: 'client', partyId, kind: 'invoice_payment', direction: 'credit',
+          amount: payAmount, refType: 'invoice_payment', refId: payment.rows[0].id,
+          note, createdBy: req.user.id, upsert: true,
+        });
+      } else {
+        await postLedgerEntry({
+          partyType: 'client', partyId, kind: 'ledger_settlement', direction: 'credit',
+          amount: payAmount, refType: 'ledger_entry_pay', refId: `${entryId}-${Date.now()}`,
+          note, createdBy: req.user.id,
+        });
+      }
+    }
+
+    await query(
+      `UPDATE ledger_entries SET settled_amount = $2 WHERE id = $1`,
+      [entryId, moneyText(nextSettled)],
+    );
+
+    const ledger = partyType === 'worker'
+      ? await buildWorkerLedger(partyId, row.period || monthBounds().month)
+      : await buildClientLedger(partyId);
+    res.json({
+      ok: true,
+      paidAmount: moneyText(payAmount),
+      settledAmount: moneyText(nextSettled),
+      remainingAmount: moneyText(Math.max(0, total - nextSettled)),
+      ledger,
+    });
+  });
+
+  function assertLedgerPartyAccess(req, partyType) {
+    if (partyType === 'worker' && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot edit worker ledger lines.');
+    }
+    if (partyType === 'client' && !req.user.caps.clientWrite && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot edit client ledger lines.');
+    }
+  }
+
+  async function loadPartyLedger(partyType, partyId, periodHint = '') {
+    if (partyType === 'worker') {
+      return buildWorkerLedger(partyId, periodHint || monthBounds().month);
+    }
+    return buildClientLedger(partyId);
+  }
+
+  app.patch('/api/ledger/:partyType/:partyId/entries/:entryId', async (req, res) => {
+    requirePortal(req.user);
+    const partyType = String(req.params.partyType || '');
+    const partyId = Number(req.params.partyId);
+    const entryId = Number(req.params.entryId);
+    if (!['worker', 'client'].includes(partyType) || !partyId || !entryId) {
+      throw new HttpError(400, 'Choose a ledger entry.');
+    }
+    assertLedgerPartyAccess(req, partyType);
+    let found = await query(
+      `SELECT * FROM ledger_entries WHERE id = $1 AND party_type = $2 AND party_id = $3`,
+      [entryId, partyType, partyId],
+    );
+    if (!found.rowCount && req.body.refType && req.body.refId != null && req.body.kind) {
+      found = await query(
+        `SELECT * FROM ledger_entries
+         WHERE party_type = $1 AND party_id = $2 AND kind = $3 AND ref_type = $4 AND ref_id = $5
+         ORDER BY id DESC LIMIT 1`,
+        [partyType, partyId, String(req.body.kind), String(req.body.refType), String(req.body.refId)],
+      );
+    }
+    if (!found.rowCount) throw new HttpError(404, 'That ledger line was not found. Refresh the ledger and try again.');
+    const row = found.rows[0];
+    const direction = ['debit', 'credit'].includes(String(req.body.direction || ''))
+      ? String(req.body.direction)
+      : row.direction;
+    const amount = req.body.amount !== undefined ? money(req.body.amount) : money(row.amount);
+    if (amount <= 0) throw new HttpError(400, 'Enter an amount greater than zero.');
+    const note = req.body.note !== undefined ? String(req.body.note || '').trim() : (row.note || '');
+    const period = req.body.period !== undefined ? String(req.body.period || '').trim() : (row.period || '');
+    const kind = req.body.kind !== undefined ? String(req.body.kind || '').trim() || row.kind : row.kind;
+    let settled = money(row.settled_amount);
+    if (req.body.settledAmount !== undefined && req.body.settledAmount !== '') {
+      settled = money(req.body.settledAmount);
+    }
+    settled = Math.min(amount, Math.max(0, settled));
+    const entryDate = req.body.date ? String(req.body.date).trim() : null;
+    await query(
+      `UPDATE ledger_entries SET
+         kind = $2,
+         direction = $3,
+         amount = $4,
+         settled_amount = $5,
+         note = $6,
+         period = $7,
+         entry_date = COALESCE($8::timestamptz, entry_date)
+       WHERE id = $1`,
+      [
+        entryId,
+        kind,
+        direction,
+        moneyText(amount),
+        moneyText(settled),
+        note,
+        period,
+        entryDate || null,
+      ],
+    );
+    const ledger = await loadPartyLedger(partyType, partyId, period || row.period || '');
+    res.json({ ok: true, ledger });
+  });
+
+  app.delete('/api/ledger/:partyType/:partyId/entries/:entryId', async (req, res) => {
+    requirePortal(req.user);
+    const partyType = String(req.params.partyType || '');
+    const partyId = Number(req.params.partyId);
+    const entryId = Number(req.params.entryId);
+    if (!['worker', 'client'].includes(partyType) || !partyId || !entryId) {
+      throw new HttpError(400, 'Choose a ledger entry.');
+    }
+    assertLedgerPartyAccess(req, partyType);
+    const found = await query(
+      `SELECT id, period FROM ledger_entries WHERE id = $1 AND party_type = $2 AND party_id = $3`,
+      [entryId, partyType, partyId],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That ledger line was not found.');
+    await query(`DELETE FROM ledger_entries WHERE id = $1`, [entryId]);
+    const ledger = await loadPartyLedger(partyType, partyId, found.rows[0].period || '');
+    res.json({ ok: true, ledger });
   });
 
   // --- Invoices ---
@@ -2626,25 +2994,26 @@ export function registerMoneyRoutes(app, ctx) {
     const built = await buildRunLines(period);
     const line = built.lines.find((item) => item.workerId === workerId);
     const pay = worker.pay || {};
+    const approvedAllow = line ? null : await approvedAllowanceAmounts(workerId, period);
     const draft = line || {
       workerId,
       basic: moneyText(pay.basic),
-      allowHousing: moneyText(pay.allowHousing),
-      allowTransport: moneyText(pay.allowTransport),
-      allowFood: moneyText(pay.allowFood),
-      allowOther: moneyText(pay.allowOther),
+      allowHousing: moneyText(approvedAllow.housing),
+      allowTransport: moneyText(approvedAllow.transport),
+      allowFood: moneyText(approvedAllow.food),
+      allowOther: moneyText(approvedAllow.other),
       overtimePay: '0.00',
       leavePay: '0.00',
       advanceRecovery: '0.00',
       otherDeductions: '0.00',
       unpaidDeduction: '0.00',
       gross: moneyText(
-        money(pay.basic) + money(pay.allowHousing) + money(pay.allowTransport)
-        + money(pay.allowFood) + money(pay.allowOther),
+        money(pay.basic) + approvedAllow.housing + approvedAllow.transport
+        + approvedAllow.food + approvedAllow.other,
       ),
       net: moneyText(
-        money(pay.basic) + money(pay.allowHousing) + money(pay.allowTransport)
-        + money(pay.allowFood) + money(pay.allowOther),
+        money(pay.basic) + approvedAllow.housing + approvedAllow.transport
+        + approvedAllow.food + approvedAllow.other,
       ),
     };
     res.json({
@@ -3125,7 +3494,7 @@ export function registerMoneyRoutes(app, ctx) {
         workerId: row.worker_id,
         workerName: row.worker_name || '',
         payAmount: row.pay_amount || '',
-        assignmentStatus: row.assignment_status || (row.worker_id ? 'accepted' : 'open'),
+        assignmentStatus: row.assignment_status || (row.worker_id ? 'pending' : 'open'),
         jobOrderId: row.job_order_id || order.id,
       })),
     });
@@ -3385,12 +3754,12 @@ export function registerMoneyRoutes(app, ctx) {
       });
       if (!notified.has(item.workerId)) {
         notified.add(item.workerId);
-        await notifyWorkerUsers(item.workerId, {
+        notifyWorkerUsers(item.workerId, {
           title: 'Shift assigned — accept needed',
           body: `Job order #${order.id}: review and accept your shift(s).`,
           link: '/me/shifts',
           kind: 'roster',
-        });
+        }).catch(() => {});
       }
     }
     await query(`UPDATE job_orders SET status = 'rostered' WHERE id = $1`, [order.id]);

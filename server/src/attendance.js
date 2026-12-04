@@ -440,8 +440,8 @@ export function evaluatePunch({
     return {
       refuse: true,
       message: match.result === 'not_matched'
-        ? 'Face did not match. Try again in better light, facing the camera.'
-        : 'Face could not be read. Try again in better light.',
+        ? 'Face did not match your enrolled photo. Remove any cap or glasses, face the camera, and try again.'
+        : 'Face could not be read. Remove cap/glasses, face the light, and try again.',
       faceResult,
       faceScore,
       insideGeofence: geo.inside,

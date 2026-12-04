@@ -132,7 +132,7 @@ export function Attendance() {
     <ListShell
       eyebrow="Attendance"
       title="Attendance"
-      lede="Month calendar of every worker — P present, A absent on a rostered day. Punch review stays on the Punches tab."
+      lede="Month calendar — P present, A absent (rostered day with no attendance), L approved leave. Punch review stays on Punches."
       primary={<Link className="button" to="/hr/timesheets">Timesheets</Link>}
       secondary={(
         <button className="button button-quiet" type="button" onClick={() => setToolsOpen((v) => !v)}>
@@ -141,9 +141,9 @@ export function Attendance() {
       )}
       stats={view === 'calendar' ? [
         { key: 'workers', label: 'Workers', value: summary.workers, tone: 'green', icon: 'W' },
-        { key: 'present', label: 'Present days', value: summary.presentDays, tone: 'gold', icon: 'P' },
-        { key: 'absent', label: 'Absent days', value: summary.absentDays, tone: 'green', icon: 'A' },
-        { key: 'exceptions', label: 'Punch exceptions', value: data?.exceptions ?? '—', to: '/hr/attendance?view=punches&exceptions=1', tone: 'green', icon: '!' },
+        { key: 'present', label: 'Present days', value: summary.presentDays, tone: 'green', icon: 'P' },
+        { key: 'absent', label: 'Absent days', value: summary.absentDays, tone: 'bad', icon: 'A' },
+        { key: 'leave', label: 'Leave days', value: summary.leaveDays ?? 0, tone: 'warn', icon: 'L' },
       ] : [
         { key: 'punches', label: 'Punches today', value: data?.punches?.length || 0, tone: 'green', icon: 'P' },
         { key: 'exceptions', label: 'Exceptions', value: data?.exceptions || 0, tone: 'gold', icon: '!' },
@@ -271,6 +271,7 @@ export function Attendance() {
                   ))}
                   <th>P</th>
                   <th>A</th>
+                  <th>L</th>
                 </tr>
               </thead>
               <tbody>
@@ -281,19 +282,21 @@ export function Attendance() {
                     </td>
                     {calendar.dates.map((d) => {
                       const mark = worker.marks?.[d] || '';
+                      const tone = mark === 'P' ? 'att-p' : mark === 'A' ? 'att-a' : mark === 'L' ? 'att-l' : 'att-blank';
                       return (
-                        <td key={d} className={mark === 'P' ? 'att-p' : mark === 'A' ? 'att-a' : 'att-blank'}>
+                        <td key={d} className={tone}>
                           {mark || '·'}
                         </td>
                       );
                     })}
                     <td className="att-sum">{worker.presentCount}</td>
                     <td className="att-sum">{worker.absentCount}</td>
+                    <td className="att-sum">{worker.leaveCount || 0}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <p className="hint">P = present (accepted punch or timesheet) · A = absent on a rostered day · · = no roster</p>
+            <p className="hint">P = present · A = absent on a past rostered day with no attendance · L = approved leave · future roster days stay blank</p>
           </div>
         )
       ) : (

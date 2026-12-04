@@ -267,6 +267,7 @@ CREATE INDEX IF NOT EXISTS ledger_entries_party ON ledger_entries (party_type, p
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_entries_ref_unique
   ON ledger_entries (party_type, party_id, kind, ref_type, ref_id)
   WHERE ref_type <> '' AND ref_id <> '';
+ALTER TABLE ledger_entries ADD COLUMN IF NOT EXISTS settled_amount TEXT NOT NULL DEFAULT '0';
 ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS fields JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS document_number TEXT NOT NULL DEFAULT '';
 ALTER TABLE letter_requests ADD COLUMN IF NOT EXISTS template_version TEXT NOT NULL DEFAULT 'v1';

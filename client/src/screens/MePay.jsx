@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
+import { LedgerSummary, LedgerTable } from '../components/LedgerTable';
 import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
@@ -58,16 +59,29 @@ export function MePay() {
   return (
     <ListShell
       eyebrow="Pay"
-      title="Pay"
-      lede="Own and supplied workers can request advances and loans here. Expenses and allowance claims (with proof) too. Leave is under Attendance."
+      title="Pay & ledger"
+      lede="Same ledger view HR uses for you: earnings credit (+), payments and advances debit (−). Request advances, expenses, and allowances under Requests."
       stats={[
-        { key: 'allowed', label: 'Paid leave allowed', value: data.leave.paidAllowed, tone: 'green', icon: 'L' },
-        { key: 'taken', label: 'Paid taken', value: data.leave.paidTaken, tone: 'gold', icon: 'T' },
-        { key: 'unpaid', label: 'Unpaid taken', value: data.leave.unpaidTaken, tone: 'green', icon: 'U' },
+        { key: 'balance', label: 'Ledger balance', value: ledger?.summary?.balance || '—', tone: 'green', icon: 'B' },
+        {
+          key: 'adv',
+          label: 'Advances open',
+          value: ledger?.summary?.pending || '0.00',
+          hint: 'Still outstanding',
+          tone: 'gold',
+          icon: 'A',
+        },
         { key: 'net', label: 'This month net', value: slip ? `${slip.net}` : '—', hint: slip ? slip.currency : 'No slip yet', tone: 'gold', icon: 'AED' },
+        {
+          key: 'leave',
+          label: 'Paid leave left',
+          value: Math.max(0, Number(data.leave.paidAllowed || 0) - Number(data.leave.paidTaken || 0)),
+          tone: 'warn',
+          icon: 'L',
+        },
       ]}
       tabs={[
-        { value: 'overview', label: 'Overview' },
+        { value: 'overview', label: 'Ledger' },
         { value: 'payslip', label: 'Payslip' },
         { value: 'requests', label: 'Requests' },
       ]}
@@ -89,64 +103,67 @@ export function MePay() {
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
       {tab === 'overview' ? (
-        <>
-          <p className="hint">Need leave? <Link to="/me/attendance">Request it on Attendance</Link>.</p>
-          <SectionCard title="Pay profile">
-            {Number(data.pay?.basic || 0) > 0 ? (
-              <div className="stat-grid">
-                <article className="stat-card">
-                  <div className="stat-card-top"><span className="stat-label">Basis</span></div>
-                  <strong className="stat-value me-stat-text">{data.pay.payBasis || 'monthly'}</strong>
-                </article>
-                <article className="stat-card">
-                  <div className="stat-card-top"><span className="stat-label">Basic</span></div>
-                  <strong className="stat-value me-stat-text">{data.pay.basic} AED</strong>
-                </article>
-                <article className="stat-card">
-                  <div className="stat-card-top"><span className="stat-label">Allowances</span></div>
-                  <strong className="stat-value me-stat-text">
-                    {[
-                      data.pay.allowHousing && `H ${data.pay.allowHousing}`,
-                      data.pay.allowTransport && `T ${data.pay.allowTransport}`,
-                      data.pay.allowFood && `F ${data.pay.allowFood}`,
-                      data.pay.allowOther && `O ${data.pay.allowOther}`,
-                    ].filter(Boolean).join(' · ') || 'None'}
-                  </strong>
-                </article>
+        <div className="finance-layout me-finance-layout">
+          <SectionCard
+            title="Pay profile"
+            lede="Basic accrues on your ledger. Allowance caps are claimable — they appear on the ledger only after you claim and HR approves."
+          >
+            <div className="pay-profile-summary">
+              <div className="pay-profile-summary-row">
+                <span>Pay basis</span>
+                <strong>{data.pay?.payBasis || 'monthly'}</strong>
               </div>
-            ) : (
-              <p className="hint">No fixed profile pay set. Earnings come from shifts, timesheets, and payslips.</p>
-            )}
+              <div className="pay-profile-summary-row">
+                <span>Basic</span>
+                <strong>{Number(data.pay?.basic || 0) > 0 ? `AED ${data.pay.basic}` : 'Not set'}</strong>
+              </div>
+              <div className="pay-profile-summary-block">
+                <span className="pay-profile-summary-label">Claimable allowances</span>
+                <ul className="pay-profile-allow-list">
+                  {(allowanceMeta.enabled || []).length ? allowanceMeta.enabled.map((item) => (
+                    <li key={item.kind}>
+                      <span>{item.label}</span>
+                      <strong>{item.cap && Number(item.cap) > 0 ? `Cap AED ${item.cap}` : 'No cap'}</strong>
+                    </li>
+                  )) : (
+                    <li className="hint">None enabled by HR yet.</li>
+                  )}
+                </ul>
+              </div>
+            </div>
+            <p className="hint" style={{ marginTop: '0.75rem' }}>
+              Claim under Requests · Leave on <Link to="/me/attendance">Attendance</Link>.
+            </p>
           </SectionCard>
-          {ledger ? (
-            <SectionCard title="Money ledger">
-              <div className="stat-grid">
-                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Credits</span></div><strong className="stat-value me-stat-text">{ledger.summary.credits || ledger.summary.paidOut}</strong></article>
-                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Debits</span></div><strong className="stat-value me-stat-text">{ledger.summary.debits || ledger.summary.recovered}</strong></article>
-                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Balance</span></div><strong className="stat-value me-stat-text">{ledger.summary.balance || ledger.summary.outstanding}</strong></article>
-                <article className="stat-card"><div className="stat-card-top"><span className="stat-label">Pending advances</span></div><strong className="stat-value me-stat-text">{ledger.summary.pending}</strong></article>
-              </div>
-              {ledger.entries.length ? (
-                <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
-                  <table>
-                    <thead><tr><th>When</th><th>Entry</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
-                    <tbody>
-                      {ledger.entries.slice(0, 20).map((row) => (
-                        <tr key={row.id}>
-                          <td>{row.date ? new Date(row.date).toLocaleDateString() : '—'}</td>
-                          <td>{row.label}{row.note ? ` · ${row.note}` : ''}</td>
-                          <td>{row.debit || (row.direction === 'debit' ? row.amount : '')}</td>
-                          <td>{row.credit || (row.direction === 'credit' ? row.amount : '')}</td>
-                          <td>{row.balance || '—'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : <p className="hint">No ledger entries yet.</p>}
-            </SectionCard>
-          ) : null}
-        </>
+
+          <div className="stack">
+            {ledger ? (
+              <SectionCard
+                title="Your ledger"
+                lede="Credits (+ ) are amounts owed to you. Debits (−) are payments or advances. Advances open is cash still to recover."
+              >
+                <LedgerSummary
+                  summary={ledger.summary}
+                  extra={[{
+                    key: 'adv',
+                    label: 'Advances open',
+                    value: ledger.summary.pending || '0.00',
+                    hint: 'Outstanding advances/loans still to recover',
+                  }]}
+                />
+                <LedgerTable
+                  entries={ledger.entries}
+                  summary={ledger.summary}
+                  empty="No ledger lines yet."
+                />
+              </SectionCard>
+            ) : (
+              <SectionCard title="Your ledger">
+                <div className="empty-card">Ledger is not available yet.</div>
+              </SectionCard>
+            )}
+          </div>
+        </div>
       ) : null}
 
       {tab === 'payslip' ? (
@@ -300,7 +317,7 @@ export function MePay() {
 
           <SectionCard
             title="Claim allowance"
-            lede="Only allowances enabled on your pay profile appear here. Proof is required."
+            lede="Claim against HR-enabled caps. Approved claims credit your ledger; refused ones do not."
           >
             {!allowanceMeta.enabled?.length ? (
               <p className="hint">No claimable allowances are enabled for you yet. Ask HR to turn them on in your pay profile.</p>

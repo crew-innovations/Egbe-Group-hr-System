@@ -4,7 +4,6 @@ import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { useToast } from '../toast';
-import { PendingShifts } from './PendingShifts';
 import { PageSkeleton } from './Skeleton';
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -18,6 +17,13 @@ function shiftMonth(month, delta) {
 function monthLabel(month) {
   const [year, mon] = month.split('-').map(Number);
   return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date(year, mon - 1, 1));
+}
+
+function cellClass(mark) {
+  if (mark === 'P') return ' cal-p';
+  if (mark === 'A') return ' cal-a';
+  if (mark === 'L') return ' cal-l';
+  return '';
 }
 
 export function MeAttendance() {
@@ -59,6 +65,7 @@ export function MeAttendance() {
 
   const present = useMemo(() => (days || []).filter((d) => d.mark === 'P').length, [days]);
   const absent = useMemo(() => (days || []).filter((d) => d.mark === 'A').length, [days]);
+  const leaveDays = useMemo(() => (days || []).filter((d) => d.mark === 'L').length, [days]);
 
   async function requestLeave(event) {
     event.preventDefault();
@@ -70,6 +77,7 @@ export function MeAttendance() {
       setDraft({ kind: 'paid', startDate: '', endDate: '', note: '' });
       window.dispatchEvent(new Event('egbe-queues'));
       loadLeave();
+      loadCalendar();
     } catch (err) {
       setError(err.message);
       toast.error(err.message);
@@ -83,13 +91,13 @@ export function MeAttendance() {
 
   return (
     <ListShell
-      eyebrow="Attendance"
-      title="Attendance & leave"
-      lede="Accept shifts, see present/absent days, and request leave here."
+      eyebrow="Operations"
+      title="Attendance"
+      lede="Present, absent, and approved leave — same calendar marks HR uses. Shifts live on My shifts."
       stats={[
         { key: 'p', label: 'Present days', value: present, tone: 'green', icon: 'P' },
-        { key: 'a', label: 'Absent days', value: absent, tone: 'gold', icon: 'A' },
-        { key: 'm', label: 'Month', value: monthLabel(month).split(' ')[0], tone: 'green', icon: 'M' },
+        { key: 'a', label: 'Absent days', value: absent, tone: 'bad', icon: 'A' },
+        { key: 'l', label: 'Leave days', value: leaveDays, tone: 'warn', icon: 'L' },
         {
           key: 'leave',
           label: 'Paid leave left',
@@ -99,22 +107,28 @@ export function MeAttendance() {
         },
       ]}
       toolbar={(
-        <div className="cal-toolbar att-month-nav">
-          <button className="button button-quiet" type="button" onClick={() => setMonth((current) => shiftMonth(current, -1))}>Previous</button>
+        <div className="cal-toolbar att-month-nav att-nav-colored">
+          <button className="button button-att-nav" type="button" onClick={() => setMonth((current) => shiftMonth(current, -1))}>Previous</button>
           <strong>{monthLabel(month)}</strong>
-          <button className="button button-quiet" type="button" onClick={() => setMonth((current) => shiftMonth(current, 1))}>Next</button>
+          <button className="button button-att-nav" type="button" onClick={() => setMonth((current) => shiftMonth(current, 1))}>Next</button>
         </div>
       )}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
-      <PendingShifts onChanged={loadCalendar} />
-
       <SectionCard title="Calendar">
+        <div className="cal-legend">
+          <span className="cal-legend-item cal-legend-p"><i /> Present</span>
+          <span className="cal-legend-item cal-legend-a"><i /> Absent</span>
+          <span className="cal-legend-item cal-legend-l"><i /> Leave</span>
+        </div>
         <div className="cal-grid">
           {weekdays.map((day) => <div key={day} className="cal-head">{day}</div>)}
           {cells.map((day, index) => (
-            <div key={day?.date || `pad-${index}`} className={`cal-cell${day?.mark === 'P' ? ' cal-p' : ''}${day?.mark === 'A' ? ' cal-a' : ''}${day ? '' : ' cal-empty'}`}>
+            <div
+              key={day?.date || `pad-${index}`}
+              className={`cal-cell${cellClass(day?.mark)}${day ? '' : ' cal-empty'}`}
+            >
               {day ? (
                 <>
                   <span className="cal-day">{Number(day.date.slice(-2))}</span>
@@ -124,10 +138,15 @@ export function MeAttendance() {
             </div>
           ))}
         </div>
-        <p className="hint" style={{ marginTop: '0.75rem' }}>P = present · A = absent on a rostered day</p>
+        <p className="hint" style={{ marginTop: '0.75rem' }}>
+          P = present · A = absent after a rostered day with no attendance · L = approved leave · future days stay blank
+        </p>
+        <p className="hint">
+          Manage assigned shifts on <Link to="/me/shifts">My shifts</Link>.
+        </p>
       </SectionCard>
 
-      <SectionCard title="Request leave" lede="Leave requests go to HR. Balances also show on Pay.">
+      <SectionCard title="Request leave" lede="Leave requests go to HR. Once approved, those days show yellow on the calendar.">
         <form onSubmit={requestLeave}>
           <div className="grid">
             <label>Type
@@ -158,7 +177,7 @@ export function MeAttendance() {
                     <td>{row.startDate} → {row.endDate}</td>
                     <td>{row.kind}</td>
                     <td>{row.days}</td>
-                    <td><span className="pill">{row.status}</span></td>
+                    <td><span className={`pill${row.status === 'approved' ? ' pill-wait' : row.status === 'refused' ? ' pill-bad' : ''}`}>{row.status}</span></td>
                   </tr>
                 ))}
               </tbody>

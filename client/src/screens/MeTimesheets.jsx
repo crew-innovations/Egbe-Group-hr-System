@@ -21,7 +21,7 @@ export function MeTimesheets() {
   const [anchor, setAnchor] = useState(() => todayIso());
   const [hours, setHours] = useState(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('roster');
+  const [tab, setTab] = useState('hours');
 
   function paramsFor(nextRange = range, nextAnchor = anchor) {
     if (nextRange === 'day') return { range: 'day', date: nextAnchor };
@@ -53,23 +53,38 @@ export function MeTimesheets() {
 
   return (
     <ListShell
-      eyebrow="Your schedule"
-      title="Timesheet"
-      lede="Week roster with accept/reject, plus recorded hours."
+      eyebrow="Operations"
+      title="Timesheets"
+      lede="Recorded hours for the selected period — the same lines HR reviews on Timesheets."
       secondary={<Link className="button button-quiet" to="/me/shifts">My shifts</Link>}
       stats={[
         { key: 'hours', label: 'Total hours', value: hours.hours, tone: 'green', icon: 'H' },
-        { key: 'lines', label: 'Hour lines', value: hours.timesheets.length, tone: 'green', icon: 'T' },
+        { key: 'lines', label: 'Hour lines', value: hours.timesheets.length, tone: 'gold', icon: 'T' },
       ]}
       tabs={[
-        { value: 'day', label: 'Day' },
-        { value: 'week', label: 'Week' },
-        { value: 'month', label: 'Month' },
+        { value: 'hours', label: 'Hours' },
+        { value: 'roster', label: 'Week roster' },
       ]}
-      tab={range}
-      onTab={changeRange}
+      tab={tab}
+      onTab={setTab}
       toolbar={(
         <>
+          <div className="filter-tabs" style={{ margin: 0 }}>
+            {[
+              { id: 'day', label: 'Day' },
+              { id: 'week', label: 'Week' },
+              { id: 'month', label: 'Month' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`filter-tab${range === item.id ? ' is-on' : ''}`}
+                onClick={() => changeRange(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
           {range === 'month' ? (
             <label>Month
               <input
@@ -93,35 +108,18 @@ export function MeTimesheets() {
               />
             </label>
           )}
-          <div className="list-tabs detail-tabs" role="tablist" style={{ margin: 0 }}>
-            {[
-              { value: 'roster', label: 'Shifts' },
-              { value: 'hours', label: 'Hours' },
-            ].map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.value}
-                className={tab === item.value ? 'list-tab list-tab-on' : 'list-tab'}
-                onClick={() => setTab(item.value)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
         </>
       )}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
       {tab === 'roster' ? (
-        <SectionCard title="Week shifts" lede="Tap a shift for details, map, and accept/reject.">
+        <SectionCard title="Week shifts" lede="Tap a shift for details, map, and accept/reject. Full month board is on My shifts.">
           {range === 'week' ? (
             <MyShiftsWeek initialWeek={anchor} showToolbar onChanged={() => load(range, anchor)} />
           ) : (
             <p className="hint">
-              Switch to Week above, or open <Link to="/me/shifts">My shifts</Link> for the full week board with map and accept/reject.
+              Choose Week above, or open <Link to="/me/shifts">My shifts</Link> for the month board.
             </p>
           )}
         </SectionCard>
