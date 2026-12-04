@@ -66,27 +66,27 @@ export function ShiftDetailModal({ shift, onClose, onRespond, busy, rejectReason
               <div className="empty-card">No map pin is set for this site yet. Ask office to set the site location.</div>
             )}
           </div>
-
-          {pending ? (
-            <div className="shift-detail-respond">
-              <label>Reject reason (required to reject)
-                <input
-                  value={rejectReason || ''}
-                  onChange={(event) => onRejectReason?.(event.target.value)}
-                  placeholder="Why you cannot take this shift"
-                />
-              </label>
-              <div className="actions">
-                <button className="button" type="button" disabled={busy} onClick={() => onRespond?.('accepted')}>
-                  {busy ? '…' : 'Accept shift'}
-                </button>
-                <button className="button button-quiet" type="button" disabled={busy} onClick={() => onRespond?.('rejected')}>
-                  Reject
-                </button>
-              </div>
-            </div>
-          ) : null}
         </div>
+
+        {pending ? (
+          <div className="shift-detail-respond">
+            <label>Reject reason (required to reject)
+              <input
+                value={rejectReason || ''}
+                onChange={(event) => onRejectReason?.(event.target.value)}
+                placeholder="Why you cannot take this shift"
+              />
+            </label>
+            <div className="actions shift-detail-actions">
+              <button className="button" type="button" disabled={busy} onClick={() => onRespond?.('accepted')}>
+                {busy ? '…' : 'Accept shift'}
+              </button>
+              <button className="button button-quiet" type="button" disabled={busy} onClick={() => onRespond?.('rejected')}>
+                Reject
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );
