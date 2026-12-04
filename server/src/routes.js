@@ -249,26 +249,31 @@ function portalFromRequest(req) {
 function tokenFromRequest(req, portalHint = '') {
   const portal = portalHint || portalFromRequest(req);
   const cookies = req.cookies || {};
-  if (portal === 'me') return cookies.egbe_session_me || cookies.egbe_session || '';
-  if (portal === 'client') return cookies.egbe_session_client || cookies.egbe_session || '';
-  if (portal === 'hr') return cookies.egbe_session_hr || cookies.egbe_session || '';
-  return cookies.egbe_session_hr
-    || cookies.egbe_session_me
-    || cookies.egbe_session_client
-    || cookies.egbe_session
-    || '';
+  // Portal sessions stay separate so HR / worker / client can stay signed in in different tabs.
+  if (portal === 'me') return cookies.egbe_session_me || '';
+  if (portal === 'client') return cookies.egbe_session_client || '';
+  if (portal === 'hr') return cookies.egbe_session_hr || '';
+  return '';
 }
 
 function setSessionCookie(res, portal, token) {
   const name = sessionCookieName(portal);
   res.cookie(name, token, { httpOnly: true, sameSite: 'lax', path: '/' });
-  // Legacy single-cookie fallback for older clients during transition.
-  res.cookie('egbe_session', token, { httpOnly: true, sameSite: 'lax', path: '/' });
+  // Drop legacy shared cookie so one portal login cannot overwrite another.
+  res.clearCookie('egbe_session', { path: '/' });
 }
 
 function clearSessionCookie(res, portal) {
   res.clearCookie(sessionCookieName(portal), { path: '/' });
   res.clearCookie('egbe_session', { path: '/' });
+}
+
+async function sessionFromRequest(req, portalHint = '') {
+  const portal = portalHint || portalFromRequest(req);
+  const session = await userFromToken(tokenFromRequest(req, portal));
+  if (!session) return null;
+  if (portal && session.portal !== portal) return null;
+  return session;
 }
 
 async function openSession(userId, portal) {
@@ -1265,13 +1270,13 @@ export function registerRoutes(app) {
   });
 
   app.get('/api/auth/me', async (req, res) => {
-    const session = await userFromToken(tokenFromRequest(req));
+    const session = await sessionFromRequest(req);
     if (!session) throw new HttpError(401, 'Sign in required.');
     res.json(publicUser(session.user, session.portal));
   });
 
   app.use('/api', async (req, res, next) => {
-    const session = await userFromToken(tokenFromRequest(req));
+    const session = await sessionFromRequest(req);
     req.user = session?.user || null;
     req.portal = session?.portal || '';
     next();

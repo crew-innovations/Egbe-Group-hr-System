@@ -1,17 +1,28 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { api } from './api';
 
 const AuthContext = createContext(null);
 
+function portalFromPath(pathname = '') {
+  if (pathname.startsWith('/me')) return 'me';
+  if (pathname.startsWith('/client')) return 'client';
+  if (pathname.startsWith('/hr')) return 'hr';
+  return 'hr';
+}
+
 export function AuthProvider({ children }) {
+  const location = useLocation();
+  const portal = portalFromPath(location.pathname);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let live = true;
+    setLoading(true);
     api.me()
       .then((session) => {
-        if (live) setUser(session);
+        if (live) setUser(session?.portal === portal ? session : null);
       })
       .catch(() => {
         if (live) setUser(null);
@@ -22,13 +33,13 @@ export function AuthProvider({ children }) {
     return () => {
       live = false;
     };
-  }, []);
+  }, [portal]);
 
   const value = useMemo(() => ({
     user,
     loading,
-    async signIn(email, password, portal) {
-      const session = await api.login(email, password, portal);
+    async signIn(email, password, nextPortal) {
+      const session = await api.login(email, password, nextPortal);
       setUser(session);
       return session;
     },

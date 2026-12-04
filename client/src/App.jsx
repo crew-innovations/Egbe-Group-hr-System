@@ -61,12 +61,6 @@ const WorkerOnboarding = lazy(() => import('./screens/WorkerOnboarding').then((m
 const WorkerProfile = lazy(() => import('./screens/WorkerProfile').then((m) => ({ default: m.WorkerProfile })));
 const Workers = lazy(() => import('./screens/Workers').then((m) => ({ default: m.Workers })));
 
-function homeFor(portal) {
-  if (portal === 'me') return '/me';
-  if (portal === 'client') return '/client';
-  return '/hr';
-}
-
 function loginFor(portal) {
   if (portal === 'me') return '/me/login';
   if (portal === 'client') return '/client/login';
@@ -76,8 +70,8 @@ function loginFor(portal) {
 function Gate({ portal, children }) {
   const { user, loading } = useAuth();
   if (loading) return <BootSkeleton />;
-  if (!user) return <Navigate to={loginFor(portal)} replace />;
-  if (user.portal !== portal) return <Navigate to={homeFor(user.portal)} replace />;
+  // Stay on this portal's login when another portal is signed in elsewhere.
+  if (!user || user.portal !== portal) return <Navigate to={loginFor(portal)} replace />;
   return children;
 }
 
