@@ -38,21 +38,32 @@ export function Settings() {
   const toast = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
   const canOpen = user.caps.staffManage || user.caps.workerEditPay || user.caps.clientWrite;
   const canEditCompany = user.caps.staffManage || user.caps.clientWrite;
   const canEditPayroll = user.caps.staffManage;
   const canEditAttendance = user.caps.staffManage || user.caps.clientWrite;
 
   useEffect(() => {
-    if (canOpen) {
-      api.settings().then(setData).catch((err) => setError(err.message));
-    }
+    if (!canOpen) return;
+    let live = true;
+    api.settings()
+      .then((row) => { if (live) setData(row); })
+      .catch((err) => { if (live) setError(err.message); });
+    return () => { live = false; };
   }, [user, canOpen]);
 
   if (!canOpen) {
     return <p className="page">You do not have access to this screen.</p>;
   }
-  if (!data) return <PageSkeleton />;
+  if (!data && !error) return <PageSkeleton />;
+  if (!data) {
+    return (
+      <section className="page">
+        <p className="banner banner-bad">{error}</p>
+      </section>
+    );
+  }
 
   return (
     <section className="page">
@@ -60,6 +71,7 @@ export function Settings() {
       <h1>Company & payroll settings</h1>
       <p className="lede">Your company address and bank details appear on tax invoices and contract PDFs.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
+      {message ? <p className="banner">{message}</p> : null}
 
       <form className="panel form-card" onSubmit={async (event) => {
         event.preventDefault();
