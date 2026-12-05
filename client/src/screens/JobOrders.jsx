@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 
 function isToday(value) {
@@ -27,6 +28,7 @@ function isThisWeek(value) {
 
 export function JobOrders() {
   const { user } = useAuth();
+  const { t } = useT();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') || 'all';
@@ -115,30 +117,30 @@ export function JobOrders() {
 
   return (
     <ListShell
-      eyebrow="Operations"
-      title="Job orders"
+      eyebrow={t('common.operations')}
+      title={t('jobOrders.title')}
       lede="Client requests bridged to a site and roster — from open order to matched crew."
-      secondary={<Link className="button button-quiet" to="/hr/board">Board</Link>}
+      secondary={<Link className="button button-quiet" to="/hr/board">{t('Board')}</Link>}
       primary={(user.caps.clientWrite || user.caps.roster) ? (
-        <button className="button" type="button" onClick={() => setCreating(true)}>New job order</button>
+        <button className="button" type="button" onClick={() => setCreating(true)}>{t('New job order')}</button>
       ) : null}
       stats={[
-        { key: 'today', label: 'Starting today', value: counts.today, hint: 'Orders dated today', to: '/hr/job-orders?tab=today', tone: 'gold', icon: 'T' },
-        { key: 'open', label: 'Open', value: counts.open, hint: 'Waiting for crew', to: '/hr/job-orders?tab=open', tone: counts.open ? 'warn' : 'green', icon: 'O' },
-        { key: 'rostered', label: 'Rostered', value: counts.rostered, to: '/hr/job-orders?tab=rostered', tone: 'green', icon: 'R' },
-        { key: 'week', label: 'This week', value: counts.week, hint: 'Starts in this week', tone: 'green', icon: 'W' },
+        { key: 'today', label: t('Starting today'), value: counts.today, hint: 'Orders dated today', to: '/hr/job-orders?tab=today', tone: 'gold', icon: 'T' },
+        { key: 'open', label: t('Open'), value: counts.open, hint: 'Waiting for crew', to: '/hr/job-orders?tab=open', tone: counts.open ? 'warn' : 'green', icon: 'O' },
+        { key: 'rostered', label: t('Rostered'), value: counts.rostered, to: '/hr/job-orders?tab=rostered', tone: 'green', icon: 'R' },
+        { key: 'week', label: t('This week'), value: counts.week, hint: 'Starts in this week', tone: 'green', icon: 'W' },
       ]}
       tabs={[
-        { value: 'today', label: 'Today', count: counts.today },
-        { value: 'open', label: 'Open', count: counts.open },
-        { value: 'rostered', label: 'Rostered', count: counts.rostered },
-        { value: 'all', label: 'All', count: counts.all },
+        { value: 'today', label: t('Today'), count: counts.today },
+        { value: 'open', label: t('Open'), count: counts.open },
+        { value: 'rostered', label: t('Rostered'), count: counts.rostered },
+        { value: 'all', label: t('All'), count: counts.all },
       ]}
       tab={tab}
       onTab={setTab}
       toolbar={(
-        <label>Search
-          <input value={search} placeholder="Client, site, trade, JO / EG ref" onChange={(e) => setSearch(e.target.value)} />
+        <label>{t('Search')}
+          <input value={search} placeholder={t('Client, site, trade, JO / EG ref')} onChange={(e) => setSearch(e.target.value)} />
         </label>
       )}
     >
@@ -171,15 +173,15 @@ export function JobOrders() {
           }
         }}>
           <div className="section-card-head">
-            <h3>New job order</h3>
-            <button className="button button-quiet" type="button" onClick={() => setCreating(false)}>Cancel</button>
+            <h3>{t('New job order')}</h3>
+            <button className="button button-quiet" type="button" onClick={() => setCreating(false)}>{t('Cancel')}</button>
           </div>
           <div className="grid">
             <label>Request ref (EG-…)
               <input value={draft.requestRef} onChange={(e) => setDraft({ ...draft, requestRef: e.target.value })} placeholder="EG-1001" />
             </label>
             <div className="actions" style={{ alignItems: 'end' }}>
-              <button className="button button-quiet" type="button" onClick={applyRequestPrefill}>Prefill from request</button>
+              <button className="button button-quiet" type="button" onClick={applyRequestPrefill}>{t('Prefill from request')}</button>
             </div>
             <label>Client
               <select required value={draft.clientId} onChange={(e) => setDraft({ ...draft, clientId: e.target.value, siteId: '' })}>
@@ -193,7 +195,7 @@ export function JobOrders() {
                 {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </label>
-            <label>Trade<input value={draft.trade} onChange={(e) => setDraft({ ...draft, trade: e.target.value })} /></label>
+            <label>{t('Trade')}<input value={draft.trade} onChange={(e) => setDraft({ ...draft, trade: e.target.value })} /></label>
             <label>Workers required / day
               <input type="number" min="1" required value={draft.headcount} onChange={(e) => setDraft({ ...draft, headcount: e.target.value })} />
             </label>
@@ -211,12 +213,12 @@ export function JobOrders() {
                 required
                 value={draft.clientBillAmount}
                 onChange={(e) => setDraft({ ...draft, clientBillAmount: e.target.value })}
-                placeholder="Total we charge the client"
+                placeholder={t('Total we charge the client')}
               />
             </label>
-            <label>Notes<textarea value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder="Optional request details" /></label>
+            <label>{t('Notes')}<textarea value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder={t('Optional request details')} /></label>
           </div>
-          <div className="form-actions"><button className="button" type="submit">Create order</button></div>
+          <div className="form-actions"><button className="button" type="submit">{t('Create order')}</button></div>
         </form>
       ) : null}
 
@@ -225,16 +227,16 @@ export function JobOrders() {
           <table>
             <thead>
               <tr>
-                <th>Order</th>
-                <th>Client</th>
-                <th>Site</th>
-                <th>Trade</th>
-                <th>Workers/day</th>
-                <th>Days</th>
-                <th>Bill</th>
-                <th>Start</th>
-                <th>Status</th>
-                <th>Contract</th>
+                <th>{t('Order')}</th>
+                <th>{t('Client')}</th>
+                <th>{t('Site')}</th>
+                <th>{t('Trade')}</th>
+                <th>{t('Workers/day')}</th>
+                <th>{t('Days')}</th>
+                <th>{t('Bill')}</th>
+                <th>{t('Start')}</th>
+                <th>{t('Status')}</th>
+                <th>{t('Contract')}</th>
                 <th></th>
               </tr>
             </thead>
@@ -252,7 +254,7 @@ export function JobOrders() {
                   <td>{row.dayCount || 1}</td>
                   <td>{row.clientBillAmount || '—'}</td>
                   <td>{row.startDate || '—'}</td>
-                  <td><span className={row.status === 'open' ? 'pill pill-warn' : 'pill'}>{row.status}</span></td>
+                  <td><span className={row.status === 'open' ? 'pill pill-warn' : 'pill'}>{statusLabel(t, row.status)}</span></td>
                   <td>
                     {row.contractId ? (
                       <Link to={`/hr/contracts/${row.contractId}`}>{row.contractReference || `CTR #${row.contractId}`}</Link>
@@ -261,7 +263,7 @@ export function JobOrders() {
                     )}
                   </td>
                   <td className="row-actions">
-                    <Link className="button button-quiet" to={`/hr/job-orders/${row.id}`}>Open</Link>
+                    <Link className="button button-quiet" to={`/hr/job-orders/${row.id}`}>{t('Open')}</Link>
                     {!row.contractId && user.caps.contractWrite ? (
                       <button
                         className="button button-quiet"

@@ -1,10 +1,11 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
 import { pool, query } from './db.js';
 import { checkPassword, hashPassword, isBcrypt } from './passwords.js';
+import { mailReady, sendMail, sendMailSafe } from './mail.js';
 import {
   canSetHireType, canTickStep, currentAssignment, expiryBand, hireTypes, isExpiring, isScoped,
   onboardingState, readinessOf, readyAllowed, siteAllowed, stepLabel, isoDays,
@@ -14,7 +15,7 @@ import {
 } from './attendance.js';
 import { createNotification, mapNotification, notifyAllWorkers, notifyOfficeCap, notifyWorkerUsers } from './notify.js';
 import {
-  publishVacancy, pullWebsiteCandidates, pushCandidateStatus, removeWebsiteVacancy,
+  publishVacancy, pullWebsiteCandidates, pullWebsiteClientRequests, pushCandidateStatus, removeWebsiteVacancy,
   upsertWebsiteCandidate, websiteSyncKey,
 } from './website.js';
 import { postLedgerEntry, removeLedgerRef } from './ledger.js';
@@ -124,6 +125,20 @@ const caps = {
     clientRead: true, clientWrite: false, siteWrite: false, contractWrite: false, roster: true,
     attendance: true, timesheetApprove: true, timesheetLock: false,
   },
+  sales: {
+    portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: false,
+    workerEditPay: false, workerEditPlacements: false, staffManage: false, siteScoped: false, me: false,
+    candidateRead: true, candidateWrite: false, workerLogin: false, requestManage: false,
+    clientRead: true, clientWrite: true, siteWrite: false, contractWrite: true, roster: false,
+    attendance: false, timesheetApprove: false, timesheetLock: false,
+  },
+  auditor: {
+    portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: false,
+    workerEditPay: false, workerEditPlacements: false, staffManage: false, siteScoped: false, me: false,
+    candidateRead: true, candidateWrite: false, workerLogin: false, requestManage: false,
+    clientRead: true, clientWrite: false, siteWrite: false, contractWrite: false, roster: false,
+    attendance: false, timesheetApprove: false, timesheetLock: false,
+  },
   worker: {
     portal: false, workerRead: false, workerEditIdentity: false, workerEditImmigration: false,
     workerEditPay: false, workerEditPlacements: false, staffManage: false, siteScoped: false, me: true,
@@ -139,8 +154,10 @@ const staffRoles = {
   pro: { role: 'pro', roleLabel: 'PRO', caps: caps.pro },
   payroll: { role: 'payroll', roleLabel: 'Payroll', caps: caps.payroll },
   finance: { role: 'finance', roleLabel: 'Finance', caps: caps.finance },
+  sales: { role: 'sales', roleLabel: 'Sales', caps: caps.sales },
   operations: { role: 'operations', roleLabel: 'Operations', caps: caps.operations },
   supervisor: { role: 'supervisor', roleLabel: 'Supervisor', caps: caps.supervisor },
+  auditor: { role: 'auditor', roleLabel: 'Auditor', caps: caps.auditor },
 };
 
 const officeRoles = {
@@ -159,9 +176,31 @@ function assertAccount(name, email, password) {
 }
 
 function capsForRole(role) {
-  if (role === 'administrator') return caps.admin;
+  if (role === 'administrator' || role === 'admin') return caps.admin;
   if (role === 'worker') return caps.worker;
+  if (role === 'client') {
+    return {
+      portal: false, workerRead: false, workerEditIdentity: false, workerEditImmigration: false,
+      workerEditPay: false, workerEditPlacements: false, staffManage: false, siteScoped: false, me: false,
+      workerLogin: false, candidateRead: false, candidateWrite: false, requestManage: false,
+      clientRead: true, clientWrite: false, siteWrite: false, contractWrite: false, roster: false,
+      attendance: false, timesheetApprove: false, timesheetLock: false,
+    };
+  }
   return staffRoles[role]?.caps || null;
+}
+
+function normalizeCaps(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === 'object' ? raw : {};
 }
 
 function mapUser(row) {
@@ -172,7 +211,7 @@ function mapUser(row) {
     name: row.name,
     role: row.role,
     roleLabel: row.role_label,
-    caps: capsForRole(row.role) || row.caps,
+    caps: capsForRole(row.role) || normalizeCaps(row.caps),
     sites: row.sites || [],
     workerId: row.worker_id,
     clientId: row.client_id || null,
@@ -246,10 +285,18 @@ function portalFromRequest(req) {
   return '';
 }
 
+function bearerToken(req) {
+  const header = String(req.get('authorization') || '');
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : '';
+}
+
 function tokenFromRequest(req, portalHint = '') {
+  // Per-tab sessions: Bearer from sessionStorage wins over shared cookies.
+  const bearer = bearerToken(req);
+  if (bearer) return bearer;
   const portal = portalHint || portalFromRequest(req);
   const cookies = req.cookies || {};
-  // Portal sessions stay separate so HR / worker / client can stay signed in in different tabs.
   if (portal === 'me') return cookies.egbe_session_me || '';
   if (portal === 'client') return cookies.egbe_session_client || '';
   if (portal === 'hr') return cookies.egbe_session_hr || '';
@@ -278,14 +325,13 @@ async function sessionFromRequest(req, portalHint = '') {
 
 async function openSession(userId, portal) {
   const token = randomBytes(24).toString('hex');
-  // Allow the same account on up to 2 devices/browsers per portal.
-  // sessions PK is token (no id column) — prune by created_at / token.
+  // Allow several concurrent tab/device sessions per portal (Bearer + sessionStorage).
   const existing = await query(
     `SELECT token FROM sessions WHERE user_id = $1 AND portal = $2 ORDER BY created_at ASC, token ASC`,
     [userId, portal],
   );
-  if (existing.rowCount >= 2) {
-    const dropTokens = existing.rows.slice(0, existing.rowCount - 1).map((row) => row.token);
+  if (existing.rowCount >= 8) {
+    const dropTokens = existing.rows.slice(0, existing.rowCount - 7).map((row) => row.token);
     await query(`DELETE FROM sessions WHERE token = ANY($1::text[])`, [dropTokens]);
   }
   await query('INSERT INTO sessions (token, user_id, portal) VALUES ($1, $2, $3)', [token, userId, portal]);
@@ -679,6 +725,8 @@ function mapWorker(row) {
     clockPinHash: row.clock_pin_hash || '',
     privacyAcceptedAt: row.privacy_accepted_at || null,
     registeredDevice: row.registered_device || '',
+    offerAcceptedAt: row.offer_accepted_at || null,
+    contractAcceptedAt: row.contract_accepted_at || null,
   };
 }
 
@@ -687,7 +735,7 @@ const WORKER_LIGHT_SQL = `id, name, identity, immigration, contract, pay, candid
   CASE WHEN COALESCE(face_photo, '') <> '' THEN '1' ELSE '' END AS face_photo,
   NULL::jsonb AS face_descriptor,
   CASE WHEN COALESCE(clock_pin_hash, '') <> '' THEN '1' ELSE '' END AS clock_pin_hash,
-  privacy_accepted_at, registered_device`;
+  privacy_accepted_at, registered_device, offer_accepted_at, contract_accepted_at`;
 
 async function placementsByWorkerIds(workerIds) {
   const map = new Map();
@@ -1153,6 +1201,8 @@ async function saveVacancyResponse(row) {
   return publicVacancy(row);
 }
 
+const CANDIDATE_STAGES = ['new', 'screening', 'interview', 'offer', 'hold', 'placed', 'rejected'];
+
 function publicCandidate(row) {
   return {
     id: row.id,
@@ -1168,8 +1218,15 @@ function publicCandidate(row) {
     cvName: row.cv_name,
     hasCv: Boolean(row.cv_stored),
     status: row.status,
+    stageAt: row.stage_at || null,
+    createdAt: row.created_at || null,
     workerId: row.worker_id,
     wpId: row.wp_id || null,
+    whatsappUrl: (() => {
+      const digits = String(row.phone || '').replace(/\D/g, '');
+      if (!digits) return '';
+      return `https://wa.me/${digits}?text=${encodeURIComponent(`Hello ${row.name || ''}, regarding your EGBE application.`)}`;
+    })(),
   };
 }
 
@@ -1236,7 +1293,7 @@ export function registerRoutes(app) {
     const user = mapUser(created.rows[0]);
     const token = await openSession(user.id, 'hr');
     setSessionCookie(res, 'hr', token);
-    res.json(publicUser(user, 'hr'));
+    res.json({ ...publicUser(user, 'hr'), token });
   });
 
   app.post('/api/auth/login', async (req, res) => {
@@ -1258,7 +1315,7 @@ export function registerRoutes(app) {
     const portal = req.body.portal === 'me' ? 'me' : req.body.portal === 'client' ? 'client' : 'hr';
     const token = await openSession(user.id, portal);
     setSessionCookie(res, portal, token);
-    res.json(publicUser(user, portal));
+    res.json({ ...publicUser(user, portal), token });
   });
 
   app.post('/api/auth/logout', async (req, res) => {
@@ -1267,6 +1324,95 @@ export function registerRoutes(app) {
     if (token) await query('DELETE FROM sessions WHERE token = $1', [token]);
     clearSessionCookie(res, portal);
     res.json({ ok: true });
+  });
+
+  app.post('/api/auth/forgot', async (req, res) => {
+    const email = emailOf(req.body.email);
+    const portal = req.body.portal === 'me' ? 'me' : req.body.portal === 'client' ? 'client' : 'hr';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address.');
+    const generic = { ok: true, message: 'If that account exists, a reset code was sent.' };
+    const recent = await query(
+      `SELECT id FROM password_resets
+       WHERE email = $1 AND portal = $2 AND created_at > now() - interval '60 seconds'
+       LIMIT 1`,
+      [email, portal],
+    );
+    if (recent.rowCount) throw new HttpError(429, 'Wait a minute before requesting another code.');
+
+    const found = await query('SELECT * FROM users WHERE lower(email) = $1', [email]);
+    const row = found.rows[0];
+    let allowed = false;
+    if (row) {
+      const user = mapUser(row);
+      if (portal === 'hr' && user.caps.portal) allowed = true;
+      if (portal === 'me' && user.caps.me) allowed = true;
+      if (portal === 'client' && user.role === 'client') allowed = true;
+    }
+    if (!allowed) return res.json(generic);
+    if (!mailReady()) throw new HttpError(503, 'Email is not configured. Ask an administrator to set SMTP in the server .env.');
+
+    const code = String(randomInt(100000, 1000000));
+    const codeHash = createHash('sha256').update(code).digest('hex');
+    await query('DELETE FROM password_resets WHERE email = $1 AND portal = $2', [email, portal]);
+    await query(
+      `INSERT INTO password_resets (email, portal, code_hash, expires_at)
+       VALUES ($1, $2, $3, now() + interval '10 minutes')`,
+      [email, portal, codeHash],
+    );
+    const loginPath = portal === 'me' ? '/me/login' : portal === 'client' ? '/client/login' : '/hr/login';
+    const baseUrl = String(process.env.APP_BASE_URL || '').replace(/\/$/, '');
+    await sendMail({
+      to: email,
+      subject: 'EGBE password reset code',
+      text: `Your EGBE reset code is ${code}. It expires in 10 minutes.\n\nSign in again at ${baseUrl}${loginPath}`,
+      html: `<p>Your EGBE reset code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`,
+    });
+    res.json(generic);
+  });
+
+  app.post('/api/auth/reset', async (req, res) => {
+    const email = emailOf(req.body.email);
+    const portal = req.body.portal === 'me' ? 'me' : req.body.portal === 'client' ? 'client' : 'hr';
+    const code = String(req.body.code || '').trim();
+    const password = String(req.body.password || '');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address.');
+    if (!/^\d{6}$/.test(code)) throw new HttpError(400, 'Enter the 6-digit code from your email.');
+    if (password.length < 8) throw new HttpError(400, 'Use a password of at least 8 characters.');
+
+    const reset = await query(
+      `SELECT * FROM password_resets
+       WHERE email = $1 AND portal = $2
+       ORDER BY created_at DESC LIMIT 1`,
+      [email, portal],
+    );
+    const row = reset.rows[0];
+    if (!row) throw new HttpError(400, 'Reset code is invalid or expired.');
+    if (new Date(row.expires_at).getTime() < Date.now()) {
+      await query('DELETE FROM password_resets WHERE id = $1', [row.id]);
+      throw new HttpError(400, 'Reset code is invalid or expired.');
+    }
+    if (Number(row.attempts || 0) >= 5) {
+      await query('DELETE FROM password_resets WHERE id = $1', [row.id]);
+      throw new HttpError(400, 'Too many attempts. Request a new code.');
+    }
+    const expected = Buffer.from(String(row.code_hash));
+    const actual = Buffer.from(createHash('sha256').update(code).digest('hex'));
+    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+      await query('UPDATE password_resets SET attempts = attempts + 1 WHERE id = $1', [row.id]);
+      throw new HttpError(400, 'Reset code is invalid or expired.');
+    }
+
+    const userRow = await query('SELECT * FROM users WHERE lower(email) = $1', [email]);
+    if (!userRow.rowCount) throw new HttpError(400, 'Reset code is invalid or expired.');
+    const user = mapUser(userRow.rows[0]);
+    if (portal === 'hr' && !user.caps.portal) throw new HttpError(400, 'Reset code is invalid or expired.');
+    if (portal === 'me' && !user.caps.me) throw new HttpError(400, 'Reset code is invalid or expired.');
+    if (portal === 'client' && user.role !== 'client') throw new HttpError(400, 'Reset code is invalid or expired.');
+
+    await query('UPDATE users SET password_hash = $2 WHERE id = $1', [user.id, await hashPassword(password)]);
+    await query('DELETE FROM sessions WHERE user_id = $1 AND portal = $2', [user.id, portal]);
+    await query('DELETE FROM password_resets WHERE email = $1 AND portal = $2', [email, portal]);
+    res.json({ ok: true, message: 'Password updated. Sign in with your new password.' });
   });
 
   app.get('/api/auth/me', async (req, res) => {
@@ -1548,6 +1694,10 @@ export function registerRoutes(app) {
       [email, await hashPassword(req.body.password), String(req.body.name).trim(), role.role, role.roleLabel, role.caps],
     );
     const person = mapUser(created.rows[0]);
+    await writeAudit({
+      actorId: req.user.id, action: 'staff.create', entityType: 'user', entityId: person.id,
+      after: { email: person.email, role: person.role, name: person.name },
+    });
     res.status(201).json({ id: person.id, name: person.name, email: person.email, role: person.role, roleLabel: person.roleLabel, sites: person.sites });
   });
 
@@ -1579,6 +1729,11 @@ export function registerRoutes(app) {
       [person.id, name, role, roleLabel, nextCaps, JSON.stringify(sites)],
     );
     const saved = mapUser(result.rows[0]);
+    await writeAudit({
+      actorId: req.user.id, action: 'staff.update', entityType: 'user', entityId: saved.id,
+      before: { name: person.name, role: person.role, sites: person.sites },
+      after: { name: saved.name, role: saved.role, sites: saved.sites },
+    });
     res.json({ id: saved.id, name: saved.name, email: saved.email, role: saved.role, roleLabel: saved.roleLabel, sites: saved.sites });
   });
 
@@ -1593,6 +1748,10 @@ export function registerRoutes(app) {
       if (admins.rows[0].count < 2) throw new HttpError(400, 'Keep at least one administrator.');
     }
     await query('DELETE FROM users WHERE id = $1', [req.params.id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'staff.delete', entityType: 'user', entityId: req.params.id,
+      before: { email: current.rows[0].email, role: current.rows[0].role },
+    });
     res.json({ ok: true });
   });
 
@@ -1653,7 +1812,12 @@ export function registerRoutes(app) {
       `INSERT INTO workers (name, identity, immigration, contract, pay) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
       [req.body.name, blank.identity, blank.immigration, blank.contract, blank.pay],
     );
-    res.json(await project(mapWorker(created.rows[0]), req.user));
+    const worker = mapWorker(created.rows[0]);
+    await writeAudit({
+      actorId: req.user.id, action: 'worker.create', entityType: 'worker', entityId: worker.id,
+      after: { name: worker.name, relationship: worker.identity?.relationship },
+    });
+    res.json(await project(worker, req.user));
   });
 
   app.post('/api/workers/:id/login', async (req, res) => {
@@ -1671,6 +1835,10 @@ export function registerRoutes(app) {
        VALUES ($1, $2, $3, 'worker', 'Worker', $4, '[]', $5)`,
       [email, await hashPassword(req.body.password), worker.name, caps.worker, worker.id],
     );
+    await writeAudit({
+      actorId: req.user.id, action: 'worker.login.create', entityType: 'worker', entityId: worker.id,
+      after: { email },
+    });
     res.status(201).json(await project(worker, req.user));
   });
 
@@ -1702,6 +1870,10 @@ export function registerRoutes(app) {
     if (req.body.password !== undefined) {
       await query('DELETE FROM sessions WHERE user_id = $1', [account.id]);
     }
+    await writeAudit({
+      actorId: req.user.id, action: 'worker.login.update', entityType: 'worker', entityId: worker.id,
+      after: { email, passwordChanged: req.body.password !== undefined },
+    });
     res.json(await project(worker, req.user));
   });
 
@@ -1712,6 +1884,9 @@ export function registerRoutes(app) {
     const found = await query('SELECT id FROM users WHERE worker_id = $1', [worker.id]);
     if (!found.rowCount) throw new HttpError(404, 'This worker does not have a login.');
     await query('DELETE FROM users WHERE id = $1', [found.rows[0].id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'worker.login.delete', entityType: 'worker', entityId: worker.id,
+    });
     res.json(await project(worker, req.user));
   });
 
@@ -1731,6 +1906,7 @@ export function registerRoutes(app) {
       if (!state.open) continue;
       if (notStarted && worker.hireType) continue;
       if (typeFilter && worker.hireType !== typeFilter) continue;
+      const probationEnd = worker.contract?.probationEnd || '';
       rows.push({
         id: worker.id,
         name: worker.name,
@@ -1740,11 +1916,21 @@ export function registerRoutes(app) {
         nextStep: state.nextKey ? stepLabel(state.nextKey) : 'Choose a hire type',
         done: state.done,
         total: state.total,
+        probationEnd,
+        offerAcceptedAt: worker.offerAcceptedAt || null,
+        contractAcceptedAt: worker.contractAcceptedAt || null,
       });
     }
-    rows.sort((a, b) => Number(Boolean(a.hireType)) - Number(Boolean(b.hireType)) || a.name.localeCompare(b.name));
+    const probation = String(req.query.probation || '');
+    const today = dubaiDate();
+    const filtered = probation === 'open'
+      ? rows.filter((row) => row.probationEnd && row.probationEnd >= today)
+      : probation === 'ended'
+        ? rows.filter((row) => row.probationEnd && row.probationEnd < today)
+        : rows;
+    filtered.sort((a, b) => Number(Boolean(a.hireType)) - Number(Boolean(b.hireType)) || a.name.localeCompare(b.name));
     res.json({
-      workers: rows,
+      workers: filtered,
       types: Object.entries(hireTypes).map(([key, value]) => ({ key, label: value.label })),
     });
   });
@@ -1831,6 +2017,10 @@ export function registerRoutes(app) {
     } finally {
       client.release();
     }
+    await writeAudit({
+      actorId: req.user.id, action: 'onboarding.step', entityType: 'worker', entityId: worker.id,
+      after: { step: key, done, note },
+    });
     res.json(checklistPayload(await findWorker(req.user, worker.id), req.user));
   });
 
@@ -1945,6 +2135,10 @@ export function registerRoutes(app) {
     await query(`UPDATE candidates SET worker_id = NULL, status = 'screening' WHERE worker_id = $1 AND status = 'placed'`, [worker.id]);
     await query('DELETE FROM users WHERE worker_id = $1', [worker.id]);
     await query('DELETE FROM workers WHERE id = $1', [worker.id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'worker.delete', entityType: 'worker', entityId: worker.id,
+      before: { name: worker.name },
+    });
     res.json({ ok: true });
   });
 
@@ -2146,7 +2340,12 @@ export function registerRoutes(app) {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
       [fields.title, fields.trade, fields.location, fields.description, fields.employmentType, fields.salary, fields.openings, fields.status],
     );
-    res.status(201).json(await saveVacancyResponse(created.rows[0]));
+    const vacancy = await saveVacancyResponse(created.rows[0]);
+    await writeAudit({
+      actorId: req.user.id, action: 'vacancy.create', entityType: 'vacancy', entityId: vacancy.id,
+      after: vacancy,
+    });
+    res.status(201).json(vacancy);
   });
 
   app.patch('/api/vacancies/:id', async (req, res) => {
@@ -2160,7 +2359,12 @@ export function registerRoutes(app) {
        WHERE id = $1 RETURNING *`,
       [req.params.id, fields.title, fields.trade, fields.location, fields.description, fields.employmentType, fields.salary, fields.openings, fields.status],
     );
-    res.json(await saveVacancyResponse(result.rows[0]));
+    const vacancy = await saveVacancyResponse(result.rows[0]);
+    await writeAudit({
+      actorId: req.user.id, action: 'vacancy.update', entityType: 'vacancy', entityId: vacancy.id,
+      after: vacancy,
+    });
+    res.json(vacancy);
   });
 
   app.delete('/api/vacancies/:id', async (req, res) => {
@@ -2174,6 +2378,10 @@ export function registerRoutes(app) {
     }
     await query('UPDATE candidates SET vacancy_id = NULL WHERE vacancy_id = $1', [req.params.id]);
     await query('DELETE FROM vacancies WHERE id = $1', [req.params.id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'vacancy.delete', entityType: 'vacancy', entityId: req.params.id,
+      before: publicVacancy(current.rows[0]),
+    });
     res.json({ ok: true });
   });
 
@@ -2195,6 +2403,68 @@ export function registerRoutes(app) {
     requireCandidateWrite(req.user);
     const result = await pullWebsiteCandidates();
     res.json(result);
+  });
+
+  function publicClientRequest(row) {
+    return {
+      id: row.id,
+      reference: row.reference,
+      company: row.company || '',
+      contactName: row.contact_name || '',
+      contactEmail: row.contact_email || '',
+      contactPhone: row.contact_phone || '',
+      division: row.division || '',
+      source: row.source || '',
+      status: row.status || 'new',
+      headcount: Number(row.headcount || 0),
+      category: row.category || '',
+      location: row.location || '',
+      duration: row.duration || '',
+      message: row.message || '',
+      clientId: row.client_id || null,
+      jobOrderId: row.job_order_id || null,
+      wpId: row.wp_id || null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  app.get('/api/client-requests', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You cannot open client requests.');
+    const status = String(req.query.status || '');
+    const result = await query(
+      `SELECT * FROM client_requests
+       ${status ? 'WHERE status = $1' : ''}
+       ORDER BY created_at DESC, id DESC`,
+      status ? [status] : [],
+    );
+    res.json({ requests: result.rows.map(publicClientRequest) });
+  });
+
+  app.post('/api/client-requests/sync', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && !req.user.caps.candidateWrite) {
+      throw new HttpError(403, 'You cannot sync client requests.');
+    }
+    const result = await pullWebsiteClientRequests();
+    res.json(result);
+  });
+
+  app.patch('/api/client-requests/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite) throw new HttpError(403, 'You cannot update client requests.');
+    const found = await query(`SELECT * FROM client_requests WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That client request was not found.');
+    const status = String(req.body.status || found.rows[0].status);
+    const clientId = req.body.clientId === '' || req.body.clientId == null
+      ? found.rows[0].client_id
+      : Number(req.body.clientId) || null;
+    const saved = await query(
+      `UPDATE client_requests SET status=$2, client_id=$3, updated_at=now() WHERE id=$1 RETURNING *`,
+      [req.params.id, status, clientId],
+    );
+    res.json(publicClientRequest(saved.rows[0]));
   });
 
   app.get('/api/candidates', async (req, res) => {
@@ -2232,16 +2502,20 @@ export function registerRoutes(app) {
     let status = row.status;
     if (req.body.status !== undefined) {
       status = String(req.body.status);
-      if (!['new', 'screening', 'hold', 'rejected'].includes(status)) throw new HttpError(400, 'Choose a candidate status.');
+      if (!CANDIDATE_STAGES.includes(status) || status === 'placed') {
+        throw new HttpError(400, 'Choose a candidate status.');
+      }
       if (row.status === 'placed') throw new HttpError(409, 'This candidate is already a worker.');
     }
     const name = req.body.name !== undefined ? String(req.body.name).trim() : row.name;
     if (!name) throw new HttpError(400, 'Enter the applicant’s name.');
     const email = req.body.email !== undefined ? emailOf(req.body.email) : row.email;
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address.');
+    const stageChanged = status !== row.status;
     await query(
       `UPDATE candidates
-       SET name = $2, email = $3, phone = $4, nationality = $5, trade = $6, visa_note = $7, status = $8
+       SET name = $2, email = $3, phone = $4, nationality = $5, trade = $6, visa_note = $7, status = $8,
+           stage_at = CASE WHEN $9::boolean THEN now() ELSE stage_at END
        WHERE id = $1`,
       [
         row.id,
@@ -2252,6 +2526,7 @@ export function registerRoutes(app) {
         req.body.trade !== undefined ? String(req.body.trade).trim() : row.trade,
         req.body.visaNote !== undefined ? String(req.body.visaNote).trim() : row.visa_note,
         status,
+        stageChanged,
       ],
     );
     const result = await query(`${candidateSql} WHERE c.id = $1`, [row.id]);
@@ -2259,6 +2534,11 @@ export function registerRoutes(app) {
     if (updated.wp_id && req.body.status !== undefined) {
       try { await pushCandidateStatus(updated); } catch (error) { /* website optional */ }
     }
+    await writeAudit({
+      actorId: req.user.id, action: 'candidate.update', entityType: 'candidate', entityId: row.id,
+      before: { status: row.status, name: row.name },
+      after: publicCandidate(updated),
+    });
     res.json(publicCandidate(updated));
   });
 
@@ -2274,6 +2554,10 @@ export function registerRoutes(app) {
       if (file.startsWith(`${uploadDir}${path.sep}`) && fs.existsSync(file)) fs.unlinkSync(file);
     }
     await query('DELETE FROM candidates WHERE id = $1', [req.params.id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'candidate.delete', entityType: 'candidate', entityId: req.params.id,
+      before: { name: current.rows[0].name, status: current.rows[0].status },
+    });
     res.json({ ok: true });
   });
 
@@ -2314,11 +2598,129 @@ export function registerRoutes(app) {
     } finally {
       client.release();
     }
+    const hireType = String(req.body.hireType || '').trim();
+    if (hireType && hireTypes[hireType]) {
+      await query('UPDATE workers SET hire_type = $2 WHERE id = $1', [workerId, hireType]);
+      await query(
+        `INSERT INTO onboarding_steps (worker_id, step_key)
+         SELECT $1, step_key FROM unnest($2::text[]) AS step_key
+         ON CONFLICT (worker_id, step_key) DO NOTHING`,
+        [workerId, hireTypes[hireType].steps],
+      );
+    }
     const placed = await query('SELECT * FROM candidates WHERE id = $1', [candidate.id]);
     if (placed.rows[0]?.wp_id) {
       try { await pushCandidateStatus(placed.rows[0]); } catch (error) { /* website optional */ }
     }
+    await writeAudit({
+      actorId: req.user.id, action: 'candidate.convert', entityType: 'candidate', entityId: candidate.id,
+      after: { workerId, relationship, hireType: hireType || null },
+    });
     res.status(201).json({ workerId });
+  });
+
+  app.post('/api/candidates/convert-bulk', async (req, res) => {
+    requireCandidateWrite(req.user);
+    const ids = Array.isArray(req.body.ids) ? req.body.ids.map(Number).filter(Boolean) : [];
+    if (!ids.length) throw new HttpError(400, 'Select at least one candidate.');
+    const relationship = req.body.relationship === 'own' ? 'own' : 'supplied';
+    const hireType = String(req.body.hireType || '').trim();
+    const created = [];
+    const skipped = [];
+    for (const id of ids) {
+      const found = await query(`${candidateSql} WHERE c.id = $1`, [id]);
+      if (!found.rowCount || found.rows[0].status === 'placed' || found.rows[0].worker_id) {
+        skipped.push(id);
+        continue;
+      }
+      const candidate = found.rows[0];
+      const blank = blankWorker({
+        name: candidate.name,
+        phone: candidate.phone,
+        nationality: candidate.nationality,
+        trade: candidate.trade,
+        relationship,
+      });
+      const inserted = await query(
+        `INSERT INTO workers (name, identity, immigration, contract, pay, candidate_id)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [candidate.name, blank.identity, blank.immigration, blank.contract, blank.pay, candidate.id],
+      );
+      const workerId = inserted.rows[0].id;
+      await query(`UPDATE candidates SET status = 'placed', worker_id = $2, stage_at = now() WHERE id = $1`, [candidate.id, workerId]);
+      if (hireType && hireTypes[hireType]) {
+        await query('UPDATE workers SET hire_type = $2 WHERE id = $1', [workerId, hireType]);
+        await query(
+          `INSERT INTO onboarding_steps (worker_id, step_key)
+           SELECT $1, step_key FROM unnest($2::text[]) AS step_key
+           ON CONFLICT (worker_id, step_key) DO NOTHING`,
+          [workerId, hireTypes[hireType].steps],
+        );
+      }
+      created.push({ candidateId: candidate.id, workerId });
+    }
+    await writeAudit({
+      actorId: req.user.id, action: 'candidate.convert_bulk', entityType: 'candidate', entityId: ids.join(','),
+      after: { created, skipped, relationship, hireType: hireType || null },
+    });
+    res.status(201).json({ created, skipped });
+  });
+
+  app.post('/api/candidates/:id/offer-pdf', async (req, res) => {
+    requireCandidateWrite(req.user);
+    const found = await query(`${candidateSql} WHERE c.id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That candidate was not found.');
+    const candidate = found.rows[0];
+    const lang = String(req.body.language || 'en').toLowerCase() === 'ar' ? 'ar' : 'en';
+    const settings = await getSettings();
+    const company = companyFromSettings(settings);
+    const title = lang === 'ar' ? 'Offer letter (AR)' : 'Offer letter';
+    const greeting = `Dear ${candidate.name}`;
+    const body = `${company.legalName || 'EGBE'} is pleased to offer you a role as ${candidate.trade || 'staff'}. Please respond within 7 days.`;
+    const PDFDocument = (await import('pdfkit')).default;
+    const doc = new PDFDocument({ margin: 50 });
+    const chunks = [];
+    doc.on('data', (c) => chunks.push(c));
+    const done = new Promise((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
+    doc.fontSize(16).text(title);
+    doc.moveDown();
+    doc.fontSize(11).text(company.legalName || 'EGBE');
+    if (company.address) doc.text(company.address);
+    doc.moveDown();
+    doc.text(greeting);
+    doc.moveDown();
+    doc.text(body);
+    if (lang === 'ar') {
+      doc.moveDown();
+      doc.text('(Arabic version requested — content above is the official offer text.)');
+    }
+    doc.moveDown();
+    doc.text(company.defaultSignatoryName || 'HR');
+    doc.end();
+    const pdf = await done;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="offer-${candidate.id}-${lang}.pdf"`);
+    res.send(pdf);
+  });
+
+  app.post('/api/me/offer-accept', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    await query('UPDATE workers SET offer_accepted_at = now() WHERE id = $1', [worker.id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'worker.offer_accept', entityType: 'worker', entityId: worker.id,
+      after: { offerAcceptedAt: new Date().toISOString() },
+    });
+    res.json({ ok: true, offerAcceptedAt: new Date().toISOString() });
+  });
+
+  app.post('/api/me/contract-accept', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    await query('UPDATE workers SET contract_accepted_at = now() WHERE id = $1', [worker.id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'worker.contract_accept', entityType: 'worker', entityId: worker.id,
+      after: { contractAcceptedAt: new Date().toISOString() },
+    });
+    res.json({ ok: true, contractAcceptedAt: new Date().toISOString() });
   });
 
   app.get('/api/me/home', async (req, res) => {
@@ -2392,6 +2794,9 @@ export function registerRoutes(app) {
         assignmentStatus: row.assignment_status || 'accepted',
       })),
       announcements: announcements.rows.map(publicAnnouncement),
+      offerAcceptedAt: worker.offerAcceptedAt || null,
+      contractAcceptedAt: worker.contractAcceptedAt || null,
+      probationEnd: worker.contract?.probationEnd || '',
     });
   });
 
@@ -3773,8 +4178,11 @@ export function registerRoutes(app) {
     const [worker] = await attachSteps([mapWorker(found.rows[0])]);
     const warnings = [];
     const ready = readinessOf(worker);
-    if (ready.status === 'blocked') {
-      warnings.push(...(ready.reasons.length ? ready.reasons : ['Worker has incomplete onboarding or documents.']));
+    if (ready.status === 'blocked' || !readyAllowed(worker)) {
+      throw new HttpError(
+        400,
+        `Cannot assign this worker until onboarding is ready: ${(ready.reasons.length ? ready.reasons : ['Incomplete checklist or documents']).join('; ')}`,
+      );
     }
     const skip = new Set(hireTypes[worker.hireType]?.skipExpiry || []);
     const imm = worker.immigration || {};
@@ -3801,11 +4209,17 @@ export function registerRoutes(app) {
       `SELECT start_time, end_time FROM roster_shifts WHERE worker_id = $1 AND work_date = $2`,
       [workerId, workDate],
     );
-    if (sameDay.rowCount) warnings.push('This worker already has a shift on that day.');
+    if (sameDay.rowCount) {
+      throw new HttpError(400, 'This worker is already booked on that day (double booking blocked).');
+    }
     const dayHours = sameDay.rows.reduce((sum, row) => sum + shiftHours(row.start_time, row.end_time), 0) + shiftHours(startTime, endTime);
-    if (dayHours > Number(settings.dayFlagHours || 10)) warnings.push('Day would exceed 10 hours.');
+    if (dayHours > Number(settings.dayFlagHours || 10)) {
+      throw new HttpError(400, `Day would exceed ${settings.dayFlagHours || 10} hours.`);
+    }
     const ot = Math.max(0, dayHours - Number(settings.standardDayHours || 8));
-    if (ot > Number(settings.otFlagHours || 2)) warnings.push('Day would exceed 2 overtime hours.');
+    if (ot > Number(settings.otFlagHours || 2)) {
+      throw new HttpError(400, `Day would exceed ${settings.otFlagHours || 2} overtime hours.`);
+    }
     if (String(worker.contract?.workModel || '').includes('part') && Number(worker.contract?.hoursWeek || 0) > 0) {
       const weekStart = mondayOf(workDate);
       const dates = weekDates(weekStart);
@@ -4025,6 +4439,11 @@ export function registerRoutes(app) {
       ...mapRosterShift({ ...row, worker_name: workerName }),
       warnings,
     }));
+    await writeAudit({
+      actorId: req.user.id, action: 'roster.create', entityType: 'roster_shift',
+      entityId: createdRows.map((row) => row.id).join(','),
+      after: { siteId, dates, workerId, startTime, endTime, count: createdRows.length },
+    });
     res.status(201).json(mapped.length === 1 ? mapped[0] : { shifts: mapped, warnings, count: mapped.length });
   });
 
@@ -4097,6 +4516,14 @@ export function registerRoutes(app) {
     } else if (!workerId || assignmentStatus !== 'accepted') {
       await removeLedgerRef('worker', workerId || row.worker_id || 0, 'shift_pay', 'roster_shift', row.id).catch(() => {});
     }
+    await writeAudit({
+      actorId: req.user.id, action: 'roster.update', entityType: 'roster_shift', entityId: row.id,
+      before: { workerId: row.worker_id, workDate: row.work_date, assignmentStatus: row.assignment_status },
+      after: {
+        workerId, workDate, assignmentStatus,
+        startTime, endTime,
+      },
+    });
     res.json({
       ...mapRosterShift({ ...updated.rows[0], worker_name: check.worker?.name || '' }),
       warnings: check.warnings || [],
@@ -4149,6 +4576,10 @@ export function registerRoutes(app) {
       await removeLedgerRef('worker', found.rows[0].worker_id, 'shift_payment', 'roster_shift_pay', found.rows[0].id);
     }
     await query('DELETE FROM roster_shifts WHERE id = $1', [req.params.id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'roster.delete', entityType: 'roster_shift', entityId: found.rows[0].id,
+      before: { workerId: found.rows[0].worker_id, workDate: found.rows[0].work_date },
+    });
     res.json({ ok: true });
   });
 
@@ -4652,6 +5083,12 @@ export function registerRoutes(app) {
     if (!found.rowCount) throw new HttpError(404, 'That timesheet was not found.');
     const row = found.rows[0];
     if (row.status !== 'approved') throw new HttpError(400, 'Approve the line before locking it.');
+    if (row.contract_id) {
+      const contract = await query(`SELECT timesheet_approval FROM contracts WHERE id = $1`, [row.contract_id]);
+      if (contract.rowCount && contract.rows[0].timesheet_approval && !row.client_approved) {
+        throw new HttpError(400, 'Client must approve this timesheet before it can be locked.');
+      }
+    }
     await query(`UPDATE timesheet_lines SET status = 'locked' WHERE id = $1`, [row.id]);
     await writeAudit({
       actorId: req.user.id, action: 'timesheet.lock', entityType: 'timesheet_line', entityId: row.id, after: { status: 'locked' },
@@ -4902,6 +5339,13 @@ export function registerRoutes(app) {
     const worker = await ownWorker(req.user);
     await autoCloseStaleSignIns(worker.id);
     if (!worker.privacyAcceptedAt) throw new HttpError(400, 'Accept the privacy notice before clocking.');
+    const deploy = readinessOf(worker);
+    if (deploy.status === 'blocked' || !readyAllowed(worker)) {
+      throw new HttpError(
+        400,
+        `You cannot clock until you are ready to deploy: ${(deploy.reasons.length ? deploy.reasons : ['Incomplete onboarding']).slice(0, 3).join('; ')}`,
+      );
+    }
     const siteId = Number(req.body.siteId);
     const kind = req.body.kind === 'out' ? 'out' : 'in';
     const rawSource = String(req.body.source || 'phone');
@@ -5364,9 +5808,21 @@ export function registerRoutes(app) {
     const workerIds = Array.isArray(req.body.workerIds) ? req.body.workerIds.map(Number).filter(Boolean) : [];
     const kind = req.body.kind === 'out' ? 'out' : 'in';
     if (!siteId || !workerIds.length) throw new HttpError(400, 'Choose a site and at least one worker.');
+    const site = await loadSiteRow(siteId);
+    if (!site) throw new HttpError(404, 'That site was not found.');
+    if (isScoped(req.user) && !siteAllowed(site.name, req.user.sites)) {
+      throw new HttpError(403, 'That site is outside your assigned sites.');
+    }
     const workDate = dubaiDate();
     const created = [];
     for (const workerId of workerIds) {
+      const found = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
+      if (!found.rowCount) throw new HttpError(400, `Worker #${workerId} was not found.`);
+      const [worker] = await attachSteps([mapWorker(found.rows[0])]);
+      const deploy = readinessOf(worker);
+      if (deploy.status === 'blocked' || !readyAllowed(worker)) {
+        throw new HttpError(400, `${worker.name} is not ready to deploy and cannot be clocked.`);
+      }
       const punch = await query(
         `INSERT INTO punches (
            worker_id, site_id, punched_at, kind, source, face_result, exception, exception_reason, status, work_date
@@ -5423,12 +5879,14 @@ export function registerRoutes(app) {
       for (const doc of vault) {
         if (!doc.band || doc.band === '') continue;
         if (!['expired', '7', '30', '60', '90'].includes(String(doc.band))) continue;
-        await notifyOfficeCap('requestManage', {
+        const expiryPayload = {
           title: `Document ${doc.band === 'expired' ? 'expired' : `due in ${doc.band} days`}`,
           body: `${worker.name}: ${doc.label} ${doc.date || ''}`.trim(),
           link: `/hr/workers/${worker.id}`,
           kind: 'expiry',
-        });
+        };
+        await notifyOfficeCap('requestManage', expiryPayload);
+        await notifyOfficeCap('expiryDigest', expiryPayload);
         await notifyWorkerUsers(worker.id, {
           title: `Document reminder`,
           body: `${doc.label} ${doc.band === 'expired' ? 'has expired' : `is due within ${doc.band} days`}.`,
@@ -5597,6 +6055,115 @@ export function registerRoutes(app) {
     const removed = await query('DELETE FROM announcements WHERE id = $1', [req.params.id]);
     if (!removed.rowCount) throw new HttpError(404, 'That announcement was not found.');
     res.json({ ok: true });
+  });
+
+  app.get('/api/roster/no-shows', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.roster && !req.user.caps.attendance) {
+      throw new HttpError(403, 'You cannot open no-show reports.');
+    }
+    const day = String(req.query.day || dubaiDate()).slice(0, 10);
+    const siteId = req.query.site ? Number(req.query.site) : null;
+    const params = [day];
+    let siteClause = '';
+    if (siteId) {
+      params.push(siteId);
+      siteClause = ` AND r.site_id = $${params.length}`;
+    }
+    const result = await query(
+      `SELECT r.*, w.name AS worker_name, s.name AS site_name, c.legal_name AS client_name
+       FROM roster_shifts r
+       JOIN workers w ON w.id = r.worker_id
+       JOIN sites s ON s.id = r.site_id
+       JOIN clients c ON c.id = s.client_id
+       WHERE r.work_date = $1
+         AND r.worker_id IS NOT NULL
+         AND r.assignment_status = 'accepted'
+         ${siteClause}
+         AND NOT EXISTS (
+           SELECT 1 FROM punches p
+           WHERE p.worker_id = r.worker_id AND p.work_date = r.work_date AND p.kind = 'in'
+         )
+       ORDER BY r.start_time, w.name`,
+      params,
+    );
+    res.json({
+      day,
+      noShows: result.rows.map((row) => ({
+        shiftId: row.id,
+        workerId: row.worker_id,
+        workerName: row.worker_name,
+        siteName: row.site_name,
+        clientName: row.client_name,
+        startTime: row.start_time,
+        endTime: row.end_time,
+      })),
+    });
+  });
+
+  app.post('/api/contracts/renewal-reminders', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.contractWrite && !req.user.caps.clientWrite) {
+      throw new HttpError(403, 'You cannot send contract renewal reminders.');
+    }
+    const today = dubaiDate();
+    const horizon = isoDays(60);
+    const due = await query(
+      `SELECT c.*, cl.legal_name AS client_name
+       FROM contracts c JOIN clients cl ON cl.id = c.client_id
+       WHERE c.end_date <> '' AND c.end_date >= $1 AND c.end_date <= $2
+       ORDER BY c.end_date`,
+      [today, horizon],
+    );
+    let sent = 0;
+    for (const row of due.rows) {
+      await notifyOfficeCap('requestManage', {
+        title: 'Contract renewal due',
+        body: `${row.client_name}: contract ends ${row.end_date}`,
+        link: `/hr/contracts/${row.id}`,
+        kind: 'expiry',
+      });
+      sent += 1;
+    }
+    res.json({ sent, count: due.rowCount });
+  });
+
+  app.get('/api/finance/aged-debtors', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientRead && !req.user.caps.workerEditPay) {
+      throw new HttpError(403, 'You cannot open aged debtors.');
+    }
+    const today = dubaiDate();
+    const result = await query(
+      `SELECT i.*, c.legal_name AS client_name
+       FROM invoices i JOIN clients c ON c.id = i.client_id
+       WHERE i.status = 'final'
+       ORDER BY i.issued_at`,
+    );
+    const buckets = { d0_30: [], d31_60: [], d61_90: [], d90_plus: [] };
+    for (const row of result.rows) {
+      const total = money(row.total);
+      const paid = money(row.paid_total);
+      const balance = Math.max(0, total - paid);
+      if (balance <= 0.001) continue;
+      const issued = String(row.issued_at || '').slice(0, 10) || today;
+      const age = Math.max(0, Math.floor((new Date(`${today}T12:00:00`) - new Date(`${issued}T12:00:00`)) / 86400000));
+      const item = {
+        invoiceId: row.id,
+        number: row.number,
+        clientId: row.client_id,
+        clientName: row.client_name,
+        balance: moneyText(balance),
+        ageDays: age,
+        eInvoiceUuid: row.e_invoice_uuid || '',
+        eInvoiceStatus: row.e_invoice_status || '',
+      };
+      if (age <= 30) buckets.d0_30.push(item);
+      else if (age <= 60) buckets.d31_60.push(item);
+      else if (age <= 90) buckets.d61_90.push(item);
+      else buckets.d90_plus.push(item);
+    }
+    res.json({ buckets, asOf: today });
   });
 
   registerMoneyRoutes(app, {

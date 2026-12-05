@@ -1,6 +1,8 @@
+import { useT } from '../i18n';
 export function PageSkeleton({ title = true, rows = 4, cards = 0 }) {
+  const { t } = useT();
   return (
-    <section className="page" aria-busy="true" aria-label="Loading">
+    <section className="page" aria-busy="true" aria-label={t('Loading')}>
       {title ? (
         <div className="skeleton-block">
           <div className="skeleton skeleton-eyebrow" />

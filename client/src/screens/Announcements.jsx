@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { IconButton } from '../icons';
 
 export function Announcements() {
   const { user } = useAuth();
+  const { t } = useT();
   const [rows, setRows] = useState([]);
   const [draft, setDraft] = useState({ title: '', body: '', expiresAt: '' });
   const [error, setError] = useState('');
@@ -38,7 +40,7 @@ export function Announcements() {
   return (
     <section className="page">
       <p className="eyebrow">Communications</p>
-      <h1>Announcements</h1>
+      <h1>{t('announcements.title')}</h1>
       <p className="lede">Publish a notice to all workers. It appears on their home and Announcements page.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
@@ -56,7 +58,7 @@ export function Announcements() {
             <textarea required rows={4} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
           </label>
         </div>
-        <div className="actions"><button className="button" type="submit">Publish</button></div>
+        <div className="actions"><button className="button" type="submit">{t('Publish')}</button></div>
       </form>
 
       <div className="queue">

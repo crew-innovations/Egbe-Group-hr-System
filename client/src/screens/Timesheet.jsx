@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 export function Timesheet() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [row, setRow] = useState(null);
   const [error, setError] = useState('');
@@ -48,24 +50,24 @@ export function Timesheet() {
 
   return (
     <section className="page">
-      <p className="eyebrow"><Link to="/hr/timesheets">Timesheets</Link></p>
+      <p className="eyebrow"><Link to="/hr/timesheets">{t('Timesheets')}</Link></p>
       <h1>{row.workerName} · {row.workDate}</h1>
       <p className="lede">
         Status flow: <strong>draft</strong> → approve → <strong>approved</strong> → lock → <strong>locked</strong> (used by payroll & invoices).
       </p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       <div className="facts">
-        <article className="fact"><span>Site</span><strong>{row.clientName} / {row.siteName}</strong></article>
-        <article className="fact"><span>In</span><strong>{row.timeIn ? new Date(row.timeIn).toLocaleString() : '—'}</strong></article>
-        <article className="fact"><span>Out</span><strong>{row.timeOut ? new Date(row.timeOut).toLocaleString() : '—'}</strong></article>
-        <article className="fact"><span>Normal hours</span><strong>{row.normalHours}</strong></article>
-        <article className="fact"><span>OT hours</span><strong>{row.otHours}</strong></article>
-        <article className="fact"><span>Pay / bill</span><strong>{row.payRate || '—'} / {row.billRate || '—'}</strong></article>
-        <article className="fact"><span>Status</span><strong className="pill">{row.status}</strong></article>
+        <article className="fact"><span>{t('Site')}</span><strong>{row.clientName} / {row.siteName}</strong></article>
+        <article className="fact"><span>{t('In')}</span><strong>{row.timeIn ? new Date(row.timeIn).toLocaleString() : '—'}</strong></article>
+        <article className="fact"><span>{t('Out')}</span><strong>{row.timeOut ? new Date(row.timeOut).toLocaleString() : '—'}</strong></article>
+        <article className="fact"><span>{t('Normal hours')}</span><strong>{row.normalHours}</strong></article>
+        <article className="fact"><span>{t('OT hours')}</span><strong>{row.otHours}</strong></article>
+        <article className="fact"><span>{t('Pay / bill')}</span><strong>{row.payRate || '—'} / {row.billRate || '—'}</strong></article>
+        <article className="fact"><span>{t('Status')}</span><strong className="pill">{statusLabel(t, row.status)}</strong></article>
       </div>
       {row.warnings?.length ? (
         <section className="panel">
-          <h2>Warnings</h2>
+          <h2>{t('Warnings')}</h2>
           <ul className="plain">{row.warnings.map((item) => <li key={item}>{item}</li>)}</ul>
         </section>
       ) : null}
@@ -76,10 +78,10 @@ export function Timesheet() {
       ) : null}
       <div className="actions">
         {canApprove && row.status === 'draft' ? (
-          <button className="button" type="button" onClick={approve}>Set status → Approved</button>
+          <button className="button" type="button" onClick={approve}>{t('Set status → Approved')}</button>
         ) : null}
         {canLock && row.status === 'approved' ? (
-          <button className="button" type="button" onClick={lock}>Set status → Locked</button>
+          <button className="button" type="button" onClick={lock}>{t('Set status → Locked')}</button>
         ) : null}
         {row.status === 'locked' ? (
           <p className="hint">Locked — ready for payroll and client billing.</p>
@@ -88,7 +90,7 @@ export function Timesheet() {
           <p className="hint">Your login cannot change timesheet status.</p>
         ) : null}
         {canApprove && row.status === 'draft' && (!row.payRate || !row.billRate) ? (
-          <Link className="button button-quiet" to="/hr/contracts">Open contracts / rates</Link>
+          <Link className="button button-quiet" to="/hr/contracts">{t('Open contracts / rates')}</Link>
         ) : null}
       </div>
     </section>

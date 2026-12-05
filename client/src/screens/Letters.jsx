@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { ListTabs } from '../components/ListShell';
 import { IconButton } from '../icons';
 import { useToast } from '../toast';
@@ -29,6 +30,7 @@ function readFile(file) {
 
 export function Letters() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [rows, setRows] = useState([]);
   const [filter, setFilter] = useState('pending');
@@ -102,8 +104,8 @@ export function Letters() {
 
   return (
     <section className="page">
-      <p className="eyebrow">Workers</p>
-      <h1>Letters</h1>
+      <p className="eyebrow">{t('Workers')}</p>
+      <h1>{t('letters.title')}</h1>
       <p className="lede">Workers ask for a salary certificate, NOC, or experience letter. Upload the finished document, then mark it ready — the file is saved on the worker profile too.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
@@ -142,11 +144,11 @@ export function Letters() {
                 <p className="hint">
                   File: {row.fileName || 'Uploaded'}
                   {' · '}
-                  <a href={api.letterFileUrl(row.id, { download: true })}>Download</a>
+                  <a href={api.letterFileUrl(row.id, { download: true })}>{t('Download')}</a>
                   {' · '}
-                  <Link to={`/hr/letters/${row.id}`}>Open / preview</Link>
+                  <Link to={`/hr/letters/${row.id}`}>{t('Open / preview')}</Link>
                   {' · '}
-                  <Link to={`/hr/workers/${row.workerId}`}>Open worker profile</Link>
+                  <Link to={`/hr/workers/${row.workerId}`}>{t('Open worker profile')}</Link>
                 </p>
               ) : (
                 <p className="hint">No file uploaded yet.</p>
@@ -171,8 +173,8 @@ export function Letters() {
                   <label>Reason if refused
                     <input value={reasons[row.id] || ''} onChange={(event) => setReasons((current) => ({ ...current, [row.id]: event.target.value }))} />
                   </label>
-                  <button className="button" type="button" onClick={() => decide(row, 'approved')} disabled={!row.hasFile}>Mark ready</button>
-                  <button className="button button-quiet" type="button" onClick={() => decide(row, 'refused')}>Refuse</button>
+                  <button className="button" type="button" onClick={() => decide(row, 'approved')} disabled={!row.hasFile}>{t('Mark ready')}</button>
+                  <button className="button button-quiet" type="button" onClick={() => decide(row, 'refused')}>{t('Refuse')}</button>
                 </div>
               ) : null}
             </article>

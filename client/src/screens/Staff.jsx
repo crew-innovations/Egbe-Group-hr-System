@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { IconButton } from '../icons';
 
 export function Staff() {
   const { user } = useAuth();
+  const { t } = useT();
+  const canManage = Boolean(user?.caps?.staffManage);
   const [staff, setStaff] = useState([]);
   const [drafts, setDrafts] = useState({});
   const [edits, setEdits] = useState({});
@@ -13,15 +16,15 @@ export function Staff() {
   const [account, setAccount] = useState({ name: '', email: '', password: '', role: 'hr' });
 
   useEffect(() => {
-    if (!user.caps.staffManage) return;
+    if (!canManage) return;
     api.staff().then((data) => {
       setStaff(data.staff);
       setDrafts(Object.fromEntries(data.staff.map((person) => [person.id, (person.sites || []).join(', ')])));
       setEdits(Object.fromEntries(data.staff.map((person) => [person.id, { name: person.name, role: person.role }])));
     }).catch((err) => setError(err.message));
-  }, [user.caps.staffManage]);
+  }, [canManage]);
 
-  if (!user.caps.staffManage) return <p className="page">You do not have access to this screen.</p>;
+  if (!canManage) return <p className="page">{t('common.noAccess')}</p>;
 
   async function createAccount(event) {
     event.preventDefault();
@@ -47,24 +50,26 @@ export function Staff() {
 
   return (
     <section className="page">
-      <p className="eyebrow">Access</p>
-      <h1>Staff logins</h1>
+      <p className="eyebrow">{t('Access')}</p>
+      <h1>{t('staff.title')}</h1>
       <p className="lede">Only an administrator can create these. The person then signs in with that email and password.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
       <form className="grid" onSubmit={createAccount}>
-        <label>Name<input name="name" value={account.name} onChange={(event) => setAccount({ ...account, name: event.target.value })} /></label>
-        <label>Email<input name="email" type="email" required value={account.email} onChange={(event) => setAccount({ ...account, email: event.target.value })} /></label>
-        <label>Password<input name="password" type="password" value={account.password} onChange={(event) => setAccount({ ...account, password: event.target.value })} /></label>
+        <label>{t('Name')}<input name="name" value={account.name} onChange={(event) => setAccount({ ...account, name: event.target.value })} /></label>
+        <label>{t('Email')}<input name="email" type="email" required value={account.email} onChange={(event) => setAccount({ ...account, email: event.target.value })} /></label>
+        <label>{t('Password')}<input name="password" type="password" value={account.password} onChange={(event) => setAccount({ ...account, password: event.target.value })} /></label>
         <label>Role
           <select name="role" value={account.role} onChange={(event) => setAccount({ ...account, role: event.target.value })}>
-            <option value="hr">HR</option>
-            <option value="recruiter">Recruiter</option>
-            <option value="pro">PRO</option>
-            <option value="payroll">Payroll</option>
-            <option value="finance">Finance</option>
-            <option value="operations">Operations</option>
-            <option value="supervisor">Supervisor</option>
+            <option value="hr">{t('HR')}</option>
+            <option value="recruiter">{t('Recruiter')}</option>
+            <option value="pro">{t('PRO')}</option>
+            <option value="payroll">{t('Payroll')}</option>
+            <option value="finance">{t('Finance')}</option>
+            <option value="sales">{t('Sales')}</option>
+            <option value="operations">{t('Operations')}</option>
+            <option value="supervisor">{t('Supervisor')}</option>
+            <option value="auditor">{t('Auditor')}</option>
           </select>
         </label>
         <button className="button" type="submit">Create staff login</button>
@@ -89,9 +94,9 @@ export function Staff() {
         <h2>Client company login</h2>
         <div className="grid">
           <label>Client ID<input name="clientId" required placeholder="Numeric client id" /></label>
-          <label>Name<input name="clientName" required /></label>
-          <label>Email<input name="clientEmail" type="email" required /></label>
-          <label>Password<input name="clientPassword" type="password" required /></label>
+          <label>{t('Name')}<input name="clientName" required /></label>
+          <label>{t('Email')}<input name="clientEmail" type="email" required /></label>
+          <label>{t('Password')}<input name="clientPassword" type="password" required /></label>
         </div>
         <div className="actions"><button className="button" type="submit">Create client login</button></div>
       </form>
@@ -104,14 +109,16 @@ export function Staff() {
             </label>
             <label>Role
               <select value={edits[person.id]?.role || person.role} onChange={(event) => setEdits((current) => ({ ...current, [person.id]: { ...current[person.id], role: event.target.value } }))} disabled={person.role === 'administrator'}>
-                {person.role === 'administrator' ? <option value="administrator">Administrator</option> : null}
-                <option value="hr">HR</option>
-                <option value="recruiter">Recruiter</option>
-                <option value="pro">PRO</option>
-                <option value="payroll">Payroll</option>
-                <option value="finance">Finance</option>
-                <option value="operations">Operations</option>
-                <option value="supervisor">Supervisor</option>
+                {person.role === 'administrator' ? <option value="administrator">{t('Administrator')}</option> : null}
+                <option value="hr">{t('HR')}</option>
+                <option value="recruiter">{t('Recruiter')}</option>
+                <option value="pro">{t('PRO')}</option>
+                <option value="payroll">{t('Payroll')}</option>
+                <option value="finance">{t('Finance')}</option>
+                <option value="sales">{t('Sales')}</option>
+                <option value="operations">{t('Operations')}</option>
+                <option value="supervisor">{t('Supervisor')}</option>
+                <option value="auditor">{t('Auditor')}</option>
               </select>
             </label>
             <label>Sites
@@ -131,7 +138,7 @@ export function Staff() {
                 } catch (err) {
                   setError(err.message);
                 }
-              }}>Save</button>
+              }}>{t('Save')}</button>
               <IconButton name="trash" tone="danger" label={`Delete ${person.name}`} onClick={async () => {
                 if (!window.confirm(`Delete the login for ${person.name}?`)) return;
                 setError('');

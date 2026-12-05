@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { ListTabs } from '../components/ListShell';
 import { IconButton } from '../icons';
 import { useToast } from '../toast';
@@ -22,6 +23,7 @@ const filters = [
 
 export function Requests() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [rows, setRows] = useState([]);
   const [filter, setFilter] = useState('pending');
@@ -78,8 +80,8 @@ export function Requests() {
 
   return (
     <section className="page">
-      <p className="eyebrow">Workers</p>
-      <h1>Profile requests</h1>
+      <p className="eyebrow">{t('Workers')}</p>
+      <h1>{t('requests.title')}</h1>
       <p className="lede">A worker asks here to change their own phone, address, emergency contact, or skills. Nothing on the profile changes until you approve it. Refusing needs a reason the worker can read.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
@@ -106,7 +108,7 @@ export function Requests() {
                 <div>
                   <strong><Link to={`/hr/workers/${row.workerId}`}>{row.workerName}</Link></strong>
                   {' '}
-                  <span className={row.status === 'pending' ? 'pill pill-wait' : row.status === 'refused' ? 'pill pill-bad' : 'pill'}>{row.status}</span>
+                  <span className={row.status === 'pending' ? 'pill pill-wait' : row.status === 'refused' ? 'pill pill-bad' : 'pill'}>{statusLabel(t, row.status)}</span>
                 </div>
                 <IconButton name="trash" tone="danger" label={`Delete request from ${row.workerName}`} onClick={() => remove(row)} />
               </div>
@@ -121,8 +123,8 @@ export function Requests() {
                   <label>Reason if refused
                     <input value={reasons[row.id] || ''} onChange={(event) => setReasons((current) => ({ ...current, [row.id]: event.target.value }))} />
                   </label>
-                  <button className="button" type="button" onClick={() => decide(row, 'approved')}>Approve</button>
-                  <button className="button button-quiet" type="button" onClick={() => decide(row, 'refused')}>Refuse</button>
+                  <button className="button" type="button" onClick={() => decide(row, 'approved')}>{t('Approve')}</button>
+                  <button className="button button-quiet" type="button" onClick={() => decide(row, 'refused')}>{t('Refuse')}</button>
                 </div>
               ) : null}
             </article>

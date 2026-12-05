@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
 
@@ -20,6 +21,7 @@ const blank = {
 
 export function Contracts() {
   const { user } = useAuth();
+  const { t } = useT();
   const [params, setParams] = useSearchParams();
   const presetClient = params.get('clientId') || '';
   const tab = params.get('tab') || 'all';
@@ -105,10 +107,10 @@ export function Contracts() {
 
   return (
     <ListShell
-      eyebrow="Commercial"
-      title="Contracts"
+      eyebrow={t('nav.group.clients')}
+      title={t('contracts.title')}
       lede="Supply terms, headcount, and rate cards. Active contracts need a verified client."
-      primary={user.caps.contractWrite ? <button className="button" type="button" onClick={() => setParam('new', '1')}>Add contract</button> : null}
+      primary={user.caps.contractWrite ? <button className="button" type="button" onClick={() => setParam('new', '1')}>{t('Add contract')}</button> : null}
       secondary={<button className="button button-quiet" type="button" onClick={() => {
         const lines = [['Reference', 'Client', 'Type', 'Status', 'Headcount', 'Start', 'End'], ...visible.map((r) => [
           r.reference || '', r.clientName || '', r.type, r.status, r.headcount || '', r.startDate || '', r.endDate || '',
@@ -118,30 +120,30 @@ export function Contracts() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url; a.download = 'egbe-contracts.csv'; a.click(); URL.revokeObjectURL(url);
-      }}>Export</button>}
+      }}>{t('Export')}</button>}
       stats={[
-        { key: 'all', label: 'All contracts', value: counts.all, tone: 'green', icon: '📄' },
-        { key: 'active', label: 'Active', value: counts.active, to: `/hr/contracts?tab=active${presetClient ? `&clientId=${presetClient}` : ''}`, tone: 'gold', icon: 'A' },
-        { key: 'draft', label: 'Draft', value: counts.draft, to: `/hr/contracts?tab=draft${presetClient ? `&clientId=${presetClient}` : ''}`, tone: 'green', icon: 'D' },
-        { key: 'expired', label: 'Expired', value: counts.expired, to: `/hr/contracts?tab=expired${presetClient ? `&clientId=${presetClient}` : ''}`, tone: 'green', icon: 'E' },
+        { key: 'all', label: t('All contracts'), value: counts.all, tone: 'green', icon: '📄' },
+        { key: 'active', label: t('Active'), value: counts.active, to: `/hr/contracts?tab=active${presetClient ? `&clientId=${presetClient}` : ''}`, tone: 'gold', icon: 'A' },
+        { key: 'draft', label: t('Draft'), value: counts.draft, to: `/hr/contracts?tab=draft${presetClient ? `&clientId=${presetClient}` : ''}`, tone: 'green', icon: 'D' },
+        { key: 'expired', label: t('Expired'), value: counts.expired, to: `/hr/contracts?tab=expired${presetClient ? `&clientId=${presetClient}` : ''}`, tone: 'green', icon: 'E' },
       ]}
       tabs={[
-        { value: 'all', label: 'All', count: counts.all },
-        { value: 'active', label: 'Active', count: counts.active },
-        { value: 'draft', label: 'Draft', count: counts.draft },
-        { value: 'expired', label: 'Expired', count: counts.expired },
-        { value: 'terminated', label: 'Terminated', count: counts.terminated },
+        { value: 'all', label: t('All'), count: counts.all },
+        { value: 'active', label: t('Active'), count: counts.active },
+        { value: 'draft', label: t('Draft'), count: counts.draft },
+        { value: 'expired', label: t('Expired'), count: counts.expired },
+        { value: 'terminated', label: t('Terminated'), count: counts.terminated },
       ]}
       tab={tab}
       onTab={(value) => setParam('tab', value === 'all' ? '' : value)}
       toolbar={(
         <>
-          <label>Search
+          <label>{t('Search')}
             <input value={search} placeholder="Reference, client, type" onChange={(e) => setParam('search', e.target.value)} />
           </label>
           <label>Client
             <select value={presetClient} onChange={(e) => setParam('clientId', e.target.value)}>
-              <option value="">All clients</option>
+              <option value="">{t('All clients')}</option>
               {clients.map((client) => <option key={client.id} value={client.id}>{client.legalName}</option>)}
             </select>
           </label>
@@ -154,8 +156,8 @@ export function Contracts() {
       {creating && user.caps.contractWrite ? (
         <form className="section-card" style={{ marginTop: '1rem' }} onSubmit={create}>
           <div className="section-card-head">
-            <h3>Add contract</h3>
-            <button className="button button-quiet" type="button" onClick={() => setParam('new', '')}>Cancel</button>
+            <h3>{t('Add contract')}</h3>
+            <button className="button button-quiet" type="button" onClick={() => setParam('new', '')}>{t('Cancel')}</button>
           </div>
           <div className="grid">
             <label>Client
@@ -171,26 +173,26 @@ export function Contracts() {
             </label>
             <label>Type
               <select value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })}>
-                {types.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
+                {types.map((type) => <option key={type.value} value={type.value}>{t(type.label)}</option>)}
               </select>
             </label>
             <label>Status
               <select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })}>
-                <option value="draft">Draft</option>
-                <option value="active">Active</option>
-                <option value="expired">Expired</option>
-                <option value="terminated">Terminated</option>
+                <option value="draft">{t('Draft')}</option>
+                <option value="active">{t('Active')}</option>
+                <option value="expired">{t('Expired')}</option>
+                <option value="terminated">{t('Terminated')}</option>
               </select>
             </label>
-            <label>Start<input type="date" value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value })} /></label>
+            <label>{t('Start')}<input type="date" value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value })} /></label>
             <label>Duration (days)<input type="number" min="0" value={draft.durationDays} onChange={(e) => setDraft({ ...draft, durationDays: e.target.value })} /></label>
-            <label>End<input type="date" value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
-            <label>Headcount<input type="number" min="0" value={draft.headcount} onChange={(e) => setDraft({ ...draft, headcount: e.target.value })} /></label>
-            <label>Monthly value<input value={draft.monthlyValue} onChange={(e) => setDraft({ ...draft, monthlyValue: e.target.value })} /></label>
-            <label>Work location note<input value={draft.workLocationNote} onChange={(e) => setDraft({ ...draft, workLocationNote: e.target.value })} /></label>
+            <label>{t('End')}<input type="date" value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
+            <label>{t('Headcount')}<input type="number" min="0" value={draft.headcount} onChange={(e) => setDraft({ ...draft, headcount: e.target.value })} /></label>
+            <label>{t('Monthly value')}<input value={draft.monthlyValue} onChange={(e) => setDraft({ ...draft, monthlyValue: e.target.value })} /></label>
+            <label>{t('Work location note')}<input value={draft.workLocationNote} onChange={(e) => setDraft({ ...draft, workLocationNote: e.target.value })} /></label>
             <label className="check"><input type="checkbox" checked={draft.timesheetApproval} onChange={(e) => setDraft({ ...draft, timesheetApproval: e.target.checked })} /> Client must approve timesheets</label>
           </div>
-          <div className="form-actions"><button className="button" type="submit">Save contract</button></div>
+          <div className="form-actions"><button className="button" type="submit">{t('Save contract')}</button></div>
         </form>
       ) : null}
 
@@ -199,12 +201,12 @@ export function Contracts() {
           <table>
             <thead>
               <tr>
-                <th>Reference</th>
-                <th>Client</th>
-                <th>Type</th>
-                <th>Status</th>
-                <th>Headcount</th>
-                <th>Dates</th>
+                <th>{t('Reference')}</th>
+                <th>{t('Client')}</th>
+                <th>{t('Type')}</th>
+                <th>{t('Status')}</th>
+                <th>{t('Headcount')}</th>
+                <th>{t('Dates')}</th>
                 {user.caps.contractWrite ? <th></th> : null}
               </tr>
             </thead>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
 
@@ -18,6 +19,7 @@ function complianceLabel(status) {
 
 export function Clients() {
   const { user } = useAuth();
+  const { t } = useT();
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') || 'all';
   const search = params.get('search') || '';
@@ -84,10 +86,10 @@ export function Clients() {
 
   return (
     <ListShell
-      eyebrow="Commercial"
-      title="Clients"
+      eyebrow={t('nav.group.clients')}
+      title={t('clients.title')}
       lede="Companies you supply — KYC, compliance, and account status."
-      primary={user.caps.clientWrite ? <button className="button" type="button" onClick={() => setParam('new', '1')}>Add client</button> : null}
+      primary={user.caps.clientWrite ? <button className="button" type="button" onClick={() => setParam('new', '1')}>{t('Add client')}</button> : null}
       secondary={<button className="button button-quiet" type="button" onClick={() => {
         const lines = [['Legal name', 'Status', 'Compliance', 'Sector', 'Contact', 'Manager'], ...visible.map((r) => [
           r.legalName, r.status, r.complianceStatus, r.sector || '', r.contactPerson || '', r.accountManager || '',
@@ -97,27 +99,27 @@ export function Clients() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url; a.download = 'egbe-clients.csv'; a.click(); URL.revokeObjectURL(url);
-      }}>Export</button>}
+      }}>{t('Export')}</button>}
       stats={[
-        { key: 'all', label: 'All clients', value: counts.all, tone: 'green', icon: 'C' },
-        { key: 'active', label: 'Active', value: counts.active, to: '/hr/clients?tab=active', tone: 'gold', icon: 'A' },
-        { key: 'verified', label: 'KYC verified', value: counts.verified, to: '/hr/clients?tab=verified', tone: 'green', icon: '✓' },
-        { key: 'pending', label: 'Docs pending', value: counts.pending, to: '/hr/clients?tab=pending', tone: 'green', icon: '!' },
+        { key: 'all', label: t('All clients'), value: counts.all, tone: 'green', icon: 'C' },
+        { key: 'active', label: t('Active'), value: counts.active, to: '/hr/clients?tab=active', tone: 'gold', icon: 'A' },
+        { key: 'verified', label: t('KYC verified'), value: counts.verified, to: '/hr/clients?tab=verified', tone: 'green', icon: '✓' },
+        { key: 'pending', label: t('Docs pending'), value: counts.pending, to: '/hr/clients?tab=pending', tone: 'green', icon: '!' },
       ]}
       tabs={[
-        { value: 'all', label: 'All', count: counts.all },
-        { value: 'active', label: 'Active', count: counts.active },
-        { value: 'prospect', label: 'Prospect', count: counts.prospect },
-        { value: 'on_hold', label: 'On hold', count: counts.on_hold },
-        { value: 'credit_stop', label: 'Credit stop', count: counts.credit_stop },
-        { value: 'verified', label: 'Verified', count: counts.verified },
-        { value: 'pending', label: 'Pending KYC', count: counts.pending },
+        { value: 'all', label: t('All'), count: counts.all },
+        { value: 'active', label: t('Active'), count: counts.active },
+        { value: 'prospect', label: t('Prospect'), count: counts.prospect },
+        { value: 'on_hold', label: t('On hold'), count: counts.on_hold },
+        { value: 'credit_stop', label: t('Credit stop'), count: counts.credit_stop },
+        { value: 'verified', label: t('Verified'), count: counts.verified },
+        { value: 'pending', label: t('Pending KYC'), count: counts.pending },
       ]}
       tab={tab}
       onTab={(value) => setParam('tab', value === 'all' ? '' : value)}
       toolbar={(
-        <label>Search
-          <input value={search} placeholder="Name, sector, contact" onChange={(e) => setParam('search', e.target.value)} />
+        <label>{t('Search')}
+          <input value={search} placeholder={t('Name, sector, contact')} onChange={(e) => setParam('search', e.target.value)} />
         </label>
       )}
     >
@@ -127,37 +129,37 @@ export function Clients() {
       {creating && user.caps.clientWrite ? (
         <form className="section-card" style={{ marginTop: '1rem' }} onSubmit={create}>
           <div className="section-card-head">
-            <h3>Add client</h3>
-            <button className="button button-quiet" type="button" onClick={() => setParam('new', '')}>Cancel</button>
+            <h3>{t('Add client')}</h3>
+            <button className="button button-quiet" type="button" onClick={() => setParam('new', '')}>{t('Cancel')}</button>
           </div>
           <div className="grid">
-            <label>Legal name<input required value={draft.legalName} onChange={(e) => setDraft({ ...draft, legalName: e.target.value })} /></label>
+            <label>{t('Legal name')}<input required value={draft.legalName} onChange={(e) => setDraft({ ...draft, legalName: e.target.value })} /></label>
             <label>Commercial status
               <select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })}>
-                <option value="prospect">Prospect</option>
-                <option value="active">Active</option>
-                <option value="on_hold">On hold</option>
-                <option value="credit_stop">Credit stop</option>
+                <option value="prospect">{t('Prospect')}</option>
+                <option value="active">{t('Active')}</option>
+                <option value="on_hold">{t('On hold')}</option>
+                <option value="credit_stop">{t('Credit stop')}</option>
               </select>
             </label>
-            <label>Owner / signatory<input value={draft.ownerName} onChange={(e) => setDraft({ ...draft, ownerName: e.target.value })} /></label>
-            <label>Owner ID / passport<input value={draft.ownerIdRef} onChange={(e) => setDraft({ ...draft, ownerIdRef: e.target.value })} /></label>
-            <label>Contact person<input value={draft.contactPerson} onChange={(e) => setDraft({ ...draft, contactPerson: e.target.value })} /></label>
-            <label>Contact phone<input value={draft.contactPhone} onChange={(e) => setDraft({ ...draft, contactPhone: e.target.value })} /></label>
-            <label>Trade licence<input value={draft.tradeLicence} onChange={(e) => setDraft({ ...draft, tradeLicence: e.target.value })} /></label>
-            <label>Licence expiry<input type="date" value={draft.tradeLicenceExpiry} onChange={(e) => setDraft({ ...draft, tradeLicenceExpiry: e.target.value })} /></label>
-            <label>TRN<input value={draft.trn} onChange={(e) => setDraft({ ...draft, trn: e.target.value })} /></label>
-            <label>Sector<input value={draft.sector} onChange={(e) => setDraft({ ...draft, sector: e.target.value })} /></label>
-            <label>Registered address<input value={draft.registeredAddress} onChange={(e) => setDraft({ ...draft, registeredAddress: e.target.value })} /></label>
-            <label>Billing address<input value={draft.billingAddress} onChange={(e) => setDraft({ ...draft, billingAddress: e.target.value })} placeholder="Defaults to registered" /></label>
-            <label>Account manager<input value={draft.accountManager} onChange={(e) => setDraft({ ...draft, accountManager: e.target.value })} /></label>
-            <label>Payment terms<input value={draft.paymentTerms} onChange={(e) => setDraft({ ...draft, paymentTerms: e.target.value })} /></label>
-            <label>Credit limit<input value={draft.creditLimit} onChange={(e) => setDraft({ ...draft, creditLimit: e.target.value })} /></label>
-            <label>Invoice email<input type="email" value={draft.invoiceEmail} onChange={(e) => setDraft({ ...draft, invoiceEmail: e.target.value })} /></label>
+            <label>{t('Owner / signatory')}<input value={draft.ownerName} onChange={(e) => setDraft({ ...draft, ownerName: e.target.value })} /></label>
+            <label>{t('Owner ID / passport')}<input value={draft.ownerIdRef} onChange={(e) => setDraft({ ...draft, ownerIdRef: e.target.value })} /></label>
+            <label>{t('Contact person')}<input value={draft.contactPerson} onChange={(e) => setDraft({ ...draft, contactPerson: e.target.value })} /></label>
+            <label>{t('Contact phone')}<input value={draft.contactPhone} onChange={(e) => setDraft({ ...draft, contactPhone: e.target.value })} /></label>
+            <label>{t('Trade licence')}<input value={draft.tradeLicence} onChange={(e) => setDraft({ ...draft, tradeLicence: e.target.value })} /></label>
+            <label>{t('Licence expiry')}<input type="date" value={draft.tradeLicenceExpiry} onChange={(e) => setDraft({ ...draft, tradeLicenceExpiry: e.target.value })} /></label>
+            <label>{t('TRN')}<input value={draft.trn} onChange={(e) => setDraft({ ...draft, trn: e.target.value })} /></label>
+            <label>{t('Sector')}<input value={draft.sector} onChange={(e) => setDraft({ ...draft, sector: e.target.value })} /></label>
+            <label>{t('Registered address')}<input value={draft.registeredAddress} onChange={(e) => setDraft({ ...draft, registeredAddress: e.target.value })} /></label>
+            <label>{t('Billing address')}<input value={draft.billingAddress} onChange={(e) => setDraft({ ...draft, billingAddress: e.target.value })} placeholder={t('Defaults to registered')} /></label>
+            <label>{t('Account manager')}<input value={draft.accountManager} onChange={(e) => setDraft({ ...draft, accountManager: e.target.value })} /></label>
+            <label>{t('Payment terms')}<input value={draft.paymentTerms} onChange={(e) => setDraft({ ...draft, paymentTerms: e.target.value })} /></label>
+            <label>{t('Credit limit')}<input value={draft.creditLimit} onChange={(e) => setDraft({ ...draft, creditLimit: e.target.value })} /></label>
+            <label>{t('Invoice email')}<input type="email" value={draft.invoiceEmail} onChange={(e) => setDraft({ ...draft, invoiceEmail: e.target.value })} /></label>
             <label className="check"><input type="checkbox" checked={draft.poRequired} onChange={(e) => setDraft({ ...draft, poRequired: e.target.checked })} /> PO required</label>
             <label className="check"><input type="checkbox" checked={draft.internal} onChange={(e) => setDraft({ ...draft, internal: e.target.checked })} /> Internal EGBE client</label>
           </div>
-          <div className="form-actions"><button className="button" type="submit">Save client</button></div>
+          <div className="form-actions"><button className="button" type="submit">{t('Save client')}</button></div>
         </form>
       ) : null}
 
@@ -166,12 +168,12 @@ export function Clients() {
           <table>
             <thead>
               <tr>
-                <th>Client</th>
-                <th>Status</th>
-                <th>Compliance</th>
-                <th>Sector</th>
-                <th>Contact</th>
-                <th>Manager</th>
+                <th>{t('Client')}</th>
+                <th>{t('Status')}</th>
+                <th>{t('Compliance')}</th>
+                <th>{t('Sector')}</th>
+                <th>{t('Contact')}</th>
+                <th>{t('Manager')}</th>
                 {user.caps.clientWrite ? <th></th> : null}
               </tr>
             </thead>
@@ -180,7 +182,7 @@ export function Clients() {
                 <tr key={row.id}>
                   <td>
                     <Link to={`/hr/clients/${row.id}`}><strong>{row.legalName}</strong></Link>
-                    {row.internal ? <div className="hint">Internal</div> : null}
+                    {row.internal ? <div className="hint">{t('Internal')}</div> : null}
                   </td>
                   <td><span className="pill">{String(row.status || '').replace(/_/g, ' ')}</span></td>
                   <td>

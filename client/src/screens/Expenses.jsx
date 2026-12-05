@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 
 export function Expenses() {
   const { user } = useAuth();
+  const { t } = useT();
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
 
@@ -21,22 +23,22 @@ export function Expenses() {
 
   return (
     <section className="page">
-      <p className="eyebrow">Payroll</p>
+      <p className="eyebrow">{t('Payroll')}</p>
       <h1>Expense claims</h1>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       <div className="stack">
         {rows.map((row) => (
           <article className="panel" key={row.id}>
             <h2>{row.workerName} · {row.amount} AED</h2>
-            <p>{row.note || 'No note'} · <span className="pill">{row.status}</span></p>
+            <p>{row.note || 'No note'} · <span className="pill">{statusLabel(t, row.status)}</span></p>
             {row.status === 'requested' ? (
               <div className="actions">
-                <button className="button" type="button" onClick={async () => { await api.decideExpense(row.id, { status: 'paid' }); load(); }}>Pay</button>
+                <button className="button" type="button" onClick={async () => { await api.decideExpense(row.id, { status: 'paid' }); load(); }}>{t('Pay')}</button>
                 <button className="button button-quiet" type="button" onClick={async () => {
                   const reason = window.prompt('Reason') || '';
                   await api.decideExpense(row.id, { status: 'refused', reason });
                   load();
-                }}>Refuse</button>
+                }}>{t('Refuse')}</button>
               </div>
             ) : null}
           </article>

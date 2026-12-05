@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import {
@@ -49,6 +50,7 @@ function LiveClock({ shiftLabel }) {
 }
 
 export function MeHome() {
+  const { t } = useT();
   const [home, setHome] = useState(null);
   const [clock, setClock] = useState(null);
   const [hours, setHours] = useState(null);
@@ -122,38 +124,86 @@ export function MeHome() {
             <>
               <div className="signed-chip">
                 <span className="signed-dot" aria-hidden="true">✓</span>
-                <span>Signed in <strong>{formatClockTime(openIn.punchedAt)}</strong></span>
+                <span>{t('Signed in')}<strong>{formatClockTime(openIn.punchedAt)}</strong></span>
               </div>
               <button className="button button-signout" type="button" onClick={signOutPunch}>
                 <Icon name="signout" />
-                Sign out
+                {t('Sign out')}
               </button>
             </>
           ) : dayDone ? (
             <div className="signed-chip">
               <span className="signed-dot" aria-hidden="true">✓</span>
-              <span>Signed out · closed until tomorrow</span>
+              <span>{t('Signed out · closed until tomorrow')}</span>
             </div>
           ) : (
-            <Link className="button" to="/me/clock">Sign in</Link>
+            <Link className="button" to="/me/clock">{t('Sign in')}</Link>
           )}
         </div>
 
-        <p className="clock-today">Today: <strong>{present ? 'Present' : 'Not signed in'}</strong></p>
+        <p className="clock-today">{t('Today:')}<strong>{present ? t('Present') : t('Not signed in')}</strong></p>
         <div className="clock-pills">
-          <span className="clock-pill">GPS checked automatically</span>
-          <span className="clock-pill">{clock?.hasFacePhoto ? 'Face enrolled' : 'Face not enrolled'}</span>
-          <span className="clock-pill">One sign-in per day</span>
+          <span className="clock-pill">{t('GPS checked automatically')}</span>
+          <span className="clock-pill">{clock?.hasFacePhoto ? t('Face enrolled') : t('Face not enrolled')}</span>
+          <span className="clock-pill">{t('One sign-in per day')}</span>
         </div>
       </div>
 
       <div className="section-card me-card">
         <div className="section-card-head">
           <div>
-            <h3>This week’s shifts</h3>
+            <h3>{t('Offer & contract')}</h3>
+            <p className="hint">Confirm you accept your offer and employment contract (e-sign).</p>
+          </div>
+        </div>
+        <div className="actions">
+          {home.offerAcceptedAt ? (
+            <span className="pill">{t('Offer accepted')}</span>
+          ) : (
+            <button
+              className="button"
+              type="button"
+              onClick={async () => {
+                try {
+                  await api.acceptMyOffer();
+                  load();
+                } catch (err) {
+                  setError(err.message);
+                }
+              }}
+            >
+              Accept offer
+            </button>
+          )}
+          {home.contractAcceptedAt ? (
+            <span className="pill">{t('Contract accepted')}</span>
+          ) : (
+            <button
+              className="button button-quiet"
+              type="button"
+              onClick={async () => {
+                try {
+                  await api.acceptMyContract();
+                  load();
+                } catch (err) {
+                  setError(err.message);
+                }
+              }}
+            >
+              Accept contract
+            </button>
+          )}
+          {home.probationEnd ? <span className="hint">Probation ends {home.probationEnd}</span> : null}
+        </div>
+      </div>
+
+      <div className="section-card me-card">
+        <div className="section-card-head">
+          <div>
+            <h3>{t('This week’s shifts')}</h3>
             <p className="hint">Pending and assigned shifts. Tap for details — same accept flow as My shifts.</p>
           </div>
-          <Link className="button button-quiet" to="/me/shifts">Open shifts</Link>
+          <Link className="button button-quiet" to="/me/shifts">{t('Open shifts')}</Link>
         </div>
         <PendingShifts onChanged={load} />
       </div>
@@ -161,10 +211,10 @@ export function MeHome() {
       <div className="section-card me-card">
         <div className="section-card-head">
           <div>
-            <h3>Upcoming events</h3>
+            <h3>{t('Upcoming events')}</h3>
             <p className="hint">Accepted shifts from today onward. Tap for details.</p>
           </div>
-          <Link className="button button-quiet" to="/me/shifts">All shifts</Link>
+          <Link className="button button-quiet" to="/me/shifts">{t('All shifts')}</Link>
         </div>
         {(home.upcomingShifts || []).length ? (
           <ul className="upcoming-shift-list">
@@ -202,8 +252,8 @@ export function MeHome() {
       {(home.announcements || []).length ? (
         <div className="section-card me-card">
           <div className="section-card-head">
-            <h3>Announcements</h3>
-            <Link className="button button-quiet" to="/me/announcements">All</Link>
+            <h3>{t('Announcements')}</h3>
+            <Link className="button button-quiet" to="/me/announcements">{t('All')}</Link>
           </div>
           <ul className="plain">
             {home.announcements.slice(0, 3).map((row) => (
@@ -220,53 +270,53 @@ export function MeHome() {
         <article className="stat-card">
           <div className="stat-card-top">
             <span className="stat-icon stat-icon-green" aria-hidden="true">H</span>
-            <span className="stat-label">Hours this week</span>
+            <span className="stat-label">{t('Hours this week')}</span>
           </div>
           <strong className="stat-value">{hours ? `${hours.hours}h` : '—'}</strong>
-          <small className="stat-hint"><Link to="/me/timesheets">Timesheet</Link> · <Link to="/me/attendance">Attendance</Link></small>
+          <small className="stat-hint"><Link to="/me/timesheets">{t('Timesheet')}</Link> · <Link to="/me/attendance">{t('Attendance')}</Link></small>
         </article>
         <article className="stat-card">
           <div className="stat-card-top">
             <span className="stat-icon stat-icon-gold" aria-hidden="true">S</span>
-            <span className="stat-label">Assignment</span>
+            <span className="stat-label">{t('Assignment')}</span>
           </div>
           <strong className="stat-value me-stat-text">{home.assignment || 'No site'}</strong>
         </article>
         <article className="stat-card">
           <div className="stat-card-top">
             <span className="stat-icon stat-icon-green" aria-hidden="true">L</span>
-            <span className="stat-label">Paid leave</span>
+            <span className="stat-label">{t('Paid leave')}</span>
           </div>
           <strong className="stat-value me-stat-text">
             {home.leave
               ? `${home.leave.paidTaken}/${home.leave.paidAllowed}`
               : '—'}
           </strong>
-          <small className="stat-hint">Unpaid {home.leave?.unpaidTaken ?? '—'} · <Link to="/me/pay">Pay</Link></small>
+          <small className="stat-hint">Unpaid {home.leave?.unpaidTaken ?? '—'} · <Link to="/me/pay">{t('Pay')}</Link></small>
         </article>
         <article className="stat-card">
           <div className="stat-card-top">
-            <span className="stat-icon stat-icon-gold" aria-hidden="true">AED</span>
-            <span className="stat-label">Monthly pay</span>
+            <span className="stat-icon stat-icon-gold" aria-hidden="true">{t('AED')}</span>
+            <span className="stat-label">{t('Monthly pay')}</span>
           </div>
           <strong className="stat-value me-stat-text">
             {home.payslip
               ? `Net ${home.payslip.net}`
               : (home.pay?.basic ? `Basic ${home.pay.basic}` : 'No slip')}
           </strong>
-          <small className="stat-hint"><Link to="/me/pay">Open pay</Link></small>
+          <small className="stat-hint"><Link to="/me/pay">{t('Open pay')}</Link></small>
         </article>
         <article className="stat-card">
           <div className="stat-card-top">
             <span className="stat-icon stat-icon-green" aria-hidden="true">D</span>
-            <span className="stat-label">Next expiry</span>
+            <span className="stat-label">{t('Next expiry')}</span>
           </div>
           <strong className="stat-value me-stat-text">
             {home.nextExpiry
               ? `${home.nextExpiry.label} · ${home.nextExpiry.date}${bandText(home.nextExpiry.band) ? ` · ${bandText(home.nextExpiry.band)}` : ''}`
               : 'No dates'}
           </strong>
-          <small className="stat-hint"><Link to="/me/documents">Documents</Link></small>
+          <small className="stat-hint"><Link to="/me/documents">{t('Documents')}</Link></small>
         </article>
       </div>
     </section>

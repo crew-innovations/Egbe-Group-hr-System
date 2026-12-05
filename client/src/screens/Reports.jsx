@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { PageSkeleton } from './Skeleton';
 
 function monthStart() {
@@ -15,6 +16,7 @@ function todayIso() {
 
 export function Reports() {
   const { user } = useAuth();
+  const { t } = useT();
   const can = user.caps.attendance || user.caps.roster || user.caps.workerEditPay;
   const [grain, setGrain] = useState('daily');
   const [from, setFrom] = useState(monthStart);
@@ -70,33 +72,33 @@ export function Reports() {
     <section className="page">
       <div className="page-head">
         <div>
-          <p className="eyebrow">Insights</p>
-          <h1>Attendance reports</h1>
+          <p className="eyebrow">{t('Insights')}</p>
+          <h1>{t('reports.title')}</h1>
           <p className="lede">Where workers were, days present, and hours — daily, monthly, or yearly.</p>
         </div>
-        <a className="button" href={csvHref}>Download CSV</a>
+        <a className="button" href={csvHref}>{t('Download CSV')}</a>
       </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
       <div className="filters">
         <label>Grain
           <select value={grain} onChange={(e) => setGrain(e.target.value)}>
-            <option value="daily">Daily</option>
-            <option value="monthly">Monthly</option>
-            <option value="yearly">Yearly</option>
+            <option value="daily">{t('Daily')}</option>
+            <option value="monthly">{t('Monthly')}</option>
+            <option value="yearly">{t('Yearly')}</option>
           </select>
         </label>
-        <label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label>To<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <label>{t('From')}<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label>{t('To')}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <label>Worker
           <select value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
-            <option value="">All workers</option>
+            <option value="">{t('All workers')}</option>
             {workers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
         </label>
         <label>Site
           <select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
-            <option value="">All sites</option>
+            <option value="">{t('All sites')}</option>
             {sites.map((s) => <option key={s.id} value={s.id}>{s.clientName} · {s.name}</option>)}
           </select>
         </label>
@@ -106,23 +108,23 @@ export function Reports() {
       {report ? (
         <>
           <div className="facts">
-            <article className="fact"><span>Range</span><strong>{report.from} → {report.to}</strong></article>
-            <article className="fact"><span>Day rows</span><strong>{report.totals.days}</strong></article>
-            <article className="fact"><span>Total hours</span><strong>{report.totals.totalHours}</strong></article>
-            <article className="fact"><span>Grain</span><strong>{report.grain}</strong></article>
+            <article className="fact"><span>{t('Range')}</span><strong>{report.from} → {report.to}</strong></article>
+            <article className="fact"><span>{t('Day rows')}</span><strong>{report.totals.days}</strong></article>
+            <article className="fact"><span>{t('Total hours')}</span><strong>{report.totals.totalHours}</strong></article>
+            <article className="fact"><span>{t('Grain')}</span><strong>{report.grain}</strong></article>
           </div>
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Period</th>
-                  <th>Worker</th>
-                  <th>Client</th>
-                  <th>Site</th>
-                  <th>Days</th>
-                  <th>Normal</th>
-                  <th>OT</th>
-                  <th>Total</th>
+                  <th>{t('Period')}</th>
+                  <th>{t('Worker')}</th>
+                  <th>{t('Client')}</th>
+                  <th>{t('Site')}</th>
+                  <th>{t('Days')}</th>
+                  <th>{t('Normal')}</th>
+                  <th>{t('OT')}</th>
+                  <th>{t('Total')}</th>
                 </tr>
               </thead>
               <tbody>

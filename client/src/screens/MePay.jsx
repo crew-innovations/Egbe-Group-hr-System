@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useT, statusLabel } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
@@ -18,6 +19,7 @@ function readFileAsDataUrl(file) {
 }
 
 export function MePay() {
+  const { t } = useT();
   const toast = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -58,32 +60,32 @@ export function MePay() {
 
   return (
     <ListShell
-      eyebrow="Pay"
-      title="Pay & ledger"
+      eyebrow={t('Pay')}
+      title={t('Pay & ledger')}
       lede="Same ledger view HR uses for you: earnings credit (+), payments and advances debit (−). Request advances, expenses, and allowances under Requests."
       stats={[
-        { key: 'balance', label: 'Ledger balance', value: ledger?.summary?.balance || '—', tone: 'green', icon: 'B' },
+        { key: 'balance', label: t('Ledger balance'), value: ledger?.summary?.balance || '—', tone: 'green', icon: 'B' },
         {
           key: 'adv',
-          label: 'Advances open',
+          label: t('Advances open'),
           value: ledger?.summary?.pending || '0.00',
           hint: 'Still outstanding',
           tone: 'gold',
           icon: 'A',
         },
-        { key: 'net', label: 'This month net', value: slip ? `${slip.net}` : '—', hint: slip ? slip.currency : 'No slip yet', tone: 'gold', icon: 'AED' },
+        { key: 'net', label: t('This month net'), value: slip ? `${slip.net}` : '—', hint: slip ? slip.currency : 'No slip yet', tone: 'gold', icon: 'AED' },
         {
           key: 'leave',
-          label: 'Paid leave left',
+          label: t('Paid leave left'),
           value: Math.max(0, Number(data.leave.paidAllowed || 0) - Number(data.leave.paidTaken || 0)),
           tone: 'warn',
           icon: 'L',
         },
       ]}
       tabs={[
-        { value: 'overview', label: 'Ledger' },
-        { value: 'payslip', label: 'Payslip' },
-        { value: 'requests', label: 'Requests' },
+        { value: 'overview', label: t('Ledger') },
+        { value: 'payslip', label: t('Payslip') },
+        { value: 'requests', label: t('Requests') },
       ]}
       tab={tab}
       onTab={setTab}
@@ -105,24 +107,24 @@ export function MePay() {
       {tab === 'overview' ? (
         <div className="finance-layout me-finance-layout">
           <SectionCard
-            title="Pay profile"
+            title={t('Pay profile')}
             lede="Basic accrues on your ledger. Allowance caps are claimable — they appear on the ledger only after you claim and HR approves."
           >
             <div className="pay-profile-summary">
               <div className="pay-profile-summary-row">
-                <span>Pay basis</span>
+                <span>{t('Pay basis')}</span>
                 <strong>{data.pay?.payBasis || 'monthly'}</strong>
               </div>
               <div className="pay-profile-summary-row">
-                <span>Basic</span>
+                <span>{t('Basic')}</span>
                 <strong>{Number(data.pay?.basic || 0) > 0 ? `AED ${data.pay.basic}` : 'Not set'}</strong>
               </div>
               <div className="pay-profile-summary-block">
-                <span className="pay-profile-summary-label">Claimable allowances</span>
+                <span className="pay-profile-summary-label">{t('Claimable allowances')}</span>
                 <ul className="pay-profile-allow-list">
                   {(allowanceMeta.enabled || []).length ? allowanceMeta.enabled.map((item) => (
                     <li key={item.kind}>
-                      <span>{item.label}</span>
+                      <span>{t(item.label)}</span>
                       <strong>{item.cap && Number(item.cap) > 0 ? `Cap AED ${item.cap}` : 'No cap'}</strong>
                     </li>
                   )) : (
@@ -132,21 +134,21 @@ export function MePay() {
               </div>
             </div>
             <p className="hint" style={{ marginTop: '0.75rem' }}>
-              Claim under Requests · Leave on <Link to="/me/attendance">Attendance</Link>.
+              Claim under Requests · Leave on <Link to="/me/attendance">{t('Attendance')}</Link>.
             </p>
           </SectionCard>
 
           <div className="stack">
             {ledger ? (
               <SectionCard
-                title="Your ledger"
+                title={t('Your ledger')}
                 lede="Credits (+ ) are amounts owed to you. Debits (−) are payments or advances. Advances open is cash still to recover."
               >
                 <LedgerSummary
                   summary={ledger.summary}
                   extra={[{
                     key: 'adv',
-                    label: 'Advances open',
+                    label: t('Advances open'),
                     value: ledger.summary.pending || '0.00',
                     hint: 'Outstanding advances/loans still to recover',
                   }]}
@@ -158,7 +160,7 @@ export function MePay() {
                 />
               </SectionCard>
             ) : (
-              <SectionCard title="Your ledger">
+              <SectionCard title={t('Your ledger')}>
                 <div className="empty-card">Ledger is not available yet.</div>
               </SectionCard>
             )}
@@ -173,29 +175,29 @@ export function MePay() {
               title: `Payslip · ${slip.period}`,
               src: api.payslipPdfUrl(slip.id),
               downloadHref: api.payslipPdfUrl(slip.id, { download: true }),
-            })}>Preview PDF</button>
-            <a className="button" href={api.payslipPdfUrl(slip.id, { download: true })}>Download</a>
+            })}>{t('Preview PDF')}</button>
+            <a className="button" href={api.payslipPdfUrl(slip.id, { download: true })}>{t('Download')}</a>
           </>
         ) : null}>
           {!slip ? <div className="empty-card">Receipt not issued yet for this month.</div> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Line</th><th>Amount</th></tr></thead>
+                <thead><tr><th>{t('Line')}</th><th>{t('Amount')}</th></tr></thead>
                 <tbody>
                   {(slip.lines || []).map((line) => (
                     <tr key={line.label}><td>{line.label}</td><td>{line.amount}</td></tr>
                   ))}
-                  <tr><td><strong>Net</strong></td><td><strong>{slip.net} {slip.currency}</strong></td></tr>
+                  <tr><td><strong>{t('Net')}</strong></td><td><strong>{slip.net} {slip.currency}</strong></td></tr>
                 </tbody>
               </table>
             </div>
           )}
           {(data.payslips || []).length > 1 ? (
             <div style={{ marginTop: '1rem' }}>
-              <h3>Earlier receipts</h3>
+              <h3>{t('Earlier receipts')}</h3>
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Period</th><th>Net</th><th /></tr></thead>
+                  <thead><tr><th>{t('Period')}</th><th>{t('Net')}</th><th /></tr></thead>
                   <tbody>
                     {data.payslips.filter((row) => row.id !== slip?.id).map((row) => (
                       <tr key={row.id}>
@@ -206,8 +208,8 @@ export function MePay() {
                             title: `Payslip · ${row.period}`,
                             src: api.payslipPdfUrl(row.id),
                             downloadHref: api.payslipPdfUrl(row.id, { download: true }),
-                          })}>Preview</button>
-                          <a className="button button-quiet" href={api.payslipPdfUrl(row.id, { download: true })}>Download</a>
+                          })}>{t('Preview')}</button>
+                          <a className="button button-quiet" href={api.payslipPdfUrl(row.id, { download: true })}>{t('Download')}</a>
                         </td>
                       </tr>
                     ))}
@@ -221,7 +223,7 @@ export function MePay() {
 
       {tab === 'requests' ? (
         <>
-          <SectionCard title="Request advance / loan">
+          <SectionCard title={t('Request advance / loan')} lede="Advances are capped at 50% of your wage / approved earnings.">
             <form onSubmit={async (event) => {
               event.preventDefault();
               try {
@@ -238,26 +240,26 @@ export function MePay() {
               <div className="grid">
                 <label>Type
                   <select value={advance.kind} onChange={(e) => setAdvance({ ...advance, kind: e.target.value })}>
-                    <option value="advance">Advance</option>
-                    <option value="loan">Loan</option>
+                    <option value="advance">{t('Advance')}</option>
+                    <option value="loan">{t('Loan')}</option>
                   </select>
                 </label>
-                <label>Amount<input required value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} /></label>
-                <label>Note<input value={advance.note} onChange={(e) => setAdvance({ ...advance, note: e.target.value })} /></label>
+                <label>{t('Amount')}<input required value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} /></label>
+                <label>{t('Note')}<input value={advance.note} onChange={(e) => setAdvance({ ...advance, note: e.target.value })} /></label>
               </div>
-              <div className="form-actions"><button className="button" type="submit">Send request</button></div>
+              <div className="form-actions"><button className="button" type="submit">{t('Send request')}</button></div>
             </form>
             {advances.length ? (
               <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
                 <table>
-                  <thead><tr><th>Type</th><th>Amount</th><th>Status</th></tr></thead>
-                  <tbody>{advances.slice(0, 8).map((row) => <tr key={row.id}><td>{row.kind || 'advance'}</td><td>{row.amount}</td><td><span className="pill">{row.status}</span></td></tr>)}</tbody>
+                  <thead><tr><th>{t('Type')}</th><th>{t('Amount')}</th><th>{t('Status')}</th></tr></thead>
+                  <tbody>{advances.slice(0, 8).map((row) => <tr key={row.id}><td>{row.kind || 'advance'}</td><td>{row.amount}</td><td><span className="pill">{statusLabel(t, row.status)}</span></td></tr>)}</tbody>
                 </table>
               </div>
             ) : null}
           </SectionCard>
 
-          <SectionCard title="Claim expense" lede="Optional receipt helps HR pay faster.">
+          <SectionCard title={t('Claim expense')} lede="Optional receipt helps HR pay faster.">
             <form onSubmit={async (event) => {
               event.preventDefault();
               try {
@@ -272,8 +274,8 @@ export function MePay() {
               }
             }}>
               <div className="grid">
-                <label>Amount<input required value={expense.amount} onChange={(e) => setExpense({ ...expense, amount: e.target.value })} /></label>
-                <label>Note<input value={expense.note} onChange={(e) => setExpense({ ...expense, note: e.target.value })} /></label>
+                <label>{t('Amount')}<input required value={expense.amount} onChange={(e) => setExpense({ ...expense, amount: e.target.value })} /></label>
+                <label>{t('Note')}<input value={expense.note} onChange={(e) => setExpense({ ...expense, note: e.target.value })} /></label>
                 <label>Receipt / proof
                   <input
                     type="file"
@@ -295,17 +297,17 @@ export function MePay() {
                 </label>
                 {expense.fileName ? <p className="hint">Attached: {expense.fileName}</p> : null}
               </div>
-              <div className="form-actions"><button className="button" type="submit">Send claim</button></div>
+              <div className="form-actions"><button className="button" type="submit">{t('Send claim')}</button></div>
             </form>
             {expenses.length ? (
               <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
                 <table>
-                  <thead><tr><th>Amount</th><th>Status</th><th>Proof</th></tr></thead>
+                  <thead><tr><th>{t('Amount')}</th><th>{t('Status')}</th><th>{t('Proof')}</th></tr></thead>
                   <tbody>
                     {expenses.slice(0, 8).map((row) => (
                       <tr key={row.id}>
                         <td>{row.amount}</td>
-                        <td><span className="pill">{row.status}</span></td>
+                        <td><span className="pill">{statusLabel(t, row.status)}</span></td>
                         <td>{row.hasReceipt || row.receiptName ? 'Yes' : '—'}</td>
                       </tr>
                     ))}
@@ -316,7 +318,7 @@ export function MePay() {
           </SectionCard>
 
           <SectionCard
-            title="Claim allowance"
+            title={t('Claim allowance')}
             lede="Claim against HR-enabled caps. Approved claims credit your ledger; refused ones do not."
           >
             {!allowanceMeta.enabled?.length ? (
@@ -361,13 +363,13 @@ export function MePay() {
                       <option value="">Choose…</option>
                       {allowanceMeta.enabled.map((item) => (
                         <option key={item.kind} value={item.kind}>
-                          {item.label}{item.cap && Number(item.cap) > 0 ? ` (cap ${item.cap})` : ''}
+                          {t(item.label)}{item.cap && Number(item.cap) > 0 ? ` (cap ${item.cap})` : ''}
                         </option>
                       ))}
                     </select>
                   </label>
-                  <label>Amount<input required value={allowance.amount} onChange={(e) => setAllowance({ ...allowance, amount: e.target.value })} /></label>
-                  <label>Note<input value={allowance.note} onChange={(e) => setAllowance({ ...allowance, note: e.target.value })} /></label>
+                  <label>{t('Amount')}<input required value={allowance.amount} onChange={(e) => setAllowance({ ...allowance, amount: e.target.value })} /></label>
+                  <label>{t('Note')}<input value={allowance.note} onChange={(e) => setAllowance({ ...allowance, note: e.target.value })} /></label>
                   <label>Proof (required)
                     <input
                       type="file"
@@ -390,20 +392,20 @@ export function MePay() {
                   </label>
                   {allowance.fileName ? <p className="hint">Attached: {allowance.fileName}</p> : null}
                 </div>
-                <div className="form-actions"><button className="button" type="submit">Send allowance claim</button></div>
+                <div className="form-actions"><button className="button" type="submit">{t('Send allowance claim')}</button></div>
               </form>
             )}
             {allowanceMeta.claims?.length ? (
               <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
                 <table>
-                  <thead><tr><th>Type</th><th>Amount</th><th>Period</th><th>Status</th><th>Proof</th></tr></thead>
+                  <thead><tr><th>{t('Type')}</th><th>{t('Amount')}</th><th>{t('Period')}</th><th>{t('Status')}</th><th>{t('Proof')}</th></tr></thead>
                   <tbody>
                     {allowanceMeta.claims.map((row) => (
                       <tr key={row.id}>
                         <td>{row.kind}</td>
                         <td>{row.amount}</td>
                         <td>{row.period}</td>
-                        <td><span className="pill">{row.status}</span></td>
+                        <td><span className="pill">{statusLabel(t, row.status)}</span></td>
                         <td>{row.hasProof ? 'Yes' : '—'}</td>
                       </tr>
                     ))}

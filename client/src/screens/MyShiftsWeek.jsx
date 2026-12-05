@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { statusLabel, useT } from '../i18n';
 import { api } from '../api';
 import { useToast } from '../toast';
 import { ShiftDetailModal } from './ShiftDetailModal';
@@ -60,6 +61,7 @@ export function MyShiftsWeek({
   calendar = false,
   onChanged,
 }) {
+  const { t } = useT();
   const toast = useToast();
   const monthMode = view === 'month';
   const useCalendar = calendar || monthMode;
@@ -216,15 +218,15 @@ export function MyShiftsWeek({
         <div className="cal-toolbar att-month-nav att-nav-colored me-shifts-toolbar">
           {monthMode ? (
             <>
-              <button className="button button-att-nav" type="button" onClick={() => goMonth(-1)}>Previous</button>
+              <button className="button button-att-nav" type="button" onClick={() => goMonth(-1)}>{t('Previous')}</button>
               <strong>{monthLabel(month)}</strong>
-              <button className="button button-att-nav" type="button" onClick={() => goMonth(1)}>Next</button>
+              <button className="button button-att-nav" type="button" onClick={() => goMonth(1)}>{t('Next')}</button>
             </>
           ) : (
             <>
-              <button className="button button-att-nav" type="button" onClick={() => goWeek(-1)}>Previous</button>
+              <button className="button button-att-nav" type="button" onClick={() => goWeek(-1)}>{t('Previous')}</button>
               <strong>Week of {weekdayLabel(week)}</strong>
-              <button className="button button-att-nav" type="button" onClick={() => goWeek(1)}>Next</button>
+              <button className="button button-att-nav" type="button" onClick={() => goWeek(1)}>{t('Next')}</button>
             </>
           )}
           {pending.length ? (
@@ -243,7 +245,7 @@ export function MyShiftsWeek({
         </div>
       ) : monthMode ? (
         <div className="cal-grid me-shifts-month">
-          {weekdays.map((day) => <div key={day} className="cal-head">{day}</div>)}
+          {weekdays.map((day) => <div key={day} className="cal-head">{t(day)}</div>)}
           {monthCells.map((date, index) => {
             if (!date) return <div key={`pad-${index}`} className="cal-cell cal-empty" />;
             const dayShifts = byDate[date] || [];
@@ -293,10 +295,10 @@ export function MyShiftsWeek({
                     <p className="hint">{shift.siteName}</p>
                     {shift.payAmount ? <p className="hint">AED {shift.payAmount}/day</p> : null}
                     <span className={`pill ${statusTone(shift.assignmentStatus)}`}>
-                      {shift.assignmentStatus === 'pending' ? 'New' : shift.assignmentStatus}
+                      {shift.assignmentStatus === 'pending' ? t('New') : statusLabel(t, shift.assignmentStatus)}
                     </span>
                   </button>
-                )) : <p className="hint">No shift</p>}
+                )) : <p className="hint">{t('No shift')}</p>}
               </article>
             );
           })}

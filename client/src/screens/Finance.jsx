@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { LedgerSummary, LedgerTable } from '../components/LedgerTable';
@@ -27,27 +28,28 @@ function todayIso() {
 }
 
 const TABS = [
-  { value: 'own', label: 'Own employees' },
-  { value: 'supplied', label: 'Supplied workers' },
-  { value: 'clients', label: 'Clients' },
+  { value: 'own', labelKey: 'nav.financeOwn' },
+  { value: 'supplied', labelKey: 'nav.financeSupplied' },
+  { value: 'clients', labelKey: 'nav.financeClients' },
 ];
 
 const TAB_META = {
   own: {
-    title: 'Own workers',
-    lede: 'Own-employee ledgers, advances, allowances, and payslips — broader finance view for payroll staff.',
+    titleKey: 'nav.financeOwn',
+    ledeKey: 'finance.ledeOwn',
   },
   supplied: {
-    title: 'Supplied workers',
-    lede: 'Supplied-worker ledgers and unpaid accepted shift pay for the selected period.',
+    titleKey: 'nav.financeSupplied',
+    ledeKey: 'finance.ledeSupplied',
   },
   clients: {
-    title: 'Clients',
-    lede: 'Client AR ledgers, job-order invoicing, and payment receipts.',
+    titleKey: 'nav.financeClients',
+    ledeKey: 'finance.ledeClients',
   },
 };
 
 export function Finance({ forcedTab } = {}) {
+  const { t } = useT();
   const { user } = useAuth();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
@@ -101,22 +103,22 @@ export function Finance({ forcedTab } = {}) {
   const panelTabs = useMemo(() => {
     if (tab === 'clients') {
       return [
-        { id: 'ledger', label: 'Ledger' },
-        { id: 'jobs', label: 'Job orders' },
-        { id: 'receipts', label: 'Receipts' },
+        { id: 'ledger', label: t('Ledger') },
+        { id: 'jobs', label: t('Job orders') },
+        { id: 'receipts', label: t('Receipts') },
       ];
     }
     if (tab === 'supplied') {
       return [
-        { id: 'ledger', label: 'Ledger' },
-        { id: 'pay', label: 'Shift pay' },
-        { id: 'queue', label: 'Approvals' },
+        { id: 'ledger', label: t('Ledger') },
+        { id: 'pay', label: t('Shift pay') },
+        { id: 'queue', label: t('Approvals') },
       ];
     }
     return [
-      { id: 'ledger', label: 'Ledger' },
-      { id: 'payroll', label: 'Payslips' },
-      { id: 'queue', label: 'Approvals' },
+      { id: 'ledger', label: t('Ledger') },
+      { id: 'payroll', label: t('Payslips') },
+      { id: 'queue', label: t('Approvals') },
     ];
   }, [tab]);
 
@@ -553,8 +555,12 @@ export function Finance({ forcedTab } = {}) {
       await api.payInvoice(invoice.id, {
         amount: draft.amount || invoice.balance,
         method: draft.method || 'transfer',
-        chequeDate: draft.chequeDate || '',
+        chequeDate: draft.chequeDate || draft.pdcDueDate || '',
         note: draft.note || 'Client payment received',
+        reference: draft.reference || '',
+        pdcChequeNo: draft.pdcChequeNo || '',
+        pdcBank: draft.pdcBank || '',
+        pdcDueDate: draft.pdcDueDate || '',
       });
       toast.success(`Recorded payment on ${invoice.number}.`);
       await loadList();
@@ -574,18 +580,53 @@ export function Finance({ forcedTab } = {}) {
 
   return (
     <ListShell
-      eyebrow="Finance"
-      title={meta.title}
-      lede={meta.lede}
+      eyebrow={t('common.finance')}
+      title={t(meta.titleKey || 'finance.title')}
+      lede={t(meta.ledeKey || 'finance.lede')}
       secondary={(
         <>
-          {tab === 'own' ? <Link className="button button-quiet" to="/hr/payslips">Payslips</Link> : null}
-          {tab === 'clients' ? <Link className="button button-quiet" to="/hr/invoices">Invoices</Link> : null}
+          {tab === 'own' ? <Link className="button button-quiet" to="/hr/payslips">{t('nav.payslips')}</Link> : null}
+          {tab === 'clients' ? <Link className="button button-quiet" to="/hr/invoices">{t('nav.invoices')}</Link> : null}
+          {tab === 'clients' && canCollect ? (
+            <button
+              className="button button-quiet"
+              type="button"
+              onClick={async () => {
+                try {
+                  const data = await api.financeAgedDebtors();
+                  const total = Object.values(data.buckets || {}).reduce((sum, list) => sum + (list?.length || 0), 0);
+                  toast.success(total
+                    ? `Aged debtors: ${total} open invoice(s) across age buckets.`
+                    : 'No aged debtor balances.');
+                } catch (err) {
+                  toast.error(err.message);
+                }
+              }}
+            >
+              Aged debtors
+            </button>
+          ) : null}
+          {tab === 'clients' && canCollect ? (
+            <button
+              className="button button-quiet"
+              type="button"
+              onClick={async () => {
+                try {
+                  const data = await api.contractRenewalReminders();
+                  toast.success(`Queued ${data.sent || 0} renewal reminder(s).`);
+                } catch (err) {
+                  toast.error(err.message);
+                }
+              }}
+            >
+              Renewal reminders
+            </button>
+          ) : null}
           {!forcedTab ? null : (
             <>
-              {tab !== 'own' && canWorkers ? <Link className="button button-quiet" to="/hr/finance/own">Own</Link> : null}
-              {tab !== 'supplied' && canWorkers ? <Link className="button button-quiet" to="/hr/finance/supplied">Supplied</Link> : null}
-              {tab !== 'clients' && canClients ? <Link className="button button-quiet" to="/hr/finance/clients">Clients</Link> : null}
+              {tab !== 'own' && canWorkers ? <Link className="button button-quiet" to="/hr/finance/own">{t('Own')}</Link> : null}
+              {tab !== 'supplied' && canWorkers ? <Link className="button button-quiet" to="/hr/finance/supplied">{t('Supplied')}</Link> : null}
+              {tab !== 'clients' && canClients ? <Link className="button button-quiet" to="/hr/finance/clients">{t('Clients')}</Link> : null}
             </>
           )}
         </>
@@ -593,7 +634,7 @@ export function Finance({ forcedTab } = {}) {
       tabs={forcedTab ? undefined : TABS.filter((item) => {
         if (item.value === 'clients') return canClients;
         return canWorkers;
-      })}
+      }).map((item) => ({ ...item, label: t(item.labelKey) }))}
       tab={forcedTab ? undefined : tab}
       onTab={forcedTab ? undefined : setTab}
       toolbar={(
@@ -607,7 +648,7 @@ export function Finance({ forcedTab } = {}) {
             Search {tab === 'clients' ? 'client' : 'worker'}
             <input
               value={partySearch}
-              placeholder="Name…"
+              placeholder={t('Name…')}
               onChange={(e) => setPartySearch(e.target.value)}
             />
           </label>
@@ -668,7 +709,7 @@ export function Finance({ forcedTab } = {}) {
                       </span>
                     </div>
                     <div className="finance-party-balance">
-                      <span>Balance</span>
+                      <span>{t('Balance')}</span>
                       <strong>{row.balance}</strong>
                     </div>
                   </button>
@@ -698,7 +739,7 @@ export function Finance({ forcedTab } = {}) {
                       className={`filter-tab${panel === item.id ? ' is-on' : ''}`}
                       onClick={() => setPanel(item.id)}
                     >
-                      {item.label}
+                      {t(item.label)}
                     </button>
                   ))}
                 </div>
@@ -710,23 +751,23 @@ export function Finance({ forcedTab } = {}) {
             {selected && panel === 'ledger' ? (
               ledger ? (
                 <SectionCard
-                  title="Ledger"
+                  title={t('Ledger')}
                   lede={tab === 'clients'
                     ? 'Bills debit (−). Payments credit (+).'
                     : 'Pay credits (+). Payments, advances and recoveries debit (−).'}
                   actions={(
                     <button className="button button-quiet" type="button" onClick={downloadLedgerCsv}>
-                      Download CSV
+                      {t('Download CSV')}
                     </button>
                   )}
                 >
                   <LedgerSummary
                     summary={ledger.summary}
                     extra={tab === 'clients'
-                      ? [{ key: 'ar', label: 'Open AR', value: selected.openAr }]
+                      ? [{ key: 'ar', label: t('Open AR'), value: selected.openAr }]
                       : [{
                         key: 'adv',
-                        label: 'Advances open',
+                        label: t('Advances open'),
                         value: selected.advancesOpen || ledger.summary.pending,
                         hint: 'Outstanding advances/loans still to recover',
                       }]}
@@ -746,7 +787,7 @@ export function Finance({ forcedTab } = {}) {
 
             {tab === 'clients' && selectedId && panel === 'jobs' ? (
               <SectionCard
-                title="Job orders"
+                title={t('Job orders')}
                 lede="Invoice posts the agreed bill as a ledger debit. Receipts credit the ledger."
                 actions={canCollect ? (
                   <button
@@ -766,10 +807,10 @@ export function Finance({ forcedTab } = {}) {
                     <table className="finance-jo-table">
                       <thead>
                         <tr>
-                          <th>Order</th>
-                          <th>Supply</th>
-                          <th>Bill</th>
-                          <th>Status</th>
+                          <th>{t('Order')}</th>
+                          <th>{t('Supply')}</th>
+                          <th>{t('Bill')}</th>
+                          <th>{t('Status')}</th>
                           <th />
                         </tr>
                       </thead>
@@ -794,7 +835,7 @@ export function Finance({ forcedTab } = {}) {
                                   disabled={busy}
                                   onClick={() => invoiceJobOrders([row.id])}
                                 >
-                                  Invoice
+                                  {t('Invoice')}
                                 </button>
                               ) : null}
                             </td>
@@ -808,7 +849,7 @@ export function Finance({ forcedTab } = {}) {
             ) : null}
 
             {tab === 'own' && canPay && panel === 'payroll' ? (
-              <SectionCard title="Payslip / WPS" lede="Generate a PDF for the selected employee, or run payroll for everyone. WPS and mark-paid stay on the full run.">
+              <SectionCard title={t('Payslip / WPS')} lede="Generate a PDF for the selected employee, or run payroll for everyone. WPS and mark-paid stay on the full run.">
                 <div className="actions">
                   <button className="button" type="button" disabled={busy || !selectedId} onClick={generateSelectedPayslipPdf}>
                     {busy ? 'Working…' : `Generate PDF · ${selected?.name || 'selected worker'}`}
@@ -817,7 +858,7 @@ export function Finance({ forcedTab } = {}) {
                     {busy ? 'Working…' : `Generate all · ${period}`}
                   </button>
                   {periodRun?.status === 'locked' || periodRun?.status === 'paid' ? (
-                    <a className="button button-quiet" href={api.payrollWpsUrl(periodRun.id)}>Download WPS</a>
+                    <a className="button button-quiet" href={api.payrollWpsUrl(periodRun.id)}>{t('Download WPS')}</a>
                   ) : null}
                   {periodRun?.status === 'locked' ? (
                     <button className="button" type="button" disabled={busy} onClick={() => markRunPaid(periodRun.id)}>
@@ -828,15 +869,15 @@ export function Finance({ forcedTab } = {}) {
                 {lockedRuns.length ? (
                   <div className="table-wrap" style={{ marginTop: '0.85rem' }}>
                     <table>
-                      <thead><tr><th>Period</th><th>Status</th><th /></tr></thead>
+                      <thead><tr><th>{t('Period')}</th><th>{t('Status')}</th><th /></tr></thead>
                       <tbody>
                         {lockedRuns.map((run) => (
                           <tr key={run.id}>
                             <td>{run.period}</td>
                             <td><span className="pill pill-warn">locked</span></td>
                             <td className="row-actions">
-                              <a className="button button-quiet" href={api.payrollWpsUrl(run.id)}>WPS</a>
-                              <button className="button" type="button" disabled={busy} onClick={() => markRunPaid(run.id)}>Mark paid</button>
+                              <a className="button button-quiet" href={api.payrollWpsUrl(run.id)}>{t('WPS')}</a>
+                              <button className="button" type="button" disabled={busy} onClick={() => markRunPaid(run.id)}>{t('Mark paid')}</button>
                             </td>
                           </tr>
                         ))}
@@ -848,7 +889,7 @@ export function Finance({ forcedTab } = {}) {
             ) : null}
 
             {tab === 'supplied' && canPay && panel === 'pay' ? (
-              <SectionCard title="Pay unpaid accepted shifts" lede="Settles shift pay on the ledger for the selected period.">
+              <SectionCard title={t('Pay unpaid accepted shifts')} lede="Settles shift pay on the ledger for the selected period.">
                 <div className="filters">
                   <label>Mode
                     <select
@@ -861,9 +902,9 @@ export function Finance({ forcedTab } = {}) {
                         else setSuppliedPeriod(todayIso());
                       }}
                     >
-                      <option value="daily">Daily</option>
-                      <option value="weekly">Weekly</option>
-                      <option value="monthly">Monthly</option>
+                      <option value="daily">{t('Daily')}</option>
+                      <option value="weekly">{t('Weekly')}</option>
+                      <option value="monthly">{t('Monthly')}</option>
                     </select>
                   </label>
                   <label>Period
@@ -880,7 +921,7 @@ export function Finance({ forcedTab } = {}) {
                   <>
                     <div className="table-wrap">
                       <table>
-                        <thead><tr><th>Worker</th><th>Shifts</th><th>Suggested</th></tr></thead>
+                        <thead><tr><th>{t('Worker')}</th><th>{t('Shifts')}</th><th>{t('Suggested')}</th></tr></thead>
                         <tbody>
                           {suppliedPreview.lines.map((line) => (
                             <tr key={line.workerId}>
@@ -903,10 +944,10 @@ export function Finance({ forcedTab } = {}) {
             ) : null}
 
             {tab === 'clients' && canCollect && panel === 'receipts' ? (
-              <SectionCard title="Record amount received" lede="Final invoices with an open balance.">
+              <SectionCard title={t('Record amount received')} lede="Final invoices with an open balance.">
                 {!openInvoices.length ? (
                   <div className="empty-card">
-                    No open balances. <Link to="/hr/invoices">Create or finalise an invoice</Link> first.
+                    No open balances. <Link to="/hr/invoices">{t('Create or finalise an invoice')}</Link> first.
                   </div>
                 ) : (
                   <div className="stack">
@@ -918,11 +959,15 @@ export function Finance({ forcedTab } = {}) {
                           method: 'transfer',
                           chequeDate: '',
                           note: '',
+                          pdcChequeNo: '',
+                          pdcBank: '',
+                          pdcDueDate: '',
+                          reference: '',
                         };
                         return (
                           <form key={invoice.id} className="panel form-card" onSubmit={(event) => recordClientReceipt(invoice, event)}>
                             <h3><Link to={`/hr/invoices/${invoice.id}`}>{invoice.number}</Link> · {invoice.clientName}</h3>
-                            <p className="hint">Balance <strong>{invoice.balance}</strong> AED</p>
+                            <p className="hint">{t('Balance')}<strong>{invoice.balance}</strong> AED</p>
                             <div className="grid">
                               <label>Amount
                                 <input
@@ -936,11 +981,44 @@ export function Finance({ forcedTab } = {}) {
                                   value={draft.method}
                                   onChange={(e) => setReceiptDraft((prev) => ({ ...prev, [invoice.id]: { ...draft, method: e.target.value } }))}
                                 >
-                                  <option value="transfer">Transfer</option>
-                                  <option value="cheque">Cheque</option>
-                                  <option value="cash">Cash</option>
+                                  <option value="transfer">{t('Transfer')}</option>
+                                  <option value="cheque">{t('Cheque')}</option>
+                                  <option value="pdc">{t('PDC')}</option>
+                                  <option value="cash">{t('Cash')}</option>
                                 </select>
                               </label>
+                              <label>Reference
+                                <input
+                                  value={draft.reference}
+                                  onChange={(e) => setReceiptDraft((prev) => ({ ...prev, [invoice.id]: { ...draft, reference: e.target.value } }))}
+                                />
+                              </label>
+                              {draft.method === 'pdc' || draft.method === 'cheque' ? (
+                                <>
+                                  <label>Cheque no
+                                    <input
+                                      value={draft.pdcChequeNo}
+                                      onChange={(e) => setReceiptDraft((prev) => ({ ...prev, [invoice.id]: { ...draft, pdcChequeNo: e.target.value } }))}
+                                    />
+                                  </label>
+                                  <label>Bank
+                                    <input
+                                      value={draft.pdcBank}
+                                      onChange={(e) => setReceiptDraft((prev) => ({ ...prev, [invoice.id]: { ...draft, pdcBank: e.target.value } }))}
+                                    />
+                                  </label>
+                                  <label>Due date
+                                    <input
+                                      type="date"
+                                      value={draft.pdcDueDate || draft.chequeDate}
+                                      onChange={(e) => setReceiptDraft((prev) => ({
+                                        ...prev,
+                                        [invoice.id]: { ...draft, pdcDueDate: e.target.value, chequeDate: e.target.value },
+                                      }))}
+                                    />
+                                  </label>
+                                </>
+                              ) : null}
                               <label>Note
                                 <input
                                   value={draft.note}
@@ -949,7 +1027,7 @@ export function Finance({ forcedTab } = {}) {
                               </label>
                             </div>
                             <div className="form-actions">
-                              <button className="button" type="submit" disabled={busy}>Save client payment</button>
+                              <button className="button" type="submit" disabled={busy}>{t('Save client payment')}</button>
                             </div>
                           </form>
                         );
@@ -962,7 +1040,7 @@ export function Finance({ forcedTab } = {}) {
             {tab !== 'clients' && canWorkers && panel === 'queue' ? (
             <div className="finance-advance-row">
               <SectionCard
-                title="Worker requests"
+                title={t('Worker requests')}
                 lede={`${tab === 'supplied' ? 'Supplied' : 'Own'} workers’ advance, loan, and expense requests from the Pay portal.`}
               >
                 <div className="filter-tabs finance-request-tabs">
@@ -979,23 +1057,23 @@ export function Finance({ forcedTab } = {}) {
                       className={`filter-tab${queueFilter === item.id ? ' is-on' : ''}`}
                       onClick={() => setQueue(item.id)}
                     >
-                      {item.label}
+                      {t(item.label)}
                     </button>
                   ))}
                 </div>
 
                 {(queueFilter === 'all' || queueFilter === 'advances') ? (
                   <div className="table-wrap" style={{ marginBottom: '1rem' }}>
-                    <h3>Advances</h3>
+                    <h3>{t('Advances')}</h3>
                     {advancesForTab.length ? (
                       <table>
-                        <thead><tr><th>Worker</th><th>Amount</th><th>Status</th><th /></tr></thead>
+                        <thead><tr><th>{t('Worker')}</th><th>{t('Amount')}</th><th>{t('Status')}</th><th /></tr></thead>
                         <tbody>
                           {advancesForTab.map((row) => (
                             <tr key={row.id}>
                               <td>{row.workerName}</td>
                               <td>{row.amount}</td>
-                              <td><span className="pill">{row.status}</span></td>
+                              <td><span className="pill">{statusLabel(t, row.status)}</span></td>
                               <td className="row-actions">
                                 {row.status === 'requested' ? (
                                   <button className="button button-quiet" type="button" disabled={busy} onClick={async () => {
@@ -1014,7 +1092,7 @@ export function Finance({ forcedTab } = {}) {
                                     await loadList();
                                     if (selectedId) await loadLedger(selectedId);
                                   } catch (err) { toast.error(err.message); }
-                                }}>Mark paid</button>
+                                }}>{t('Mark paid')}</button>
                                 {row.status === 'requested' ? (
                                   <button className="button button-quiet" type="button" disabled={busy} onClick={async () => {
                                     const reason = window.prompt('Reason') || '';
@@ -1024,7 +1102,7 @@ export function Finance({ forcedTab } = {}) {
                                       toast.success('Refused');
                                       loadList();
                                     } catch (err) { toast.error(err.message); }
-                                  }}>Refuse</button>
+                                  }}>{t('Refuse')}</button>
                                 ) : null}
                               </td>
                             </tr>
@@ -1037,16 +1115,16 @@ export function Finance({ forcedTab } = {}) {
 
                 {(queueFilter === 'all' || queueFilter === 'loans') ? (
                   <div className="table-wrap" style={{ marginBottom: '1rem' }}>
-                    <h3>Loans</h3>
+                    <h3>{t('Loans')}</h3>
                     {loansForTab.length ? (
                       <table>
-                        <thead><tr><th>Worker</th><th>Amount</th><th>Status</th><th /></tr></thead>
+                        <thead><tr><th>{t('Worker')}</th><th>{t('Amount')}</th><th>{t('Status')}</th><th /></tr></thead>
                         <tbody>
                           {loansForTab.map((row) => (
                             <tr key={row.id}>
                               <td>{row.workerName}</td>
                               <td>{row.amount}</td>
-                              <td><span className="pill">{row.status}</span></td>
+                              <td><span className="pill">{statusLabel(t, row.status)}</span></td>
                               <td className="row-actions">
                                 {row.status === 'requested' ? (
                                   <button className="button button-quiet" type="button" disabled={busy} onClick={async () => {
@@ -1065,7 +1143,7 @@ export function Finance({ forcedTab } = {}) {
                                     await loadList();
                                     if (selectedId) await loadLedger(selectedId);
                                   } catch (err) { toast.error(err.message); }
-                                }}>Mark paid</button>
+                                }}>{t('Mark paid')}</button>
                                 {row.status === 'requested' ? (
                                   <button className="button button-quiet" type="button" disabled={busy} onClick={async () => {
                                     const reason = window.prompt('Reason') || '';
@@ -1075,7 +1153,7 @@ export function Finance({ forcedTab } = {}) {
                                       toast.success('Refused');
                                       loadList();
                                     } catch (err) { toast.error(err.message); }
-                                  }}>Refuse</button>
+                                  }}>{t('Refuse')}</button>
                                 ) : null}
                               </td>
                             </tr>
@@ -1088,10 +1166,10 @@ export function Finance({ forcedTab } = {}) {
 
                 {(queueFilter === 'all' || queueFilter === 'expenses') ? (
                   <div className="table-wrap" style={{ marginBottom: '1rem' }}>
-                    <h3>Expenses</h3>
+                    <h3>{t('Expenses')}</h3>
                     {expensesForTab.length ? (
                       <table>
-                        <thead><tr><th>Worker</th><th>Amount</th><th>Note</th><th>Proof</th><th /></tr></thead>
+                        <thead><tr><th>{t('Worker')}</th><th>{t('Amount')}</th><th>{t('Note')}</th><th>{t('Proof')}</th><th /></tr></thead>
                         <tbody>
                           {expensesForTab.map((row) => (
                             <tr key={row.id}>
@@ -1100,7 +1178,7 @@ export function Finance({ forcedTab } = {}) {
                               <td>{row.note || '—'}</td>
                               <td>
                                 {row.hasReceipt || row.receiptName
-                                  ? <a className="button button-quiet" href={api.expenseReceiptUrl(row.id)}>Download</a>
+                                  ? <a className="button button-quiet" href={api.expenseReceiptUrl(row.id)}>{t('Download')}</a>
                                   : '—'}
                               </td>
                               <td className="row-actions">
@@ -1112,7 +1190,7 @@ export function Finance({ forcedTab } = {}) {
                                     await loadList();
                                     if (selectedId) await loadLedger(selectedId);
                                   } catch (err) { toast.error(err.message); }
-                                }}>Pay</button>
+                                }}>{t('Pay')}</button>
                                 <button className="button button-quiet" type="button" disabled={busy} onClick={async () => {
                                   const reason = window.prompt('Reason') || '';
                                   if (!reason) return;
@@ -1121,7 +1199,7 @@ export function Finance({ forcedTab } = {}) {
                                     toast.success('Refused');
                                     loadList();
                                   } catch (err) { toast.error(err.message); }
-                                }}>Refuse</button>
+                                }}>{t('Refuse')}</button>
                               </td>
                             </tr>
                           ))}
@@ -1133,10 +1211,10 @@ export function Finance({ forcedTab } = {}) {
 
                 {tab === 'own' && (queueFilter === 'all' || queueFilter === 'allowances') ? (
                   <div className="table-wrap">
-                    <h3>Allowances</h3>
+                    <h3>{t('Allowances')}</h3>
                     {allowancesForTab.length ? (
                       <table>
-                        <thead><tr><th>Worker</th><th>Type</th><th>Period</th><th>Amount</th><th>Proof</th><th /></tr></thead>
+                        <thead><tr><th>{t('Worker')}</th><th>{t('Type')}</th><th>{t('Period')}</th><th>{t('Amount')}</th><th>{t('Proof')}</th><th /></tr></thead>
                         <tbody>
                           {allowancesForTab.map((row) => (
                             <tr key={row.id}>
@@ -1146,7 +1224,7 @@ export function Finance({ forcedTab } = {}) {
                               <td>{row.amount}</td>
                               <td>
                                 {row.hasProof
-                                  ? <a className="button button-quiet" href={api.allowanceClaimProofUrl(row.id)}>Download</a>
+                                  ? <a className="button button-quiet" href={api.allowanceClaimProofUrl(row.id)}>{t('Download')}</a>
                                   : '—'}
                               </td>
                               <td className="row-actions">
@@ -1157,7 +1235,7 @@ export function Finance({ forcedTab } = {}) {
                                     window.dispatchEvent(new Event('egbe-queues'));
                                     loadList();
                                   } catch (err) { toast.error(err.message); }
-                                }}>Approve</button>
+                                }}>{t('Approve')}</button>
                                 <button className="button button-quiet" type="button" disabled={busy} onClick={async () => {
                                   const reason = window.prompt('Reason') || '';
                                   if (!reason) return;
@@ -1166,7 +1244,7 @@ export function Finance({ forcedTab } = {}) {
                                     toast.success('Refused');
                                     loadList();
                                   } catch (err) { toast.error(err.message); }
-                                }}>Refuse</button>
+                                }}>{t('Refuse')}</button>
                               </td>
                             </tr>
                           ))}
@@ -1178,12 +1256,12 @@ export function Finance({ forcedTab } = {}) {
               </SectionCard>
 
               {selectedId ? (
-                <SectionCard title="Record advance" lede="When marked paid, the amount is debited on the ledger immediately.">
+                <SectionCard title={t('Record advance')} lede="When marked paid, the amount is debited on the ledger immediately.">
                   <form className="grid" onSubmit={createAdvance}>
                     <label>Type
                       <select value={advanceDraft.kind} onChange={(e) => setAdvanceDraft({ ...advanceDraft, kind: e.target.value })}>
-                        <option value="advance">Advance</option>
-                        <option value="loan">Loan</option>
+                        <option value="advance">{t('Advance')}</option>
+                        <option value="loan">{t('Loan')}</option>
                       </select>
                     </label>
                     <label>Amount
@@ -1206,7 +1284,7 @@ export function Finance({ forcedTab } = {}) {
                   </form>
                 </SectionCard>
               ) : (
-                <SectionCard title="Record advance" lede="Select a worker to record an advance or loan.">
+                <SectionCard title={t('Record advance')} lede="Select a worker to record an advance or loan.">
                   <p className="hint">Choose a worker from the list first.</p>
                 </SectionCard>
               )}

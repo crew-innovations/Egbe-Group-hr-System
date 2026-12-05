@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
 
 export function MeAccount() {
+  const { t } = useT();
   const [account, setAccount] = useState(null);
   const [emailDraft, setEmailDraft] = useState('');
   const [emailPassword, setEmailPassword] = useState('');
@@ -55,15 +57,15 @@ export function MeAccount() {
 
   return (
     <ListShell
-      eyebrow="Your page"
-      title="Account"
+      eyebrow={t('Your page')}
+      title={t('Account')}
       lede="Change the email or password you use to sign in. You cannot delete this login yourself."
       stats={[
-        { key: 'email', label: 'Signed in as', value: account.email, tone: 'green', icon: '@' },
+        { key: 'email', label: t('Signed in as'), value: account.email, tone: 'green', icon: '@' },
       ]}
       tabs={[
-        { value: 'email', label: 'Email' },
-        { value: 'password', label: 'Password' },
+        { value: 'email', label: t('Email') },
+        { value: 'password', label: t('Password') },
       ]}
       tab={tab}
       onTab={setTab}
@@ -72,27 +74,27 @@ export function MeAccount() {
       {message ? <p className="banner">{message}</p> : null}
 
       {tab === 'email' ? (
-        <SectionCard title="Email">
-          <p className="hint">Signed in as <strong>{account.email}</strong></p>
+        <SectionCard title={t('Email')}>
+          <p className="hint">{t('Signed in as')}<strong>{account.email}</strong></p>
           <form onSubmit={saveEmail}>
             <div className="field-stack">
-              <label>New email<input type="email" required value={emailDraft} onChange={(event) => setEmailDraft(event.target.value)} /></label>
-              <label>Current password<input type="password" required value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} /></label>
+              <label>{t('New email')}<input type="email" required value={emailDraft} onChange={(event) => setEmailDraft(event.target.value)} /></label>
+              <label>{t('Current password')}<input type="password" required value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} /></label>
             </div>
             <div className="form-actions">
-              <button className="button" type="submit">Save email</button>
+              <button className="button" type="submit">{t('Save email')}</button>
             </div>
           </form>
         </SectionCard>
       ) : (
-        <SectionCard title="Password">
+        <SectionCard title={t('Password')}>
           <form onSubmit={savePassword}>
             <div className="field-stack">
-              <label>Current password<input type="password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
-              <label>New password<input type="password" required minLength={8} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
+              <label>{t('Current password')}<input type="password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
+              <label>{t('New password')}<input type="password" required minLength={8} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
             </div>
             <div className="form-actions">
-              <button className="button" type="submit">Change password</button>
+              <button className="button" type="submit">{t('Change password')}</button>
             </div>
           </form>
         </SectionCard>

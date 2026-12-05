@@ -20,10 +20,12 @@ const Client = lazy(() => import('./screens/Client').then((m) => ({ default: m.C
 const ClientHome = lazy(() => import('./screens/ClientHome').then((m) => ({ default: m.ClientHome })));
 const ClientInvoices = lazy(() => import('./screens/ClientInvoices').then((m) => ({ default: m.ClientInvoices })));
 const Clients = lazy(() => import('./screens/Clients').then((m) => ({ default: m.Clients })));
+const ClientRequests = lazy(() => import('./screens/ClientRequests').then((m) => ({ default: m.ClientRequests })));
 const ClientShell = lazy(() => import('./screens/ClientShell').then((m) => ({ default: m.ClientShell })));
 const ClientTimesheets = lazy(() => import('./screens/ClientTimesheets').then((m) => ({ default: m.ClientTimesheets })));
 const Contract = lazy(() => import('./screens/Contract').then((m) => ({ default: m.Contract })));
 const Contracts = lazy(() => import('./screens/Contracts').then((m) => ({ default: m.Contracts })));
+const ForgotPassword = lazy(() => import('./screens/ForgotPassword').then((m) => ({ default: m.ForgotPassword })));
 const Forbidden = lazy(() => import('./screens/Forbidden').then((m) => ({ default: m.Forbidden })));
 const Invoice = lazy(() => import('./screens/Invoice').then((m) => ({ default: m.Invoice })));
 const Invoices = lazy(() => import('./screens/Invoices').then((m) => ({ default: m.Invoices })));
@@ -85,9 +87,12 @@ export function App() {
       <Routes>
         <Route path="/apply" element={<Apply />} />
         <Route path="/hr/login" element={<Login portal="hr" />} />
+        <Route path="/hr/forgot" element={<ForgotPassword portal="hr" />} />
         <Route path="/hr/register" element={<Register />} />
         <Route path="/me/login" element={<Login portal="me" />} />
+        <Route path="/me/forgot" element={<ForgotPassword portal="me" />} />
         <Route path="/client/login" element={<Login portal="client" />} />
+        <Route path="/client/forgot" element={<ForgotPassword portal="client" />} />
         <Route path="/hr" element={<Gate portal="hr"><Shell /></Gate>}>
           <Route index element={<Home />} />
           <Route path="workers" element={<Workers />} />
@@ -107,6 +112,7 @@ export function App() {
           <Route path="candidates/:id" element={<Candidate />} />
           <Route path="clients" element={<Clients />} />
           <Route path="clients/:id" element={<Client />} />
+          <Route path="client-requests" element={<ClientRequests />} />
           <Route path="sites" element={<Sites />} />
           <Route path="sites/:id" element={<Site />} />
           <Route path="contracts" element={<Contracts />} />

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { ListTabs } from '../components/ListShell';
 import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
@@ -25,6 +26,7 @@ function mondayOf(dateIso) {
 
 export function Payroll() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const viewParam = params.get('tab');
@@ -166,11 +168,11 @@ export function Payroll() {
     <section className="page">
       <div className="page-head">
         <div>
-          <p className="eyebrow">Payroll</p>
-          <h1>Payroll</h1>
+          <p className="eyebrow">{t('Payroll')}</p>
+          <h1>{t('Payroll')}</h1>
           <p className="lede">
             Own staff: calculate → Approve → Mark paid. Supplied staff: pay unpaid accepted shifts.
-            Queues: <Link to="/hr/money">Money</Link> · Client receipts: <Link to="/hr/invoices">Invoices</Link>.
+            Queues: <Link to="/hr/money">{t('Money')}</Link> · Client receipts: <Link to="/hr/invoices">{t('Invoices')}</Link>.
           </p>
         </div>
       </div>
@@ -178,11 +180,11 @@ export function Payroll() {
 
       <ListTabs
         tabs={[
-          { value: 'profile', label: 'Profile pay', count: profilePay.length || undefined },
-          { value: 'balances', label: 'Balances' },
-          { value: 'runs', label: 'Own pay runs', count: runs.length || undefined },
-          { value: 'mark-paid', label: 'Mark paid', count: lockedRuns.length || undefined },
-          { value: 'supplied', label: 'Supplied pay' },
+          { value: 'profile', label: t('Profile pay'), count: profilePay.length || undefined },
+          { value: 'balances', label: t('Balances') },
+          { value: 'runs', label: t('Own pay runs'), count: runs.length || undefined },
+          { value: 'mark-paid', label: t('Mark paid'), count: lockedRuns.length || undefined },
+          { value: 'supplied', label: t('Supplied pay') },
         ]}
         value={view}
         onChange={changeView}
@@ -193,16 +195,16 @@ export function Payroll() {
           <table>
             <thead>
               <tr>
-                <th>Worker</th>
-                <th>Trade</th>
-                <th>Basis</th>
-                <th>Rate</th>
-                <th>Housing</th>
-                <th>Transport</th>
-                <th>Food</th>
-                <th>Other</th>
-                <th>Site overrides</th>
-                <th>Notes</th>
+                <th>{t('Worker')}</th>
+                <th>{t('Trade')}</th>
+                <th>{t('Basis')}</th>
+                <th>{t('Rate')}</th>
+                <th>{t('Housing')}</th>
+                <th>{t('Transport')}</th>
+                <th>{t('Food')}</th>
+                <th>{t('Other')}</th>
+                <th>{t('Site overrides')}</th>
+                <th>{t('Notes')}</th>
               </tr>
             </thead>
             <tbody>
@@ -233,21 +235,21 @@ export function Payroll() {
             <label>Period
               <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} />
             </label>
-            <button className="button button-quiet" type="button" onClick={loadBalances}>Refresh</button>
+            <button className="button button-quiet" type="button" onClick={loadBalances}>{t('Refresh')}</button>
           </div>
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Worker</th>
-                  <th>Basis</th>
-                  <th>Rate</th>
-                  <th>Site override</th>
-                  <th>Earned</th>
-                  <th>Paid</th>
-                  <th>Advances open</th>
-                  <th>Still to pay</th>
-                  <th>Status</th>
+                  <th>{t('Worker')}</th>
+                  <th>{t('Basis')}</th>
+                  <th>{t('Rate')}</th>
+                  <th>{t('Site override')}</th>
+                  <th>{t('Earned')}</th>
+                  <th>{t('Paid')}</th>
+                  <th>{t('Advances open')}</th>
+                  <th>{t('Still to pay')}</th>
+                  <th>{t('Status')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -289,23 +291,23 @@ export function Payroll() {
             </label>
             <label>Run type
               <select value={runType} onChange={(e) => setRunType(e.target.value)}>
-                <option value="monthly">Monthly</option>
-                <option value="final">Final settlement</option>
+                <option value="monthly">{t('Monthly')}</option>
+                <option value="final">{t('Final settlement')}</option>
               </select>
             </label>
-            <button className="button" type="button" onClick={calculate}>Calculate / refresh draft</button>
+            <button className="button" type="button" onClick={calculate}>{t('Calculate / refresh draft')}</button>
           </div>
 
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Period</th><th>Type</th><th>Status</th><th /></tr></thead>
+              <thead><tr><th>{t('Period')}</th><th>{t('Type')}</th><th>{t('Status')}</th><th /></tr></thead>
               <tbody>
                 {runs.map((run) => (
                   <tr key={run.id}>
                     <td>{run.period}</td>
                     <td>{run.runType}</td>
-                    <td><span className="pill">{run.status}</span></td>
-                    <td><button className="button button-quiet" type="button" onClick={() => openRun(run.id)}>Open</button></td>
+                    <td><span className="pill">{statusLabel(t, run.status)}</span></td>
+                    <td><button className="button button-quiet" type="button" onClick={() => openRun(run.id)}>{t('Open')}</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -327,7 +329,7 @@ export function Payroll() {
                 ) : null}
                 {active.run.status === 'locked' ? (
                   <>
-                    <a className="button" href={api.payrollWpsUrl(active.run.id)}>Download WPS SIF</a>
+                    <a className="button" href={api.payrollWpsUrl(active.run.id)}>{t('Download WPS SIF')}</a>
                     <button className="button" type="button" disabled={busy} onClick={() => step('paid')}>
                       {busy ? 'Saving…' : 'Mark salary paid'}
                     </button>
@@ -341,12 +343,12 @@ export function Payroll() {
                 <table>
                   <thead>
                     <tr>
-                      <th>Worker</th>
-                      <th>Gross</th>
-                      <th>Net</th>
+                      <th>{t('Worker')}</th>
+                      <th>{t('Gross')}</th>
+                      <th>{t('Net')}</th>
                       <th>Prior ({active.priorPeriod})</th>
                       <th>Δ</th>
-                      <th>WPS</th>
+                      <th>{t('WPS')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -365,10 +367,10 @@ export function Payroll() {
               </div>
               {slips.length ? (
                 <>
-                  <h3>Published payslips</h3>
+                  <h3>{t('Published payslips')}</h3>
                   <div className="table-wrap">
                     <table>
-                      <thead><tr><th>Worker</th><th>Net</th><th /></tr></thead>
+                      <thead><tr><th>{t('Worker')}</th><th>{t('Net')}</th><th /></tr></thead>
                       <tbody>
                         {slips.map((slip) => (
                           <tr key={slip.id}>
@@ -384,9 +386,9 @@ export function Payroll() {
                                   downloadHref: api.payslipPdfUrl(slip.id, { download: true }),
                                 })}
                               >
-                                Preview
+                                {t('Preview')}
                               </button>
-                              <a className="button button-quiet" href={api.payslipPdfUrl(slip.id, { download: true })}>Download</a>
+                              <a className="button button-quiet" href={api.payslipPdfUrl(slip.id, { download: true })}>{t('Download')}</a>
                             </td>
                           </tr>
                         ))}
@@ -409,7 +411,7 @@ export function Payroll() {
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Period</th><th>Type</th><th>Status</th><th /></tr>
+                  <tr><th>{t('Period')}</th><th>{t('Type')}</th><th>{t('Status')}</th><th /></tr>
                 </thead>
                 <tbody>
                   {lockedRuns.map((run) => (
@@ -418,7 +420,7 @@ export function Payroll() {
                       <td>{run.runType || 'monthly'}</td>
                       <td><span className="pill pill-warn">locked</span></td>
                       <td className="row-actions">
-                        <button className="button button-quiet" type="button" onClick={() => { changeView('runs'); openRun(run.id); }}>Open</button>
+                        <button className="button button-quiet" type="button" onClick={() => { changeView('runs'); openRun(run.id); }}>{t('Open')}</button>
                         <button
                           className="button"
                           type="button"
@@ -465,9 +467,9 @@ export function Payroll() {
                   else setSuppliedPeriod(todayIso());
                 }}
               >
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-                <option value="monthly">Monthly</option>
+                <option value="daily">{t('Daily')}</option>
+                <option value="weekly">{t('Weekly')}</option>
+                <option value="monthly">{t('Monthly')}</option>
               </select>
             </label>
             <label>Period
@@ -477,8 +479,8 @@ export function Payroll() {
                 <input type="date" value={suppliedPeriod} onChange={(e) => setSuppliedPeriod(e.target.value)} />
               )}
             </label>
-            <button className="button button-quiet" type="button" onClick={loadSuppliedPreview}>Refresh</button>
-            <button className="button" type="button" onClick={paySupplied} disabled={!suppliedPreview?.lines?.length}>Pay period</button>
+            <button className="button button-quiet" type="button" onClick={loadSuppliedPreview}>{t('Refresh')}</button>
+            <button className="button" type="button" onClick={paySupplied} disabled={!suppliedPreview?.lines?.length}>{t('Pay period')}</button>
           </div>
           {suppliedPreview ? (
             <p className="hint">{suppliedPreview.from} → {suppliedPreview.to} · {suppliedPreview.lines.length} worker(s)</p>
@@ -487,13 +489,13 @@ export function Payroll() {
             <table>
               <thead>
                 <tr>
-                  <th>Worker</th>
-                  <th>Basis</th>
-                  <th>Rate</th>
-                  <th>Shifts</th>
-                  <th>Hours</th>
-                  <th>Suggested</th>
-                  <th>Pay amount</th>
+                  <th>{t('Worker')}</th>
+                  <th>{t('Basis')}</th>
+                  <th>{t('Rate')}</th>
+                  <th>{t('Shifts')}</th>
+                  <th>{t('Hours')}</th>
+                  <th>{t('Suggested')}</th>
+                  <th>{t('Pay amount')}</th>
                 </tr>
               </thead>
               <tbody>

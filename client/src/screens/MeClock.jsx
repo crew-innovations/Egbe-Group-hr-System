@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
@@ -13,6 +14,7 @@ import { PageSkeleton } from './Skeleton';
 const GOOD_FRAMES_NEEDED = 3;
 
 export function MeClock() {
+  const { t } = useT();
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const submittingRef = useRef(false);
@@ -244,9 +246,9 @@ export function MeClock() {
 
   if (!data.privacyAccepted) {
     return (
-      <ListShell eyebrow="Clock" title="Attendance privacy" lede="Face and location are used only to confirm attendance at EGBE sites.">
+      <ListShell eyebrow={t('Clock')} title={t('Attendance privacy')} lede="Face and location are used only to confirm attendance at EGBE sites.">
         {error ? <p className="banner banner-bad">{error}</p> : null}
-        <SectionCard title="Before you continue">
+        <SectionCard title={t('Before you continue')}>
           <p>
             Sign-in is rejected if your face or location does not match the site.
             No caps or glasses — your face must match the photo HR enrolled.
@@ -261,16 +263,16 @@ export function MeClock() {
 
   if (pendingIn) {
     return (
-      <ListShell eyebrow="Clock" title="Waiting for review" lede="Your punch needs HR approval before the day continues.">
+      <ListShell eyebrow={t('Clock')} title={t('Waiting for review')} lede="Your punch needs HR approval before the day continues.">
         {error ? <p className="banner banner-bad">{error}</p> : null}
         {message ? <p className="banner">{message}</p> : null}
-        <SectionCard title="Pending sign-in">
+        <SectionCard title={t('Pending sign-in')}>
           <p>
             Your sign-in at <strong>{formatClockTime(pendingIn.punchedAt)}</strong> needs HR approval
             {pendingIn.exceptionReason ? ` (${pendingIn.exceptionReason})` : ''}.
           </p>
           <p className="hint">Sign-in is once per day. Sign out unlocks after an accepted sign-in.</p>
-          <p className="hint"><Link to="/me">Back to home</Link> · <Link to="/me/attendance">Attendance calendar</Link></p>
+          <p className="hint"><Link to="/me">{t('Back to home')}</Link> · <Link to="/me/attendance">{t('Attendance calendar')}</Link></p>
         </SectionCard>
       </ListShell>
     );
@@ -282,19 +284,19 @@ export function MeClock() {
 
   if (openIn) {
     return (
-      <ListShell eyebrow="Clock" title="Signed in" lede={`${openIn.clientName} / ${openIn.siteName}`}>
+      <ListShell eyebrow={t('Clock')} title={t('Signed in')} lede={`${openIn.clientName} / ${openIn.siteName}`}>
         {error ? <p className="banner banner-bad">{error}</p> : null}
         {message ? <p className="banner">{message}</p> : null}
         <div className="clock-dash clock-dash-compact">
           <div className="signed-chip">
             <span className="signed-dot" aria-hidden="true">✓</span>
-            <span>Signed in <strong>{formatClockTime(openIn.punchedAt)}</strong></span>
+            <span>{t('Signed in')}<strong>{formatClockTime(openIn.punchedAt)}</strong></span>
           </div>
           <p className="clock-meta">{openIn.clientName} / {openIn.siteName}</p>
           <p className="hint" style={{ color: 'rgba(247,244,239,0.8)' }}>{locationHint}</p>
           <button className="button button-signout" type="button" disabled={locating || !location} onClick={signOutPunch}>
             <Icon name="signout" />
-            Sign out
+            {t('Sign out')}
           </button>
           <p className="hint" style={{ color: 'rgba(247,244,239,0.75)' }}>Only sign out is available now. Sign-in stays closed until tomorrow.</p>
         </div>
@@ -305,14 +307,14 @@ export function MeClock() {
   if (dayDone) {
     const autoOut = (data.punches || []).find((row) => row.kind === 'out' && row.source === 'auto');
     return (
-      <ListShell eyebrow="Clock" title="Done for today" lede="Sign-in opens again tomorrow.">
+      <ListShell eyebrow={t('Clock')} title={t('Done for today')} lede="Sign-in opens again tomorrow.">
         {message ? <p className="banner">{message}</p> : null}
-        <SectionCard title="Attendance complete">
+        <SectionCard title={t('Attendance complete')}>
           <p>You already completed attendance for today.</p>
           {autoOut ? (
             <p className="hint">You were automatically signed out after 12 hours ({formatClockTime(autoOut.punchedAt)}).</p>
           ) : null}
-          <p className="hint"><Link to="/me">Back to home</Link> · <Link to="/me/attendance">Attendance calendar</Link></p>
+          <p className="hint"><Link to="/me">{t('Back to home')}</Link> · <Link to="/me/attendance">{t('Attendance calendar')}</Link></p>
         </SectionCard>
       </ListShell>
     );
@@ -320,13 +322,13 @@ export function MeClock() {
 
   return (
     <ListShell
-      eyebrow="Clock"
-      title="Sign in"
+      eyebrow={t('Clock')}
+      title={t('Sign in')}
       lede="Face scans automatically. No caps or glasses. Must match your enrolled photo."
       stats={[
-        { key: 'sites', label: 'Sites today', value: data.sites.length, tone: 'green', icon: 'S' },
-        { key: 'loc', label: 'Location', value: location ? 'Ready' : 'Needed', tone: location ? 'green' : 'gold', icon: 'GPS' },
-        { key: 'face', label: 'Face', value: data.hasFacePhoto ? 'On file' : 'Missing', tone: data.hasFacePhoto ? 'green' : 'gold', icon: 'F' },
+        { key: 'sites', label: t('Sites today'), value: data.sites.length, tone: 'green', icon: 'S' },
+        { key: 'loc', label: t('Location'), value: location ? 'Ready' : 'Needed', tone: location ? 'green' : 'gold', icon: 'GPS' },
+        { key: 'face', label: t('Face'), value: data.hasFacePhoto ? 'On file' : 'Missing', tone: data.hasFacePhoto ? 'green' : 'gold', icon: 'F' },
       ]}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
@@ -344,7 +346,7 @@ export function MeClock() {
           Add a face photo on <Link to="/me/profile">your profile</Link>, or use a PIN if HR set one.
         </p>
       ) : null}
-      <SectionCard title="Today’s punch">
+      <SectionCard title={t('Today’s punch')}>
         <div className="field-stack">
           <label>Site / shift
             <select required value={`${siteId}|${shiftId}`} onChange={(e) => {
@@ -353,7 +355,7 @@ export function MeClock() {
               setShiftId(nextShift || '');
               goodFramesRef.current = 0;
             }}>
-              {data.sites.length === 0 ? <option value="">No rostered site today</option> : null}
+              {data.sites.length === 0 ? <option value="">{t('No rostered site today')}</option> : null}
               {data.sites.map((site) => (
                 <option key={`${site.siteId}-${site.shiftId || 'p'}`} value={`${site.siteId}|${site.shiftId || ''}`}>
                   {site.clientName} / {site.siteName}
@@ -365,7 +367,7 @@ export function MeClock() {
         </div>
         <p className={location ? 'hint' : 'banner banner-bad'}>{locationHint}</p>
         {!location ? (
-          <button className="button button-quiet" type="button" onClick={refreshLocation}>Retry location</button>
+          <button className="button button-quiet" type="button" onClick={refreshLocation}>{t('Retry location')}</button>
         ) : null}
 
         {!usePin ? (

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
 
@@ -27,6 +28,7 @@ function receivedLabel(value) {
 
 export function Candidates() {
   const { user } = useAuth();
+  const { t } = useT();
   const [params, setParams] = useSearchParams();
   const status = params.get('status') || 'all';
   const search = params.get('search') || '';
@@ -34,6 +36,10 @@ export function Candidates() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [selected, setSelected] = useState({});
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [hireType, setHireType] = useState('transfer');
+  const [relationship, setRelationship] = useState('supplied');
 
   function load() {
     api.candidates('').then((data) => setRows(data.candidates || [])).catch((err) => setError(err.message));
@@ -45,13 +51,20 @@ export function Candidates() {
   }, [user.caps.candidateRead]);
 
   const counts = useMemo(() => {
-    const base = { all: rows.length, new: 0, screening: 0, hold: 0, placed: 0, rejected: 0, today: 0 };
+    const base = {
+      all: rows.length, new: 0, screening: 0, interview: 0, offer: 0, hold: 0, placed: 0, rejected: 0, today: 0,
+    };
     for (const row of rows) {
       if (base[row.status] != null) base[row.status] += 1;
       if (isToday(row.createdAt || row.receivedAt || row.created_at)) base.today += 1;
     }
     return base;
   }, [rows]);
+
+  const selectedIds = useMemo(
+    () => Object.entries(selected).filter(([, on]) => on).map(([id]) => Number(id)),
+    [selected],
+  );
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -93,6 +106,27 @@ export function Candidates() {
     }
   }
 
+  async function bulkHire() {
+    if (!selectedIds.length) return;
+    setBulkBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const result = await api.convertCandidatesBulk({
+        ids: selectedIds,
+        relationship,
+        hireType,
+      });
+      setMessage(`Hired ${result.created?.length || 0}. Skipped ${result.skipped?.length || 0}.`);
+      setSelected({});
+      load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   function exportCsv() {
     const lines = [
       ['Reference', 'Name', 'Phone', 'Trade', 'Vacancy', 'Status', 'Source'],
@@ -113,36 +147,38 @@ export function Candidates() {
   return (
     <>
       <ListShell
-        eyebrow="Recruitment"
-        title="Candidates"
-        lede="Every application, from the website or added by hand, from first contact to placed or rejected."
-        secondary={<button className="button button-quiet" type="button" onClick={exportCsv}>Export</button>}
+        eyebrow={t('nav.group.people')}
+        title={t('candidates.title')}
+        lede={t('candidates.lede')}
+        secondary={<button className="button button-quiet" type="button" onClick={exportCsv}>{t('Export')}</button>}
         primary={user.caps.candidateWrite ? (
           <button className="button" type="button" disabled={syncing} onClick={syncFromWebsite}>
-            {syncing ? 'Syncing…' : 'Sync from website'}
+            {syncing ? t('candidates.syncing') : t('candidates.sync')}
           </button>
         ) : null}
         stats={[
-          { key: 'today', label: 'New today', value: counts.today, hint: 'Received today', tone: 'gold', icon: '✦' },
-          { key: 'new', label: 'New / open', value: counts.new, hint: 'Waiting to be read', to: '/hr/candidates?status=new', tone: counts.new ? 'bad' : 'green', icon: 'N' },
-          { key: 'screening', label: 'Screening', value: counts.screening, to: '/hr/candidates?status=screening', tone: 'green', icon: 'S' },
-          { key: 'placed', label: 'Placed', value: counts.placed, to: '/hr/candidates?status=placed', tone: 'green', icon: '✓' },
+          { key: 'today', label: t('New today'), value: counts.today, hint: t('Received today'), tone: 'gold', icon: '✦' },
+          { key: 'new', label: t('New / open'), value: counts.new, hint: t('Waiting to be read'), to: '/hr/candidates?status=new', tone: counts.new ? 'bad' : 'green', icon: 'N' },
+          { key: 'screening', label: t('Screening'), value: counts.screening, to: '/hr/candidates?status=screening', tone: 'green', icon: 'S' },
+          { key: 'placed', label: t('Placed'), value: counts.placed, to: '/hr/candidates?status=placed', tone: 'green', icon: '✓' },
         ]}
         tabs={[
-          { value: 'new', label: 'New', count: counts.new },
-          { value: 'screening', label: 'Screening', count: counts.screening },
-          { value: 'hold', label: 'On hold', count: counts.hold },
-          { value: 'placed', label: 'Placed', count: counts.placed },
-          { value: 'rejected', label: 'Rejected', count: counts.rejected },
-          { value: 'all', label: 'All', count: counts.all },
+          { value: 'new', label: t('Applied'), count: counts.new },
+          { value: 'screening', label: t('Screened'), count: counts.screening },
+          { value: 'interview', label: t('Interview'), count: counts.interview },
+          { value: 'offer', label: t('Offer'), count: counts.offer },
+          { value: 'hold', label: t('On hold'), count: counts.hold },
+          { value: 'placed', label: t('Hired'), count: counts.placed },
+          { value: 'rejected', label: t('Rejected'), count: counts.rejected },
+          { value: 'all', label: t('All'), count: counts.all },
         ]}
         tab={status}
         onTab={(value) => setFilter('status', value)}
         toolbar={(
-          <label>Search
+          <label>{t('Search')}
             <input
               value={search}
-              placeholder="Name, phone, trade, vacancy"
+              placeholder={t('candidates.searchPh')}
               onChange={(event) => setFilter('search', event.target.value)}
             />
           </label>
@@ -150,30 +186,66 @@ export function Candidates() {
       >
         {error ? <p className="banner banner-bad">{error}</p> : null}
         {message ? <p className="banner">{message}</p> : null}
+        {user.caps.candidateWrite && selectedIds.length ? (
+          <div className="actions" style={{ marginBottom: '0.75rem' }}>
+            <span className="hint">{selectedIds.length} selected</span>
+            <label>Relationship
+              <select value={relationship} onChange={(e) => setRelationship(e.target.value)}>
+                <option value="supplied">{t('Supplied')}</option>
+                <option value="own">{t('Own')}</option>
+              </select>
+            </label>
+            <label>Hire type
+              <select value={hireType} onChange={(e) => setHireType(e.target.value)}>
+                <option value="transfer">{t('Transfer')}</option>
+                <option value="overseas">{t('Overseas')}</option>
+                <option value="partTime">{t('Part-time')}</option>
+                <option value="office">{t('Office')}</option>
+              </select>
+            </label>
+            <button className="button" type="button" disabled={bulkBusy} onClick={bulkHire}>
+              {bulkBusy ? 'Hiring…' : 'Bulk hire'}
+            </button>
+          </div>
+        ) : null}
         {visible.length === 0 ? <div className="empty-card">No candidates match this view.</div> : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Trade</th>
-                  <th>Source</th>
-                  <th>Stage</th>
-                  <th>Vacancy</th>
-                  <th>Received</th>
+                  {user.caps.candidateWrite ? <th /> : null}
+                  <th>{t('Name')}</th>
+                  <th>{t('Trade')}</th>
+                  <th>{t('Source')}</th>
+                  <th>{t('Stage')}</th>
+                  <th>{t('Vacancy')}</th>
+                  <th>{t('Received')}</th>
                   {user.caps.candidateWrite ? <th></th> : null}
                 </tr>
               </thead>
               <tbody>
                 {visible.map((row) => (
                   <tr key={row.id}>
+                    {user.caps.candidateWrite ? (
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selected[row.id])}
+                          disabled={row.status === 'placed'}
+                          onChange={(event) => setSelected((current) => ({ ...current, [row.id]: event.target.checked }))}
+                        />
+                      </td>
+                    ) : null}
                     <td>
                       <Link to={`/hr/candidates/${row.id}`}><strong>{row.name}</strong></Link>
                       <div className="hint">{row.phone || row.email || row.reference}</div>
+                      {row.whatsappUrl ? (
+                        <div className="hint"><a href={row.whatsappUrl} target="_blank" rel="noreferrer">{t('WhatsApp')}</a></div>
+                      ) : null}
                     </td>
                     <td>{row.trade || '—'}</td>
-                    <td>{row.wpId ? <span className="pill">Website</span> : <span className="pill">Manual</span>}</td>
-                    <td><span className={row.status === 'rejected' ? 'pill pill-bad' : row.status === 'new' ? 'pill pill-warn' : 'pill'}>{row.status}</span></td>
+                    <td>{row.wpId ? <span className="pill">{t('Website')}</span> : <span className="pill">{t('Manual')}</span>}</td>
+                    <td><span className={row.status === 'rejected' ? 'pill pill-bad' : row.status === 'new' ? 'pill pill-warn' : 'pill'}>{statusLabel(t, row.status)}</span></td>
                     <td>{row.vacancyTitle || '—'}</td>
                     <td>{receivedLabel(row.createdAt || row.receivedAt || row.created_at)}</td>
                     {user.caps.candidateWrite ? (

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { Icon } from '../icons';
 
 export function NotificationsBell() {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState([]);
   const [unread, setUnread] = useState(0);
@@ -60,8 +62,8 @@ export function NotificationsBell() {
       <button
         className="button button-quiet notif-bell"
         type="button"
-        aria-label="Notifications"
-        title="Notifications"
+        aria-label={t('Notifications')}
+        title={t('Notifications')}
         onClick={() => setOpen((value) => !value)}
       >
         <Icon name="bell" />
@@ -70,7 +72,7 @@ export function NotificationsBell() {
       {open ? (
         <div className="notif-panel">
           <div className="notif-head">
-            <strong>Notifications</strong>
+            <strong>{t('Notifications')}</strong>
             {unread > 0 ? (
               <button className="button button-quiet" type="button" onClick={markAll}>Mark all read</button>
             ) : null}

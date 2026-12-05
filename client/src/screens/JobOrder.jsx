@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
 
@@ -54,6 +55,7 @@ function emptySlots(count) {
 export function JobOrder() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { t } = useT();
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [sites, setSites] = useState([]);
@@ -199,25 +201,25 @@ export function JobOrder() {
   return (
     <DetailShell
       crumbs={[
-        { label: 'Job orders', to: '/hr/job-orders' },
+        { label: t('Job orders'), to: '/hr/job-orders' },
         { label: order.ref || `JO-${order.id}` },
       ]}
       title={order.ref || `JO-${order.id}`}
       subtitle={`${order.clientName} · ${order.trade || 'Any trade'} · ${order.headcount}/day × ${order.dayCount || 1} days`}
       pills={[
         { label: order.status, tone: order.status === 'open' ? 'warn' : undefined },
-        order.siteName ? { label: order.siteName } : { label: 'No site', tone: 'warn' },
-        order.clientBillAmount ? { label: `Bill AED ${order.clientBillAmount}` } : { label: 'No bill amount', tone: 'warn' },
-        order.billingStatus === 'billed' ? { label: 'Billed' } : { label: 'Unbilled', tone: 'warn' },
+        order.siteName ? { label: order.siteName } : { label: t('No site'), tone: 'warn' },
+        order.clientBillAmount ? { label: `Bill AED ${order.clientBillAmount}` } : { label: t('No bill amount'), tone: 'warn' },
+        order.billingStatus === 'billed' ? { label: t('Billed') } : { label: t('Unbilled'), tone: 'warn' },
         order.contractId
           ? { label: order.contractReference || `Contract #${order.contractId}` }
-          : { label: 'No contract', tone: 'warn' },
+          : { label: t('No contract'), tone: 'warn' },
       ]}
       moreActions={(
         <>
-          <Link className="button button-quiet" to="/hr/board">Open board</Link>
+          <Link className="button button-quiet" to="/hr/board">{t('Open board')}</Link>
           {order.contractId ? (
-            <Link className="button button-quiet" to={`/hr/contracts/${order.contractId}`}>Open contract</Link>
+            <Link className="button button-quiet" to={`/hr/contracts/${order.contractId}`}>{t('Open contract')}</Link>
           ) : null}
         </>
       )}
@@ -227,9 +229,9 @@ export function JobOrder() {
           : null
       }
       tabs={[
-        { value: 'details', label: 'Details' },
-        { value: 'assign', label: 'Assign crew' },
-        { value: 'shifts', label: 'Shifts', count: data.shifts?.length || 0 },
+        { value: 'details', label: t('Details') },
+        { value: 'assign', label: t('Assign crew') },
+        { value: 'shifts', label: t('Shifts'), count: data.shifts?.length || 0 },
       ]}
       tab={tab}
       onTab={setTab}
@@ -240,9 +242,9 @@ export function JobOrder() {
 
       {tab === 'details' ? (
         <>
-          <SectionCard title="Client & site">
+          <SectionCard title={t('Client & site')}>
             <div className="grid">
-              <p><strong>Client</strong><br /><Link to={`/hr/clients/${order.clientId}`}>{order.clientName}</Link></p>
+              <p><strong>{t('Client')}</strong><br /><Link to={`/hr/clients/${order.clientId}`}>{order.clientName}</Link></p>
               <label>Site
                 <select
                   disabled={!canWrite}
@@ -262,17 +264,17 @@ export function JobOrder() {
               </label>
               <label>Status
                 <select disabled={!canWrite} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                  <option value="open">Open</option>
-                  <option value="rostered">Rostered</option>
-                  <option value="active">Active</option>
-                  <option value="closed">Closed</option>
-                  <option value="cancelled">Cancelled</option>
+                  <option value="open">{t('Open')}</option>
+                  <option value="rostered">{t('Rostered')}</option>
+                  <option value="active">{t('Active')}</option>
+                  <option value="closed">{t('Closed')}</option>
+                  <option value="cancelled">{t('Cancelled')}</option>
                 </select>
               </label>
             </div>
           </SectionCard>
 
-          <SectionCard title="Workers, days & client bill">
+          <SectionCard title={t('Workers, days & client bill')}>
             <div className="grid">
               <label>Trade
                 <input disabled={!canWrite} value={form.trade} onChange={(e) => setForm({ ...form, trade: e.target.value })} />
@@ -330,7 +332,7 @@ export function JobOrder() {
           </SectionCard>
 
           <SectionCard
-            title="Contract"
+            title={t('Contract')}
             lede="Create a project contract from this order’s client, site, days, headcount, and bill amount."
             actions={order.contractId ? (
               <Link className="button" to={`/hr/contracts/${order.contractId}`}>
@@ -352,14 +354,14 @@ export function JobOrder() {
             )}
           </SectionCard>
 
-          <SectionCard title="Notes">
+          <SectionCard title={t('Notes')}>
             <label>Internal notes
               <textarea disabled={!canWrite} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
             </label>
             {canWrite ? (
               <div className="form-actions">
                 <button className="button" type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
-                <button className="button button-quiet" type="button" onClick={() => navigate('/hr/job-orders')}>Back to list</button>
+                <button className="button button-quiet" type="button" onClick={() => navigate('/hr/job-orders')}>{t('Back to list')}</button>
               </div>
             ) : null}
           </SectionCard>
@@ -368,7 +370,7 @@ export function JobOrder() {
 
       {tab === 'assign' ? (
         <SectionCard
-          title="Assign workers"
+          title={t('Assign workers')}
           lede="Choose same crew for every day, or different workers per day. Enter pay per day. Shifts stay pending until workers accept."
         >
           {!order.siteId || !order.startDate ? (
@@ -377,17 +379,17 @@ export function JobOrder() {
             <>
               <div className="chips" style={{ marginTop: 0 }}>
                 <button type="button" className={`chip${assignMode === 'same' ? ' chip-on' : ''}`} onClick={() => setAssignMode('same')}>
-                  Same workers all days
+                  {t('Same workers all days')}
                 </button>
                 <button type="button" className={`chip${assignMode === 'different' ? ' chip-on' : ''}`} onClick={() => setAssignMode('different')}>
-                  Different workers per day
+                  {t('Different workers per day')}
                 </button>
               </div>
 
               {assignMode === 'same' ? (
                 <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
                   <table>
-                    <thead><tr><th>Slot</th><th>Worker</th><th>Pay / day (AED)</th></tr></thead>
+                    <thead><tr><th>{t('Slot')}</th><th>{t('Worker')}</th><th>{t('Pay / day (AED)')}</th></tr></thead>
                     <tbody>
                       {sameWorkers.map((slot, index) => (
                         <tr key={`same-${index}`}>
@@ -432,7 +434,7 @@ export function JobOrder() {
                     <div className="table-wrap" key={day.date}>
                       <h3>{day.date}</h3>
                       <table>
-                        <thead><tr><th>Slot</th><th>Worker</th><th>Pay / day (AED)</th></tr></thead>
+                        <thead><tr><th>{t('Slot')}</th><th>{t('Worker')}</th><th>{t('Pay / day (AED)')}</th></tr></thead>
                         <tbody>
                           {day.workers.map((slot, index) => (
                             <tr key={`${day.date}-${index}`}>
@@ -491,20 +493,20 @@ export function JobOrder() {
       ) : null}
 
       {tab === 'shifts' ? (
-        <SectionCard title="Assigned shifts" lede="Pending until each worker accepts.">
+        <SectionCard title={t('Assigned shifts')} lede="Pending until each worker accepts.">
           {!data.shifts?.length ? (
             <div className="empty-card">
               No shifts yet.
               {user.caps.roster ? (
                 <button className="button" type="button" style={{ marginTop: '0.75rem' }} onClick={() => setTab('assign')}>
-                  Assign crew
+                  {t('Assign crew')}
                 </button>
               ) : null}
             </div>
           ) : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Date</th><th>Worker</th><th>Time</th><th>Pay</th><th>Status</th></tr></thead>
+                <thead><tr><th>{t('Date')}</th><th>{t('Worker')}</th><th>{t('Time')}</th><th>{t('Pay')}</th><th>{t('Status')}</th></tr></thead>
                 <tbody>
                   {data.shifts.map((row) => (
                     <tr key={row.id}>

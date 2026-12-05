@@ -1,4 +1,5 @@
 import { query } from './db.js';
+import { sendMailSafe } from './mail.js';
 
 /** Roles that hold each office capability (mirrors routes.js caps; used because user.caps JSON can be stale). */
 const CAP_ROLES = {
@@ -7,6 +8,8 @@ const CAP_ROLES = {
   roster: ['administrator', 'hr', 'operations', 'supervisor'],
   attendance: ['administrator', 'hr', 'payroll', 'operations', 'supervisor'],
   timesheetApprove: ['administrator', 'hr', 'payroll', 'operations', 'supervisor'],
+  workerEditImmigration: ['administrator', 'hr', 'pro'],
+  expiryDigest: ['administrator', 'hr', 'pro'],
 };
 
 export function mapNotification(row) {
@@ -21,17 +24,36 @@ export function mapNotification(row) {
   };
 }
 
-export async function createNotification(userId, { title, body = '', link = '', kind = 'info' }) {
+async function emailUsers(userIds, { title, body = '', link = '' }) {
+  if (!userIds?.length || !title) return;
+  const users = await query(
+    `SELECT email FROM users WHERE id = ANY($1::int[]) AND email IS NOT NULL AND email <> ''`,
+    [userIds],
+  );
+  const base = String(process.env.APP_BASE_URL || '').replace(/\/$/, '');
+  const href = link && base ? `${base}${link.startsWith('/') ? link : `/${link}`}` : '';
+  await Promise.all(users.rows.map((row) => sendMailSafe({
+    to: row.email,
+    subject: `EGBE: ${title}`,
+    text: `${title}\n\n${body || ''}${href ? `\n\n${href}` : ''}`,
+    html: `<p><strong>${title}</strong></p><p>${body || ''}</p>${href ? `<p><a href="${href}">Open in EGBE</a></p>` : ''}`,
+  })));
+}
+
+export async function createNotification(userId, { title, body = '', link = '', kind = 'info', email = true }) {
   if (!userId || !title) return null;
   const saved = await query(
     `INSERT INTO notifications (user_id, title, body, link, kind)
      VALUES ($1, $2, $3, $4, $5) RETURNING *`,
     [userId, String(title).trim(), String(body || '').trim(), String(link || '').trim(), kind || 'info'],
   );
+  if (email && ['expiry', 'alert', 'password', 'request', 'advance', 'announcement'].includes(kind)) {
+    await emailUsers([userId], { title, body, link });
+  }
   return mapNotification(saved.rows[0]);
 }
 
-async function notifyUserIds(userIds, { title, body = '', link = '', kind = 'info' }) {
+async function notifyUserIds(userIds, { title, body = '', link = '', kind = 'info', email = true }) {
   const ids = [...new Set((userIds || []).map(Number).filter(Boolean))];
   if (!ids.length || !title) return;
   await query(
@@ -40,6 +62,9 @@ async function notifyUserIds(userIds, { title, body = '', link = '', kind = 'inf
      FROM unnest($1::int[]) AS x(user_id)`,
     [ids, String(title).trim(), String(body || '').trim(), String(link || '').trim(), kind || 'info'],
   );
+  if (email && ['expiry', 'alert', 'password', 'request', 'advance', 'announcement'].includes(kind)) {
+    await emailUsers(ids, { title, body, link });
+  }
 }
 
 export async function notifyWorkerUsers(workerId, payload) {
@@ -57,6 +82,16 @@ export async function notifyOfficeCap(cap, payload) {
   const users = await query(
     `SELECT id FROM users WHERE role = ANY($1::text[])`,
     [roles],
+  );
+  await notifyUserIds(users.rows.map((row) => row.id), payload);
+}
+
+export async function notifyOfficeRoles(roles, payload) {
+  const list = (roles || []).filter(Boolean);
+  if (!list.length) return;
+  const users = await query(
+    `SELECT id FROM users WHERE role = ANY($1::text[])`,
+    [list],
   );
   await notifyUserIds(users.rows.map((row) => row.id), payload);
 }

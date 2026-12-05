@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { ListShell, StatCard } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { useToast } from '../toast';
@@ -14,6 +15,7 @@ function money(value) {
 
 export function Accounts() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [tab, setTab] = useState('settle');
   const [summary, setSummary] = useState(null);
@@ -138,17 +140,17 @@ export function Accounts() {
 
   return (
     <ListShell
-      eyebrow="Finance"
-      title="Accounts"
+      eyebrow={t('Finance')}
+      title={t('Accounts')}
       lede="Mark worker salaries paid, record money received from clients, then review billed vs collected."
-      secondary={<button className="button button-quiet" type="button" onClick={exportCsv}>Export</button>}
-      primary={<Link className="button" to="/hr/payroll">Payroll</Link>}
+      secondary={<button className="button button-quiet" type="button" onClick={exportCsv}>{t('Export')}</button>}
+      primary={<Link className="button" to="/hr/payroll">{t('Payroll')}</Link>}
       stats={[
-        { key: 'billed', label: 'Billed', value: totals.billed, hint: 'Final invoices', tone: 'green', icon: 'B' },
-        { key: 'received', label: 'Received', value: totals.received, hint: 'Client payments recorded', tone: 'gold', icon: 'R' },
+        { key: 'billed', label: t('Billed'), value: totals.billed, hint: 'Final invoices', tone: 'green', icon: 'B' },
+        { key: 'received', label: t('Received'), value: totals.received, hint: 'Client payments recorded', tone: 'gold', icon: 'R' },
         {
           key: 'ar',
-          label: 'To collect',
+          label: t('To collect'),
           value: totals.openAr,
           hint: 'Open AR',
           to: '/hr/invoices',
@@ -157,7 +159,7 @@ export function Accounts() {
         },
         {
           key: 'adv',
-          label: 'Advances open',
+          label: t('Advances open'),
           value: totals.advancesOpen,
           hint: moneyWaiting ? `${moneyWaiting} waiting in queues` : 'Outstanding advances',
           to: '/hr/money',
@@ -166,9 +168,9 @@ export function Accounts() {
         },
       ]}
       tabs={[
-        { value: 'settle', label: 'Mark paid / received', count: lockedRuns.length + openInvoices.length },
-        { value: 'clients', label: 'By client', count: summary.clients.length },
-        { value: 'workers', label: 'By worker', count: summary.workers.length },
+        { value: 'settle', label: t('Mark paid / received'), count: lockedRuns.length + openInvoices.length },
+        { value: 'clients', label: t('By client'), count: summary.clients.length },
+        { value: 'workers', label: t('By worker'), count: summary.workers.length },
       ]}
       tab={tab}
       onTab={(value) => { setTab(value); setDetail(null); }}
@@ -177,15 +179,15 @@ export function Accounts() {
 
       <div className="hub-links">
         <Link className="hub-link" to="/hr/payroll">
-          <strong>Payroll</strong>
-          <span>Own pay runs → Lock → Mark salary paid</span>
+          <strong>{t('Payroll')}</strong>
+          <span>{t('Own pay runs → Lock → Mark salary paid')}</span>
         </Link>
         <Link className="hub-link" to="/hr/invoices">
-          <strong>Invoices</strong>
-          <span>Finalise → Record payment received from client</span>
+          <strong>{t('Invoices')}</strong>
+          <span>{t('Finalise → Record payment received from client')}</span>
         </Link>
         <Link className="hub-link" to="/hr/money">
-          <strong>Money queues</strong>
+          <strong>{t('Money queues')}</strong>
           <span>Advances, expenses · {moneyWaiting} waiting</span>
         </Link>
       </div>
@@ -202,7 +204,7 @@ export function Accounts() {
               <div className="table-wrap">
                 <table>
                   <thead>
-                    <tr><th>Period</th><th>Type</th><th>Status</th><th /></tr>
+                    <tr><th>{t('Period')}</th><th>{t('Type')}</th><th>{t('Status')}</th><th /></tr>
                   </thead>
                   <tbody>
                     {lockedRuns.map((run) => (
@@ -211,7 +213,7 @@ export function Accounts() {
                         <td>{run.runType || 'monthly'}</td>
                         <td><span className="pill pill-warn">locked — ready to pay</span></td>
                         <td className="row-actions">
-                          <Link className="button button-quiet" to="/hr/payroll">Open run</Link>
+                          <Link className="button button-quiet" to="/hr/payroll">{t('Open run')}</Link>
                           <button className="button" type="button" onClick={() => markSalaryPaid(run.id)}>
                             Mark salary paid
                           </button>
@@ -283,9 +285,9 @@ export function Accounts() {
                               [invoice.id]: { ...draft, method: e.target.value },
                             }))}
                           >
-                            <option value="transfer">Transfer</option>
-                            <option value="cheque">Cheque</option>
-                            <option value="cash">Cash</option>
+                            <option value="transfer">{t('Transfer')}</option>
+                            <option value="cheque">{t('Cheque')}</option>
+                            <option value="cash">{t('Cash')}</option>
                           </select>
                         </label>
                         <label>Cheque date
@@ -310,8 +312,8 @@ export function Accounts() {
                         </label>
                       </div>
                       <div className="form-actions">
-                        <button className="button" type="submit">Save client payment</button>
-                        <Link className="button button-quiet" to={`/hr/invoices/${invoice.id}`}>Open invoice</Link>
+                        <button className="button" type="submit">{t('Save client payment')}</button>
+                        <Link className="button button-quiet" to={`/hr/invoices/${invoice.id}`}>{t('Open invoice')}</Link>
                       </div>
                     </form>
                   );
@@ -327,7 +329,7 @@ export function Accounts() {
       ) : null}
 
       {tab !== 'settle' ? (
-        <SectionCard title="Revenue vs pay cost" lede="Last 12 months — billed invoices vs payslip net.">
+        <SectionCard title={t('Revenue vs pay cost')} lede="Last 12 months — billed invoices vs payslip net.">
           <div className="series-bars" aria-hidden="true">
             {(summary.series || []).map((row) => {
               const height = Math.round(((row.billed || 0) / maxSeries) * 100);
@@ -353,7 +355,7 @@ export function Accounts() {
           <table>
             <thead>
               <tr>
-                <th>Client</th><th>Supplied now</th><th>Locked hours</th><th>Billed</th><th>Paid</th><th>Open AR</th><th />
+                <th>{t('Client')}</th><th>{t('Supplied now')}</th><th>{t('Locked hours')}</th><th>{t('Billed')}</th><th>{t('Paid')}</th><th>{t('Open AR')}</th><th />
               </tr>
             </thead>
             <tbody>
@@ -372,7 +374,7 @@ export function Accounts() {
                       } catch (err) {
                         setError(err.message);
                       }
-                    }}>Statement</button>
+                    }}>{t('Statement')}</button>
                   </td>
                 </tr>
               ))}
@@ -386,7 +388,7 @@ export function Accounts() {
           <table>
             <thead>
               <tr>
-                <th>Worker</th><th>Type</th><th>Paid net</th><th>Advances open</th><th>Deductions</th><th>Placements</th><th>Still to watch</th><th />
+                <th>{t('Worker')}</th><th>{t('Type')}</th><th>{t('Paid net')}</th><th>{t('Advances open')}</th><th>{t('Deductions')}</th><th>{t('Placements')}</th><th>{t('Still to watch')}</th><th />
               </tr>
             </thead>
             <tbody>
@@ -400,8 +402,8 @@ export function Accounts() {
                   <td>{row.currentPlacements}</td>
                   <td>
                     {Number(row.advancesOpen) > 0
-                      ? <span className="pill pill-warn">Advance open</span>
-                      : <span className="pill">Clear</span>}
+                      ? <span className="pill pill-warn">{t('Advance open')}</span>
+                      : <span className="pill">{t('Clear')}</span>}
                   </td>
                   <td>
                     <button className="button button-quiet" type="button" onClick={async () => {
@@ -410,7 +412,7 @@ export function Accounts() {
                       } catch (err) {
                         setError(err.message);
                       }
-                    }}>Statement</button>
+                    }}>{t('Statement')}</button>
                   </td>
                 </tr>
               ))}
@@ -423,7 +425,7 @@ export function Accounts() {
         <SectionCard title={`${detail.client.legalName} · supply & invoices`}>
           {detail.ledger ? (
             <>
-              <h3>Client ledger</h3>
+              <h3>{t('Client ledger')}</h3>
               <div className="facts">
                 <article className="fact"><span>Billed (debit)</span><strong>{detail.ledger.summary.debits} AED</strong></article>
                 <article className="fact"><span>Received (credit)</span><strong>{detail.ledger.summary.credits} AED</strong></article>
@@ -431,10 +433,10 @@ export function Accounts() {
               </div>
             </>
           ) : null}
-          <h3>Invoices</h3>
+          <h3>{t('Invoices')}</h3>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Number</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th><th /></tr></thead>
+              <thead><tr><th>{t('Number')}</th><th>{t('Total')}</th><th>{t('Paid')}</th><th>{t('Balance')}</th><th>{t('Status')}</th><th /></tr></thead>
               <tbody>
                 {detail.invoices.map((row) => (
                   <tr key={row.id}>
@@ -442,10 +444,10 @@ export function Accounts() {
                     <td>{row.total}</td>
                     <td>{row.paidTotal}</td>
                     <td>{row.balance}</td>
-                    <td>{row.status}</td>
+                    <td>{statusLabel(t, row.status)}</td>
                     <td>
                       {row.status === 'final' && money(row.balance) > 0 ? (
-                        <Link className="button button-quiet" to={`/hr/invoices/${row.id}`}>Record payment</Link>
+                        <Link className="button button-quiet" to={`/hr/invoices/${row.id}`}>{t('Record payment')}</Link>
                       ) : null}
                     </td>
                   </tr>
@@ -458,7 +460,7 @@ export function Accounts() {
 
       {detail?.worker ? (
         <SectionCard title={`${detail.worker.name} · pay trail`}>
-          <h3>Payslips</h3>
+          <h3>{t('Payslips')}</h3>
           <ul className="plain">
             {detail.payslips.map((row) => (
               <li key={row.id}>{row.period} · net {row.net} · {row.status || 'issued'}</li>

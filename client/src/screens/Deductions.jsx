@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 
 export function Deductions() {
   const { user } = useAuth();
+  const { t } = useT();
   const [rows, setRows] = useState([]);
   const [workers, setWorkers] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -40,8 +42,8 @@ export function Deductions() {
 
   return (
     <section className="page">
-      <p className="eyebrow">Payroll</p>
-      <h1>Deductions</h1>
+      <p className="eyebrow">{t('Payroll')}</p>
+      <h1>{t('Deductions')}</h1>
       <p className="lede">Legal categories only. Recruitment fees cannot be deducted. Consent is required.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
@@ -58,16 +60,16 @@ export function Deductions() {
               {categories.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </label>
-          <label>Amount<input required value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: e.target.value })} /></label>
-          <label>Period<input type="month" value={draft.period} onChange={(e) => setDraft({ ...draft, period: e.target.value })} /></label>
-          <label>Consent ref<input value={draft.consentRef} onChange={(e) => setDraft({ ...draft, consentRef: e.target.value })} /></label>
-          <label>Note<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
+          <label>{t('Amount')}<input required value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: e.target.value })} /></label>
+          <label>{t('Period')}<input type="month" value={draft.period} onChange={(e) => setDraft({ ...draft, period: e.target.value })} /></label>
+          <label>{t('Consent ref')}<input value={draft.consentRef} onChange={(e) => setDraft({ ...draft, consentRef: e.target.value })} /></label>
+          <label>{t('Note')}<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
         </div>
         <div className="actions"><button className="button" type="submit">Save deduction</button></div>
       </form>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Worker</th><th>Category</th><th>Amount</th><th>Period</th><th>Status</th></tr></thead>
+          <thead><tr><th>{t('Worker')}</th><th>{t('Category')}</th><th>{t('Amount')}</th><th>{t('Period')}</th><th>{t('Status')}</th></tr></thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
@@ -75,7 +77,7 @@ export function Deductions() {
                 <td>{row.category}</td>
                 <td>{row.amount}</td>
                 <td>{row.period || '—'}</td>
-                <td>{row.status}</td>
+                <td>{statusLabel(t, row.status)}</td>
               </tr>
             ))}
           </tbody>

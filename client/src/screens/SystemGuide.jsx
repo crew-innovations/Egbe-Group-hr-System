@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { ListShell } from '../components/ListShell';
 
@@ -13,15 +14,16 @@ const chapters = [
 ];
 
 function Flow({ steps }) {
+  const { t } = useT();
   return (
     <ol className="guide-flow">
       {steps.map((step, index) => (
         <li key={step.title} className="guide-step">
           <span className="guide-num">{index + 1}</span>
           <div>
-            <strong>{step.title}</strong>
-            <p>{step.body}</p>
-            {step.to ? <Link className="button button-quiet" to={step.to}>{step.cta || 'Open'}</Link> : null}
+            <strong>{t(step.title)}</strong>
+            <p>{t(step.body)}</p>
+            {step.to ? <Link className="button button-quiet" to={step.to}>{t(step.cta || 'Open')}</Link> : null}
           </div>
         </li>
       ))}
@@ -31,17 +33,19 @@ function Flow({ steps }) {
 
 /** Horizontal flowchart with SVG connectors (desktop) / vertical stack (mobile via CSS). */
 function FlowChart({ title, steps }) {
+  const { t } = useT();
   const width = Math.max(640, steps.length * 160);
   const height = 160;
   const boxW = 120;
   const boxH = 64;
   const gap = (width - steps.length * boxW) / (steps.length + 1);
+  const chartTitle = title ? t(title) : '';
 
   return (
     <div className="flowchart-wrap">
-      {title ? <h4>{title}</h4> : null}
+      {title ? <h4>{chartTitle}</h4> : null}
       <div className="flowchart-scroll">
-        <svg className="flowchart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title || 'Flow chart'}>
+        <svg className="flowchart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={chartTitle || t('Help')}>
           <defs>
             <marker id="flow-arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
               <path d="M0,0 L6,3 L0,6 Z" fill="#1c7a35" />
@@ -75,11 +79,11 @@ function FlowChart({ title, steps }) {
                   strokeWidth="1.5"
                 />
                 <text x={x + boxW / 2} y={y + 28} textAnchor="middle" fill="#0f4a22" fontSize="13" fontWeight="700">
-                  {step.label}
+                  {t(step.label)}
                 </text>
                 {step.hint ? (
                   <text x={x + boxW / 2} y={y + 46} textAnchor="middle" fill="#5b6b5e" fontSize="10">
-                    {step.hint}
+                    {t(step.hint)}
                   </text>
                 ) : null}
               </g>
@@ -92,8 +96,8 @@ function FlowChart({ title, steps }) {
           <li key={step.label}>
             <span className="guide-num">{index + 1}</span>
             <div>
-              <strong>{step.label}</strong>
-              {step.hint ? <p>{step.hint}</p> : null}
+              <strong>{t(step.label)}</strong>
+              {step.hint ? <p>{t(step.hint)}</p> : null}
             </div>
           </li>
         ))}
@@ -103,13 +107,14 @@ function FlowChart({ title, steps }) {
 }
 
 export function SystemGuide() {
+  const { t } = useT();
   const [tab, setTab] = useState('start');
   const chapter = useMemo(() => chapters.find((c) => c.id === tab) || chapters[0], [tab]);
 
   return (
     <ListShell
-      eyebrow="Help"
-      title="System guide"
+      eyebrow={t('Help')}
+      title={t('System guide')}
       lede="Visual flow charts and plain steps — who does what, in what order, and where to click."
       tabs={chapters.map((c) => ({ value: c.id, label: c.label }))}
       tab={tab}
@@ -118,20 +123,20 @@ export function SystemGuide() {
       {tab === 'start' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Three portals</h3>
+            <h3>{t('Three portals')}</h3>
             <div className="guide-portal-grid">
               <div className="guide-portal">
-                <strong>Office HR</strong>
+                <strong>{t('Office HR')}</strong>
                 <p>Staff run hiring, roster, attendance, pay, and billing.</p>
                 <code>/hr/login</code>
               </div>
               <div className="guide-portal">
-                <strong>Worker</strong>
+                <strong>{t('Worker')}</strong>
                 <p>People clock in/out, see hours, pay, documents, and letters.</p>
                 <code>/me/login</code>
               </div>
               <div className="guide-portal">
-                <strong>Client</strong>
+                <strong>{t('Client')}</strong>
                 <p>Customers review timesheets and invoices.</p>
                 <code>/client/login</code>
               </div>
@@ -143,23 +148,23 @@ export function SystemGuide() {
           </article>
 
           <article className="section-card">
-            <h3>End-to-end flow chart</h3>
+            <h3>{t('End-to-end flow chart')}</h3>
             <FlowChart
-              title="Hire → Place → Attend → Pay"
+              title={t('Hire → Place → Attend → Pay')}
               steps={[
-                { label: 'Hire', hint: 'Candidate', tone: 'gold' },
-                { label: 'Worker', hint: 'Profile', tone: 'green' },
-                { label: 'Client/Site', hint: 'Contract', tone: 'gold' },
-                { label: 'Shifts', hint: 'Board', tone: 'green' },
-                { label: 'Clock', hint: 'Attendance', tone: 'gold' },
-                { label: 'Timesheet', hint: 'Hours', tone: 'green' },
-                { label: 'Payroll', hint: 'Invoice', tone: 'gold' },
+                { label: t('Hire'), hint: 'Candidate', tone: 'gold' },
+                { label: t('Worker'), hint: 'Profile', tone: 'green' },
+                { label: t('Client/Site'), hint: 'Contract', tone: 'gold' },
+                { label: t('Shifts'), hint: 'Board', tone: 'green' },
+                { label: t('Clock'), hint: 'Attendance', tone: 'gold' },
+                { label: t('Timesheet'), hint: 'Hours', tone: 'green' },
+                { label: t('Payroll'), hint: 'Invoice', tone: 'gold' },
               ]}
             />
           </article>
 
           <article className="section-card">
-            <h3>First-week checklist</h3>
+            <h3>{t('First-week checklist')}</h3>
             <Flow
               steps={[
                 { title: 'Create staff logins', body: 'Administrator opens Staff access and creates HR / ops / payroll accounts.', to: '/hr/staff', cta: 'Staff access' },
@@ -175,13 +180,13 @@ export function SystemGuide() {
       {tab === 'accounts' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>How HR teammates get accounts</h3>
+            <h3>{t('How HR teammates get accounts')}</h3>
             <FlowChart
-              title="Staff account creation"
+              title={t('Staff account creation')}
               steps={[
-                { label: 'Admin', hint: 'Signed in', tone: 'gold' },
-                { label: 'Staff access', hint: 'Create form', tone: 'green' },
-                { label: 'Role + email', hint: 'Temp password', tone: 'gold' },
+                { label: t('Admin'), hint: 'Signed in', tone: 'gold' },
+                { label: t('Staff access'), hint: 'Create form', tone: 'green' },
+                { label: t('Role + email'), hint: 'Temp password', tone: 'gold' },
                 { label: '/hr/login', hint: 'Teammate signs in', tone: 'green' },
               ]}
             />
@@ -200,15 +205,15 @@ export function SystemGuide() {
       {tab === 'hire' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Recruitment flow chart</h3>
+            <h3>{t('Recruitment flow chart')}</h3>
             <FlowChart
-              title="Vacancy → Worker"
+              title={t('Vacancy → Worker')}
               steps={[
-                { label: 'Vacancy', hint: 'Publish', tone: 'green' },
-                { label: 'Candidate', hint: 'Website/manual', tone: 'gold' },
-                { label: 'Screen', hint: 'Status', tone: 'green' },
-                { label: 'Convert', hint: 'Worker', tone: 'gold' },
-                { label: 'Onboard', hint: 'Docs ready', tone: 'green' },
+                { label: t('Vacancy'), hint: 'Publish', tone: 'green' },
+                { label: t('Candidate'), hint: 'Website/manual', tone: 'gold' },
+                { label: t('Screen'), hint: 'Status', tone: 'green' },
+                { label: t('Convert'), hint: 'Worker', tone: 'gold' },
+                { label: t('Onboard'), hint: 'Docs ready', tone: 'green' },
               ]}
             />
             <Flow
@@ -225,15 +230,15 @@ export function SystemGuide() {
       {tab === 'clients' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Commercial flow chart</h3>
+            <h3>{t('Commercial flow chart')}</h3>
             <FlowChart
-              title="Client ready for labour"
+              title={t('Client ready for labour')}
               steps={[
-                { label: 'Client', hint: 'KYC', tone: 'green' },
-                { label: 'Docs', hint: 'Licence/TRN', tone: 'gold' },
-                { label: 'Site', hint: 'Map fence', tone: 'green' },
-                { label: 'Contract', hint: 'Rates', tone: 'gold' },
-                { label: 'Job order', hint: 'Headcount', tone: 'green' },
+                { label: t('Client'), hint: 'KYC', tone: 'green' },
+                { label: t('Docs'), hint: 'Licence/TRN', tone: 'gold' },
+                { label: t('Site'), hint: 'Map fence', tone: 'green' },
+                { label: t('Contract'), hint: 'Rates', tone: 'gold' },
+                { label: t('Job order'), hint: 'Headcount', tone: 'green' },
               ]}
             />
             <Flow
@@ -251,15 +256,15 @@ export function SystemGuide() {
       {tab === 'ops' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Daily operations flow chart</h3>
+            <h3>{t('Daily operations flow chart')}</h3>
             <FlowChart
-              title="Roster → Clock → Hours"
+              title={t('Roster → Clock → Hours')}
               steps={[
-                { label: 'Roster', hint: 'Assign', tone: 'gold' },
-                { label: 'Clock in', hint: 'Face+GPS', tone: 'green' },
-                { label: 'Attendance', hint: 'Review', tone: 'gold' },
-                { label: 'Timesheet', hint: 'Approve', tone: 'green' },
-                { label: 'Lock', hint: 'Ready for pay', tone: 'gold' },
+                { label: t('Roster'), hint: 'Assign', tone: 'gold' },
+                { label: t('Clock in'), hint: 'Face+GPS', tone: 'green' },
+                { label: t('Attendance'), hint: 'Review', tone: 'gold' },
+                { label: t('Timesheet'), hint: 'Approve', tone: 'green' },
+                { label: t('Lock'), hint: 'Ready for pay', tone: 'gold' },
               ]}
             />
             <Flow
@@ -276,15 +281,15 @@ export function SystemGuide() {
       {tab === 'money' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Pay & billing flow chart</h3>
+            <h3>{t('Pay & billing flow chart')}</h3>
             <FlowChart
-              title="Hours become money"
+              title={t('Hours become money')}
               steps={[
-                { label: 'Locked hrs', hint: 'Timesheets', tone: 'green' },
-                { label: 'Money Q', hint: 'Advances', tone: 'gold' },
-                { label: 'Payroll', hint: 'Payslips', tone: 'green' },
-                { label: 'Invoice', hint: 'Client bill', tone: 'gold' },
-                { label: 'Accounts', hint: 'Balances', tone: 'green' },
+                { label: t('Locked hrs'), hint: 'Timesheets', tone: 'green' },
+                { label: t('Money Q'), hint: 'Advances', tone: 'gold' },
+                { label: t('Payroll'), hint: 'Payslips', tone: 'green' },
+                { label: t('Invoice'), hint: 'Client bill', tone: 'gold' },
+                { label: t('Accounts'), hint: 'Balances', tone: 'green' },
               ]}
             />
             <Flow
@@ -301,19 +306,19 @@ export function SystemGuide() {
       {tab === 'worker' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>Worker app flow chart</h3>
+            <h3>{t('Worker app flow chart')}</h3>
             <FlowChart
-              title="What workers do each day"
+              title={t('What workers do each day')}
               steps={[
-                { label: 'Home', hint: 'Status', tone: 'green' },
-                { label: 'Clock', hint: 'In / out', tone: 'gold' },
-                { label: 'Attendance', hint: 'Month', tone: 'green' },
-                { label: 'Hours', hint: 'Timesheet', tone: 'gold' },
-                { label: 'Pay', hint: 'Leave/slip', tone: 'green' },
-                { label: 'Docs', hint: 'Letters', tone: 'gold' },
+                { label: t('Home'), hint: 'Status', tone: 'green' },
+                { label: t('Clock'), hint: 'In / out', tone: 'gold' },
+                { label: t('Attendance'), hint: 'Month', tone: 'green' },
+                { label: t('Hours'), hint: 'Timesheet', tone: 'gold' },
+                { label: t('Pay'), hint: 'Leave/slip', tone: 'green' },
+                { label: t('Docs'), hint: 'Letters', tone: 'gold' },
               ]}
             />
-            <p className="hint">Workers sign in at <code>/me/login</code>. On phones use the bottom bar: Home, Clock, Hours, Pay, More.</p>
+            <p className="hint">{t('Workers sign in at')}<code>/me/login</code>. On phones use the bottom bar: Home, Clock, Hours, Pay, More.</p>
           </article>
         </div>
       ) : null}
@@ -321,7 +326,7 @@ export function SystemGuide() {
       <p className="hint guide-foot">
         Viewing: <strong>{chapter.label}</strong>
         {' · '}
-        Need access help? <Link to="/hr/staff">Staff access</Link>.
+        Need access help? <Link to="/hr/staff">{t('Staff access')}</Link>.
       </p>
     </ListShell>
   );

@@ -1,82 +1,86 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { LangToggle, useT } from '../i18n';
 import { Icon } from '../icons';
 import { NotificationsBell } from './NotificationsBell';
+
+const MOBILE_BREAKPOINT = 980;
 
 const navGroups = [
   {
     id: 'home',
     standalone: true,
-    items: [{ to: '/hr', end: true, label: 'Home', icon: 'home', cap: null }],
+    items: [{ to: '/hr', end: true, labelKey: 'nav.home', icon: 'home', cap: null }],
   },
   {
     id: 'people',
-    label: 'People',
+    labelKey: 'nav.group.people',
     icon: 'workers',
     items: [
-      { to: '/hr/workers', label: 'Workers', icon: 'workers', cap: null },
-      { to: '/hr/attendance', label: 'Attendance', icon: 'attendance', cap: 'attendance', count: 'openExceptions' },
-      { to: '/hr/payslips', label: 'Payslips', icon: 'contracts', cap: 'workerEditPay' },
-      { to: '/hr/onboarding', label: 'Onboarding', icon: 'onboarding', cap: 'workerRead', count: 'openOnboarding' },
-      { to: '/hr/candidates', label: 'Candidates', icon: 'candidates', cap: 'candidateRead' },
-      { to: '/hr/vacancies', label: 'Vacancies', icon: 'vacancies', cap: 'candidateRead' },
+      { to: '/hr/workers', labelKey: 'nav.workers', icon: 'workers', cap: null },
+      { to: '/hr/attendance', labelKey: 'nav.attendance', icon: 'attendance', cap: 'attendance', count: 'openExceptions' },
+      { to: '/hr/payslips', labelKey: 'nav.payslips', icon: 'contracts', cap: 'workerEditPay' },
+      { to: '/hr/onboarding', labelKey: 'nav.onboarding', icon: 'onboarding', cap: 'workerRead', count: 'openOnboarding' },
+      { to: '/hr/candidates', labelKey: 'nav.candidates', icon: 'candidates', cap: 'candidateRead' },
+      { to: '/hr/vacancies', labelKey: 'nav.vacancies', icon: 'vacancies', cap: 'candidateRead' },
     ],
   },
   {
     id: 'clients',
-    label: 'Clients',
+    labelKey: 'nav.group.clients',
     icon: 'clients',
     items: [
-      { to: '/hr/clients', label: 'Clients', icon: 'clients', cap: 'clientRead' },
-      { to: '/hr/sites', label: 'Sites', icon: 'sites', cap: 'clientRead' },
-      { to: '/hr/contracts', label: 'Contracts', icon: 'contracts', cap: 'clientRead' },
-      { to: '/hr/job-orders', label: 'Job orders', icon: 'vacancies', cap: 'clientRead' },
-      { to: '/hr/invoices', label: 'Invoices', icon: 'contracts', cap: 'clientRead' },
+      { to: '/hr/clients', labelKey: 'nav.clients', icon: 'clients', cap: 'clientRead' },
+      { to: '/hr/client-requests', labelKey: 'nav.clientRequests', icon: 'requests', cap: 'clientRead' },
+      { to: '/hr/sites', labelKey: 'nav.sites', icon: 'sites', cap: 'clientRead' },
+      { to: '/hr/contracts', labelKey: 'nav.contracts', icon: 'contracts', cap: 'clientRead' },
+      { to: '/hr/job-orders', labelKey: 'nav.jobOrders', icon: 'vacancies', cap: 'clientRead' },
+      { to: '/hr/invoices', labelKey: 'nav.invoices', icon: 'contracts', cap: 'clientRead' },
     ],
   },
   {
     id: 'operations',
-    label: 'Operations',
+    labelKey: 'nav.group.operations',
     icon: 'roster',
     items: [
-      { to: '/hr/shifts', label: 'Shifts', icon: 'roster', cap: 'roster' },
-      { to: '/hr/board', label: 'Board', icon: 'timesheets', cap: 'roster' },
-      { to: '/hr/timesheets', label: 'Timesheets', icon: 'timesheets', cap: 'timesheetApprove', count: 'draftTimesheets' },
-      { to: '/hr/leave', label: 'Leave', icon: 'requests', cap: 'requestManage', count: 'pendingLeave' },
+      { to: '/hr/shifts', labelKey: 'nav.shifts', icon: 'roster', cap: 'roster' },
+      { to: '/hr/board', labelKey: 'nav.board', icon: 'timesheets', cap: 'roster' },
+      { to: '/hr/timesheets', labelKey: 'nav.timesheets', icon: 'timesheets', cap: 'timesheetApprove', count: 'draftTimesheets' },
+      { to: '/hr/leave', labelKey: 'nav.leave', icon: 'requests', cap: 'requestManage', count: 'pendingLeave' },
     ],
   },
   {
     id: 'finance',
-    label: 'Finance',
+    labelKey: 'nav.group.finance',
     icon: 'contracts',
     items: [
-      { to: '/hr/finance/own', label: 'Own workers', icon: 'workers', cap: null, count: 'pendingMoney', anyCaps: ['requestManage', 'workerEditPay'] },
-      { to: '/hr/finance/supplied', label: 'Supplied workers', icon: 'staff', anyCaps: ['requestManage', 'workerEditPay'] },
-      { to: '/hr/finance/clients', label: 'Clients', icon: 'clients', cap: 'clientRead' },
+      { to: '/hr/finance/own', labelKey: 'nav.financeOwn', icon: 'workers', cap: null, count: 'pendingMoney', anyCaps: ['requestManage', 'workerEditPay'] },
+      { to: '/hr/finance/supplied', labelKey: 'nav.financeSupplied', icon: 'staff', anyCaps: ['requestManage', 'workerEditPay'] },
+      { to: '/hr/finance/clients', labelKey: 'nav.financeClients', icon: 'clients', cap: 'clientRead' },
     ],
   },
   {
     id: 'workplace',
-    label: 'Workplace',
+    labelKey: 'nav.group.workplace',
     icon: 'letters',
     items: [
-      { to: '/hr/requests', label: 'Requests', icon: 'requests', cap: 'requestManage', count: 'pendingRequests' },
-      { to: '/hr/letters', label: 'Letters', icon: 'letters', cap: 'requestManage', count: 'pendingLetters' },
-      { to: '/hr/announcements', label: 'Announcements', icon: 'bell', anyCaps: ['requestManage', 'staffManage'] },
+      { to: '/hr/requests', labelKey: 'nav.requests', icon: 'requests', cap: 'requestManage', count: 'pendingRequests' },
+      { to: '/hr/letters', labelKey: 'nav.letters', icon: 'letters', cap: 'requestManage', count: 'pendingLetters' },
+      { to: '/hr/announcements', labelKey: 'nav.announcements', icon: 'bell', anyCaps: ['requestManage', 'staffManage'] },
     ],
   },
   {
     id: 'admin',
-    label: 'Admin',
+    labelKey: 'nav.group.admin',
     icon: 'staff',
     items: [
-      { to: '/hr/reports', label: 'Reports', icon: 'timesheets', anyCaps: ['attendance', 'roster', 'workerEditPay'] },
-      { to: '/hr/settings', label: 'Settings', icon: 'staff', anyCaps: ['staffManage', 'clientWrite', 'workerEditPay'] },
-      { to: '/hr/guide', label: 'System guide', icon: 'onboarding', cap: null },
-      { to: '/hr/audit', label: 'Audit', icon: 'staff', cap: 'staffManage' },
-      { to: '/hr/staff', label: 'Staff access', icon: 'staff', cap: 'staffManage' },
+      { to: '/hr/reports', labelKey: 'nav.reports', icon: 'timesheets', anyCaps: ['attendance', 'roster', 'workerEditPay'] },
+      { to: '/hr/settings', labelKey: 'nav.settings', icon: 'staff', anyCaps: ['staffManage', 'clientWrite', 'workerEditPay'] },
+      { to: '/hr/guide', labelKey: 'nav.guide', icon: 'onboarding', cap: null },
+      { to: '/hr/audit', labelKey: 'nav.audit', icon: 'staff', anyCaps: ['staffManage', 'workerEditPay'] },
+      { to: '/hr/staff', labelKey: 'nav.staff', icon: 'staff', cap: 'staffManage' },
     ],
   },
 ];
@@ -105,22 +109,47 @@ function pathMatches(pathname, to, end) {
   return pathname === to || pathname.startsWith(`${to}/`);
 }
 
-function NavItem({ item, counts }) {
+function NavItem({ item, counts, t }) {
   const waiting = waitingCount(item, counts);
+  const label = t(item.labelKey);
   return (
-    <NavLink to={item.to} end={item.end} title={item.label} className="side-link">
+    <NavLink to={item.to} end={item.end} title={label} className="side-link">
       <Icon name={item.icon} />
-      <span className="nav-label">{item.label}</span>
+      <span className="nav-label">{label}</span>
       {waiting > 0 ? <span className="nav-badge">{waiting}</span> : null}
     </NavLink>
   );
 }
 
+function AccountBlock({ user, t, signOut, className = '' }) {
+  return (
+    <div className={`side-account ${className}`.trim()}>
+      <div className="side-account-who">
+        <strong>{user.name}</strong>
+        <small>{user.roleLabel} · {t('app.hrSuffix')}</small>
+      </div>
+      <div className="side-account-actions">
+        <LangToggle />
+        <NotificationsBell />
+        <button className="button button-quiet side-signout" type="button" onClick={signOut}>
+          <Icon name="signout" />
+          {t('nav.signOut')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function Shell() {
   const { user, signOut } = useAuth();
+  const { t } = useT();
   const location = useLocation();
+  const shellRef = useRef(null);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('egbe-side') === '1');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => (
+    typeof window !== 'undefined' ? window.innerWidth <= MOBILE_BREAKPOINT : false
+  ));
   const [counts, setCounts] = useState(null);
   const [openGroups, setOpenGroups] = useState(() => {
     try {
@@ -130,15 +159,42 @@ export function Shell() {
     }
   });
 
+  const caps = user?.caps || {};
+  const railCollapsed = collapsed && !isMobile;
   const visibleGroups = useMemo(
     () => navGroups
       .map((group) => ({
         ...group,
-        items: group.items.filter((item) => itemVisible(item, user.caps)),
+        items: group.items.filter((item) => itemVisible(item, caps)),
       }))
       .filter((group) => group.items.length > 0),
-    [user.caps],
+    [caps],
   );
+
+  useEffect(() => {
+    const node = shellRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') {
+      const onResize = () => {
+        const mobile = window.innerWidth <= MOBILE_BREAKPOINT;
+        setIsMobile(mobile);
+        if (mobile) setMobileNavOpen(false);
+      };
+      onResize();
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }
+    let wasMobile = node.getBoundingClientRect().width <= MOBILE_BREAKPOINT;
+    setIsMobile(wasMobile);
+    const ro = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width ?? node.getBoundingClientRect().width;
+      const mobile = width <= MOBILE_BREAKPOINT;
+      if (mobile && !wasMobile) setMobileNavOpen(false);
+      wasMobile = mobile;
+      setIsMobile(mobile);
+    });
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const refresh = () => api.statsNav().then(setCounts).catch(() => {});
@@ -191,56 +247,58 @@ export function Shell() {
 
   const shellClass = [
     'shell',
-    collapsed ? 'shell-collapsed' : '',
+    railCollapsed ? 'shell-collapsed' : '',
+    isMobile ? 'shell-mobile' : '',
     mobileNavOpen ? 'shell-nav-open' : '',
   ].filter(Boolean).join(' ');
 
   return (
-    <div className={shellClass}>
+    <div className={shellClass} ref={shellRef}>
       <button
         className="side-backdrop"
         type="button"
-        aria-label="Close menu"
+        aria-label={t('nav.closeMenu')}
         onClick={() => setMobileNavOpen(false)}
       />
-      <aside className="side" aria-label="Office navigation">
+      <aside className="side" aria-label={t('app.office')}>
         <div className="brand-row">
           <img className="logo-mark" src="/egbe-logo.png" alt="EGBE Group" />
           <div className="brand-copy">
-            <p className="brand">EGBE</p>
-            <p className="side-label">Office</p>
+            <p className="brand">{t('app.name')}</p>
+            <p className="side-label">{t('app.office')}</p>
           </div>
         </div>
         <nav>
           {visibleGroups.map((group) => {
             if (group.standalone) {
               return group.items.map((item) => (
-                <NavItem key={item.to} item={item} counts={counts} />
+                <NavItem key={item.to} item={item} counts={counts} t={t} />
               ));
             }
 
+            const groupLabel = t(group.labelKey);
             const childActive = group.items.some((item) => pathMatches(location.pathname, item.to, item.end));
             const expanded = Boolean(openGroups[group.id]) || childActive;
             const badge = group.items.reduce((sum, item) => sum + waitingCount(item, counts), 0);
 
-            if (collapsed && !mobileNavOpen) {
+            if (railCollapsed && !mobileNavOpen) {
               return (
-                <div key={group.id} className="nav-group nav-group-collapsed" title={group.label}>
+                <div key={group.id} className="nav-group nav-group-collapsed" title={groupLabel}>
                   <button
                     type="button"
                     className={`nav-group-toggle${childActive ? ' is-active' : ''}`}
                     onClick={() => toggleGroup(group.id)}
                     aria-expanded={expanded}
-                    title={group.label}
+                    title={groupLabel}
                   >
                     <Icon name={group.icon} />
                     {badge > 0 ? <span className="nav-badge">{badge}</span> : null}
                   </button>
                   {expanded ? (
                     <div className="nav-group-flyout">
-                      <p className="nav-group-flyout-title">{group.label}</p>
+                      <p className="nav-group-flyout-title">{groupLabel}</p>
                       {group.items.map((item) => (
-                        <NavItem key={item.to} item={item} counts={counts} />
+                        <NavItem key={item.to} item={item} counts={counts} t={t} />
                       ))}
                     </div>
                   ) : null}
@@ -257,7 +315,7 @@ export function Shell() {
                   aria-expanded={expanded}
                 >
                   <Icon name={group.icon} />
-                  <span className="nav-label">{group.label}</span>
+                  <span className="nav-label">{groupLabel}</span>
                   {badge > 0 ? <span className="nav-badge">{badge}</span> : null}
                   <span className={`nav-chevron${expanded ? ' is-open' : ''}`} aria-hidden="true" />
                 </button>
@@ -265,16 +323,17 @@ export function Shell() {
                   <div className="nav-sub">
                     {group.items.map((item) => {
                       const waiting = waitingCount(item, counts);
+                      const label = t(item.labelKey);
                       return (
                         <NavLink
                           key={item.to}
                           to={item.to}
                           end={item.end}
-                          title={item.label}
+                          title={label}
                           className="nav-sub-link"
                         >
                           <span className="nav-sub-node" aria-hidden="true" />
-                          <span className="nav-label">{item.label}</span>
+                          <span className="nav-label">{label}</span>
                           {waiting > 0 ? <span className="nav-badge">{waiting}</span> : null}
                         </NavLink>
                       );
@@ -285,9 +344,18 @@ export function Shell() {
             );
           })}
         </nav>
-        <button className="side-toggle" type="button" onClick={toggle} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+
+        <AccountBlock user={user} t={t} signOut={signOut} className="side-account-mobile" />
+
+        <button
+          className="side-toggle"
+          type="button"
+          onClick={toggle}
+          aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
+          title={collapsed ? t('nav.expand') : t('nav.collapse')}
+        >
           <Icon name="menu" />
-          <span className="nav-label">{collapsed ? 'Expand' : 'Collapse'}</span>
+          <span className="nav-label">{collapsed ? t('nav.expand') : t('nav.collapse')}</span>
         </button>
       </aside>
       <div className="main">
@@ -296,22 +364,23 @@ export function Shell() {
             <button
               className="button button-quiet mobile-nav-btn"
               type="button"
-              aria-label="Open menu"
+              aria-label={t('nav.openMenu')}
               aria-expanded={mobileNavOpen}
               onClick={() => setMobileNavOpen(true)}
             >
               <Icon name="menu" />
             </button>
-            <div>
+            <div className="top-who-copy">
               <strong>{user.name}</strong>
-              <small>{user.roleLabel} · EGBE HR</small>
+              <small>{user.roleLabel} · {t('app.hrSuffix')}</small>
             </div>
           </div>
-          <div className="top-actions">
+          <div className="top-actions top-actions-desktop">
+            <LangToggle />
             <NotificationsBell />
             <button className="button button-quiet" type="button" onClick={signOut}>
               <Icon name="signout" />
-              Sign out
+              {t('nav.signOut')}
             </button>
           </div>
         </header>

@@ -1,0 +1,1366 @@
+﻿
+## Finance.jsx (useT=true, n=70)
+Ledger
+Job orders
+Receipts
+Shift pay
+Approvals
+Payslips
+Open AR
+Advances open
+You do not have access to this screen.
+Own
+Supplied
+Clients
+No clients yet.
+Balance
+Select someone on the left to open their ledger and actions.
+No job orders for this client yet.
+Order
+Supply
+Bill
+Status
+Download WPS
+Period
+WPS
+Mark paid
+No locked runs waiting to mark paid.
+Daily
+Weekly
+Monthly
+No unpaid accepted shifts in this period.
+Worker
+Shifts
+Suggested
+Create or finalise an invoice
+Transfer
+Cheque
+PDC
+Cash
+Save client payment
+Advances
+Amount
+
+## SystemGuide.jsx (useT=false, n=63)
+Start here
+Staff accounts
+Hire people
+Clients & sites
+Daily operations
+Pay & billing
+Worker app
+Hire
+Worker
+Client/Site
+Shifts
+Clock
+Timesheet
+Payroll
+Admin
+Staff access
+Role + email
+/hr/login
+Vacancy
+Candidate
+Screen
+Convert
+Onboard
+Client
+Docs
+Site
+Contract
+Job order
+Roster
+Clock in
+Attendance
+Lock
+Locked hrs
+Money Q
+Invoice
+Accounts
+Home
+Hours
+Pay
+Three portals
+
+## Client.jsx (useT=true, n=59)
+Trade licence
+TRN certificate
+Trade name
+MOU
+Other
+Prospect
+KYC documents
+Commercial active
+Sites & contracts
+Clients
+Internal
+Details
+Documents
+Sites
+Contracts
+Operations
+Invoice
+Legal name
+Active
+On hold
+Credit stop
+Docs pending
+Under review
+Verified
+Expired
+Owner / signatory
+Owner ID / passport
+Contact person
+Contact phone
+Licence expiry
+TRN
+Sector
+Registered address
+Billing address
+Account manager
+Payment terms
+Credit limit
+Invoice email
+Save
+File
+
+## Accounts.jsx (useT=true, n=57)
+Billed
+Received
+To collect
+Advances open
+Mark paid / received
+By client
+By worker
+You do not have access to this screen.
+Export
+Payroll
+Own pay runs → Lock → Mark salary paid
+Invoices
+Finalise → Record payment received from client
+Money queues
+You need payroll access to mark salaries paid.
+Period
+Type
+Status
+Open run
+You need finance/client write access to record receipts.
+Transfer
+Cheque
+Cash
+Save client payment
+Open invoice
+Client
+Supplied now
+Locked hours
+Paid
+Open AR
+Statement
+Worker
+Paid net
+Deductions
+Placements
+Still to watch
+Advance open
+Clear
+Client ledger
+Billed (debit)
+
+## WorkerProfile.jsx (useT=true, n=51)
+Workers
+New
+Identity
+Immigration
+Placement
+Face on file
+No face photo
+Has login
+No login
+Housing
+Transport
+Food
+Other
+Choose…
+Per month
+Per day
+Per hour
+Remove
+Own employee
+Supplied worker
+Create profile
+Cancel
+Onboarding
+Open candidate
+Pay details are hidden for your role on this profile.
+Basic & banking
+Read-only — you can view pay but not edit it.
+Claimable allowances
+Claimable
+Site rates (optional)
+Override the profile rate when the worker is placed on a specific site.
+Generate payslip
+Save & issue
+Download
+Open shifts
+Board
+Mark finished
+Add worker
+Create a profile, then fill immigration, pay, and placements.
+Basics
+
+## Payroll.jsx (useT=true, n=50)
+Profile pay
+Balances
+Own pay runs
+Mark paid
+Supplied pay
+You do not have access to this screen.
+Payroll
+Money
+Invoices
+Worker
+Trade
+Basis
+Rate
+Housing
+Transport
+Food
+Other
+Site overrides
+Notes
+No workers yet.
+Refresh
+Site override
+Earned
+Paid
+Advances open
+Still to pay
+Status
+No balance rows for this period.
+Monthly
+Final settlement
+Calculate / refresh draft
+Period
+Type
+Open
+Download WPS SIF
+Salaries for this run are marked paid.
+Gross
+Net
+WPS
+Published payslips
+
+## Money.jsx (useT=true, n=47)
+Advances
+Expenses
+Deductions
+Ledger
+Advances waiting
+Expenses waiting
+Advance rows
+You do not have access to this screen.
+Accounts hub
+Payroll
+Create advance / loan (own staff)
+Select
+Advance
+Loan
+Amount
+Recovery amount
+Note
+Save
+Worker
+Type
+Earned
+Status
+Mark paid
+Refuse
+No advances in the queue.
+Pay
+No expense claims waiting.
+Add deduction
+Choose…
+Period
+Consent ref
+Save deduction (needs second confirm)
+Category
+Choose worker…
+Credits
+Debits
+Balance
+Pending advances
+When
+Entry
+
+## Contract.jsx (useT=false, n=46)
+Hourly manpower
+Fixed monthly
+Project
+Recruitment fee
+PRO fee
+Draft
+Rate cards
+Active supply
+In field
+Contracts
+Details
+Open client
+Download
+Reference
+Active
+Expired
+Terminated
+Start
+End
+Work location note
+Monthly value
+Currency
+Payment terms override
+Client signatory
+EGBE signatory
+Save
+Trade
+Effective
+Bill
+Pay
+No rate cards yet.
+Add rate card
+Effective from
+Effective to
+Bill normal
+Bill OT
+Bill night
+Bill holiday
+Pay normal
+Pay OT
+
+## MePay.jsx (useT=true, n=45)
+Ledger balance
+Advances open
+This month net
+Paid leave left
+Ledger
+Payslip
+Requests
+Pay basis
+Basic
+Claimable allowances
+None enabled by HR yet.
+Attendance
+Ledger is not available yet.
+Preview PDF
+Download
+Receipt not issued yet for this month.
+Line
+Amount
+Net
+Earlier receipts
+Period
+Preview
+Advance
+Loan
+Note
+Send request
+Type
+Status
+Send claim
+Proof
+Choose…
+Send allowance claim
+Pay
+Pay & ledger
+Same ledger view HR uses for you: earnings credit (+), payments and advances debit (−). Request advances, expenses, and allowances under Requests.
+Pay profile
+Basic accrues on your ledger. Allowance caps are claimable — they appear on the ledger only after you claim and HR approves.
+Your ledger
+Credits (+ ) are amounts owed to you. Debits (−) are payments or advances. Advances open is cash still to recover.
+Request advance / loan
+
+## Attendance.jsx (useT=true, n=44)
+Workers
+Present days
+Absent days
+Leave days
+Punches
+Exceptions
+Month
+Week
+Day
+By worker
+You do not have access to this screen.
+Timesheets
+Previous
+Next
+Date
+All workers
+All sites
+Supervisor crew clock
+Flagged as supervisor-entered, not a personal face match.
+Choose…
+Worker IDs
+Out
+Save crew punches
+Office punch
+Work date
+Save office punch
+No workers to show.
+Worker
+No punches for this view.
+Photo
+Site
+Kind
+Time
+Location
+Face
+Fence
+Status
+Source: site tablet
+Source: auto sign-out (12h)
+Accept
+
+## Candidate.jsx (useT=false, n=43)
+Applied
+Screened
+Interview
+Offer
+Candidates
+From website
+Manual
+Details
+Convert
+Notes
+Open worker
+Convert to worker
+Edit
+Name
+Email
+Phone
+Nationality
+Trade
+Visa note
+Save changes
+Cancel
+WhatsApp
+Message on WhatsApp
+Vacancy
+Stage since
+Stage
+English
+Arabic
+Offer PDF
+Open the worker profile
+Supplied worker
+Own employee
+In-country transfer
+Overseas hire
+Part-time
+Emirati
+Office staff
+GCC national
+You do not have permission to convert candidates.
+Visa and application notes for this candidate.
+
+## Clients.jsx (useT=true, n=40)
+All clients
+Active
+KYC verified
+Docs pending
+All
+Prospect
+On hold
+Credit stop
+Verified
+Pending KYC
+You do not have access to this screen.
+Add client
+Export
+Cancel
+Legal name
+Owner / signatory
+Owner ID / passport
+Contact person
+Contact phone
+Trade licence
+Licence expiry
+TRN
+Sector
+Registered address
+Billing address
+Account manager
+Payment terms
+Credit limit
+Invoice email
+Save client
+No clients in this view.
+Client
+Status
+Compliance
+Contact
+Manager
+Internal
+Companies you supply — KYC, compliance, and account status.
+Name, sector, contact
+Defaults to registered
+
+## JobOrder.jsx (useT=false, n=40)
+Order open
+Rostered
+Active on site
+Closed
+Cancelled
+Job orders
+No site
+No bill amount
+Billed
+Unbilled
+No contract
+Details
+Assign crew
+Shifts
+You do not have access to this screen.
+Open board
+Open contract
+Client
+Choose…
+Open
+Active
+Back to list
+Save a site and start date on Details before assigning.
+Slot
+Worker
+Pay / day (AED)
+You need roster access to assign workers.
+Date
+Time
+Pay
+Status
+Client & site
+Workers, days & client bill
+Contract
+Create a project contract from this order’s client, site, days, headcount, and bill amount.
+Notes
+Assign workers
+Choose same crew for every day, or different workers per day. Enter pay per day. Shifts stay pending until workers accept.
+Assigned shifts
+Pending until each worker accepts.
+
+## Roster.jsx (useT=true, n=35)
+Assigned
+Awaiting accept
+Open slots
+Day
+Week
+Month
+Year
+All
+Pending
+Accepted
+Open
+Rejected
+You do not have access to this screen.
+No sites yet
+Previous
+Next
+Create a site first, then open the roster.
+Add shift
+Cancel
+Assigning a worker keeps the shift pending until they accept.
+Start
+End
+Open shift
+Notes
+No workers or shifts for this day.
+Worker
+No pay
+No workers or shifts in this view.
+Shift
+Date
+Time
+Pay / day
+Saving an assignment stays pending until the worker accepts.
+Worker name
+Open this month
+
+## Candidates.jsx (useT=true, n=32)
+New today
+New / open
+Screening
+Placed
+Applied
+Screened
+Interview
+Offer
+On hold
+Hired
+Rejected
+All
+You do not have access to this screen.
+Export
+Supplied
+Own
+Transfer
+Overseas
+Part-time
+Office
+No candidates match this view.
+Name
+Trade
+Source
+Stage
+Vacancy
+Received
+WhatsApp
+Website
+Manual
+Every application, from the website or added by hand, from first contact to placed or rejected.
+Name, phone, trade, vacancy
+
+## Contracts.jsx (useT=true, n=31)
+Hourly manpower
+Fixed monthly
+Project
+Recruitment fee
+PRO fee
+All contracts
+Active
+Draft
+Expired
+All
+Terminated
+You do not have access to this screen.
+Add contract
+Export
+All clients
+Cancel
+Start
+Duration (days)
+End
+Headcount
+Monthly value
+Work location note
+Save contract
+No contracts in this view.
+Reference
+Client
+Type
+Status
+Dates
+Supply terms, headcount, and rate cards. Active contracts need a verified client.
+Reference, client, type
+
+## JobOrders.jsx (useT=true, n=29)
+Starting today
+Open
+Rostered
+This week
+Today
+All
+You do not have access to this screen.
+Board
+New job order
+Cancel
+Prefill from request
+Choose…
+Trade
+Notes
+Create order
+No job orders in this view.
+Order
+Client
+Site
+Workers/day
+Days
+Bill
+Start
+Status
+Contract
+Client requests bridged to a site and roster — from open order to matched crew.
+Client, site, trade, JO / EG ref
+Total we charge the client
+Optional request details
+
+## MeHome.jsx (useT=false, n=29)
+Signing out…
+Signed in
+Signed out · closed until tomorrow
+Sign in
+Today:
+GPS checked automatically
+One sign-in per day
+Offer & contract
+Confirm you accept your offer and employment contract (e-sign).
+Offer accepted
+Contract accepted
+This week’s shifts
+Open shifts
+Upcoming events
+Accepted shifts from today onward. Tap for details.
+All shifts
+Announcements
+All
+Hours this week
+Timesheet
+Attendance
+Assignment
+Paid leave
+Pay
+AED
+Monthly pay
+Open pay
+Next expiry
+Documents
+
+## Invoices.jsx (useT=true, n=28)
+You do not have access to this screen.
+Finance
+Last prefill mode:
+Client
+Site
+Bill
+Pay cost
+Margin
+Generate invoice
+Choose…
+Prefill unbilled hours
+Add line
+Description
+Hours
+Rate
+Amount
+Subtotal
+VAT
+Invoice total
+Save draft
+Save & preview PDF
+Number
+Total
+Paid
+Balance
+Status
+Record payment
+Download
+
+## Settings.jsx (useT=true, n=28)
+Legal name
+Trade / brand name
+Tagline
+Company address
+Company TRN
+Phone
+Email
+Website
+Default letter signatory name
+Default letter signatory title
+Bank name
+Account name
+IBAN
+Account number
+SWIFT / BIC
+Sign-in by (Dubai time HH:MM)
+Deadline applies from
+Deadline applies until
+Company profile
+Attendance sign-in window
+UAE / payroll
+Ramadan start
+Ramadan end
+Summer midday start
+Summer midday end
+Save
+Run expiry notifications
+Purge old punch selfies
+
+## Sites.jsx (useT=true, n=25)
+All sites
+Map pin set
+Outdoor
+Indoor
+All
+Ready
+No map pin
+You do not have access to this screen.
+Export
+Add site
+All clients
+Cancel
+Name
+Address
+Fence radius (metres)
+Supervisor
+Induction note
+Save site
+No sites yet.
+Client
+Type
+Fence
+Ready?
+Work locations and GPS fences — like a service catalogue for where people can clock in.
+Site, client, address
+
+## MeAttendance.jsx (useT=true, n=24)
+Present days
+Absent days
+Leave days
+Paid leave left
+Previous
+Next
+My shifts
+Paid
+Unpaid
+From
+Note
+Pay balances
+Dates
+Type
+Days
+Status
+No leave recorded yet.
+Operations
+Attendance
+Present, absent, and approved leave — same calendar marks HR uses. Shifts live on My shifts.
+Calendar
+Request leave
+Leave requests go to HR. Once approved, those days show yellow on the calendar.
+Leave history
+
+## MeClock.jsx (useT=false, n=24)
+Sites today
+Location
+Face
+Sign-in is once per day. Sign out unlocks after an accepted sign-in.
+Back to home
+Attendance calendar
+Signed in
+Only sign out is available now. Sign-in stays closed until tomorrow.
+You already completed attendance for today.
+No rostered site today
+Retry location
+Clock
+Attendance privacy
+Face and location are used only to confirm attendance at EGBE sites.
+Before you continue
+Waiting for review
+Your punch needs HR approval before the day continues.
+Pending sign-in
+Done for today
+Sign-in opens again tomorrow.
+Attendance complete
+Sign in
+Face scans automatically. No caps or glasses. Must match your enrolled photo.
+Today’s punch
+
+## Reports.jsx (useT=true, n=22)
+You do not have access to this screen.
+Insights
+Where workers were, days present, and hours — daily, monthly, or yearly.
+Download CSV
+Daily
+Monthly
+Yearly
+From
+All workers
+All sites
+Range
+Day rows
+Total hours
+Grain
+Period
+Worker
+Client
+Site
+Days
+Normal
+Total
+No attendance lines in this range.
+
+## Invoice.jsx (useT=true, n=21)
+Invoices
+Subtotal (line amounts)
+VAT
+Total
+Balance
+Invoice PDF uses your company address and bank details from
+Settings
+Download PDF
+Finalise
+Line
+Hours
+Rate
+Amount
+Record amount received from client
+Transfer
+Cheque
+Cash
+Cheque date
+Note / bank ref
+Save client payment
+Fully received from client — open balance is 0.
+
+## Vacancies.jsx (useT=true, n=21)
+All roles
+Open on site
+Closed
+Open
+All
+You do not have access to this screen.
+Export
+Publish vacancy
+Cancel
+Title
+Trade
+Location
+Salary
+Openings
+Description
+No vacancies in this view.
+Role
+Type
+Status
+Open roles published to the website — catalogue of what you are hiring for.
+Title, trade, location
+
+## MeLetters.jsx (useT=false, n=20)
+All
+Pending
+Ready
+Requests
+New request
+Salary certificate
+No-objection certificate
+Experience letter
+Request letter
+Cancel
+No letters yet.
+Type
+Status
+File
+Preview / download
+Letters
+Ask HR for a letter
+Salary certificate, NOC, or experience letter.
+New letter request
+Your letters
+
+## Shifts.jsx (useT=true, n=19)
+Shifts
+Accepted
+Pending
+Rejected
+You do not have access to this screen.
+Open board
+Worker profile
+No workers
+Previous
+Next
+Choose a worker to view shifts.
+Date
+Time
+Site
+Pay
+Status
+Notes
+Reassign…
+Pick a worker and browse their shifts month by month — same detail as the worker profile table.
+
+## WorkerAccount.jsx (useT=false, n=19)
+Account
+Only an administrator or HR can manage this login.
+This worker signs in as
+No login yet.
+Create login
+Email
+Password
+Current sign-in:
+New email
+Save email
+Reset password
+New password
+Set password
+Delete login
+Removes sign-in only. Documents and the worker record stay.
+Clock PIN
+New PIN (4–8 digits)
+Set PIN
+Clear PIN
+
+## Payslips.jsx (useT=true, n=18)
+Issued
+No slip yet
+You do not have access to this screen.
+Finance · Own
+Previous
+Next
+All workers
+Worker
+Period
+Gross
+Net
+Status
+PDF
+Profile
+No payslips for this month yet.
+Issue missing payslips
+Trade
+Issue and download employee payslips by month. Finance still runs WPS and mark-paid for the whole payroll.
+
+## Staff.jsx (useT=true, n=17)
+Access
+Name
+Email
+Password
+Recruiter
+PRO
+Payroll
+Finance
+Operations
+Supervisor
+Create staff login
+Client company login
+Client ID
+Create client login
+Administrator
+Save
+Numeric client id
+
+## MeTimesheets.jsx (useT=false, n=16)
+Total hours
+Hour lines
+Hours
+Week roster
+Day
+Week
+Month
+My shifts
+Date
+Site
+Status
+Operations
+Timesheets
+Recorded hours for the selected period — the same lines HR reviews on Timesheets.
+Week shifts
+Tap a shift for details, map, and accept/reject. Full month board is on My shifts.
+
+## Site.jsx (useT=false, n=16)
+Sites
+Update the fence pin so workers can only clock inside this site.
+Name
+Address
+Fence radius (metres)
+Block sign-in (must be inside)
+Allow but flag as exception
+Outdoor
+Indoor
+Supervisor
+Induction note
+Save
+Workers at this site
+Current placements plus anyone rostered here today.
+Open board
+No workers placed or rostered here yet.
+
+## Leave.jsx (useT=true, n=15)
+Waiting
+Decided
+All
+You do not have access to this screen.
+Workers
+Record leave
+Choose…
+Paid
+Unpaid
+From
+Note
+Save leave
+No leave in this list.
+Approve
+Refuse
+
+## MeDocuments.jsx (useT=false, n=15)
+Documents
+Expiring soon
+Files
+All
+Upload
+Cancel
+No documents yet.
+Type
+Number
+Expiry
+Flag
+Vault
+Upload and update your files. Expiry within 90 days is flagged.
+Passport, visa, certificate…
+Your documents
+
+## LetterPage.jsx (useT=false, n=14)
+Letters
+Preview PDF
+HR has not marked this letter ready yet.
+Generate branded PDF
+Currently employed
+Former employee
+Select purpose
+Yes
+Or upload manually
+Assigned on issue
+Principal duties during employment
+e.g. 30 days from issue
+YYYY-MM
+Auto-filled from gross if left blank
+
+## Apply.jsx (useT=false, n=13)
+EGBE GROUP
+Apply for a job
+Application received
+Your reference is
+Submit another application
+Your details
+General application
+Name
+Email
+Phone
+Nationality
+Trade
+Visa note
+
+## ShiftDetailModal.jsx (useT=false, n=13)
+Client
+Site
+Date
+Time
+Pay
+Type
+Address:
+Supervisor:
+Induction:
+Notes:
+Site location
+Shift details
+Why you cannot take this shift
+
+## Timesheet.jsx (useT=true, n=13)
+Timesheets
+Site
+Out
+Normal hours
+OT hours
+Pay / bill
+Status
+Warnings
+Set status → Approved
+Set status → Locked
+Locked — ready for payroll and client billing.
+Your login cannot change timesheet status.
+Open contracts / rates
+
+## Deductions.jsx (useT=false, n=12)
+You do not have access to this screen.
+Payroll
+Deductions
+Choose…
+Amount
+Period
+Consent ref
+Note
+Save deduction
+Worker
+Category
+Status
+
+## MeProfile.jsx (useT=false, n=12)
+Trade
+Assignment
+HR review
+Overview
+Face photo
+Ask HR
+Send to HR
+Your record
+Profile facts
+Face photo for clock
+Used only for attendance matching on the clock page.
+Ask HR to change a detail
+
+## Timesheets.jsx (useT=true, n=12)
+Draft
+Approved
+Locked
+All
+You do not have access to this screen.
+Attendance
+Date
+Worker
+Site
+Hours
+Status
+Approve and lock hours that feed payroll and client invoices. Status tabs filter the list; use Approve / Lock to change a line.
+
+## Letters.jsx (useT=true, n=11)
+Waiting
+Decided
+All
+You do not have access to this screen.
+Workers
+Download
+Open / preview
+Open worker profile
+No file uploaded yet.
+Mark ready
+Refuse
+
+## MeAccount.jsx (useT=false, n=11)
+Signed in as
+Email
+Password
+New email
+Current password
+Save email
+New password
+Change password
+Your page
+Account
+Change the email or password you use to sign in. You cannot delete this login yourself.
+
+## Register.jsx (useT=false, n=10)
+Opening EGBE HR…
+EGBE GROUP
+Administrator
+Create the administrator
+Name
+Email
+Password
+Already registered? Sign in
+Staff accounts
+Staff sign in
+
+## Advances.jsx (useT=false, n=9)
+You do not have access to this screen.
+Payroll
+Advances
+Worker
+Amount
+Earned
+Status
+Mark paid
+Refuse
+
+## ClientInvoices.jsx (useT=false, n=9)
+Billing
+Invoices
+Preview or download branded tax invoices for your company.
+Number
+Total
+Paid
+Balance
+Status
+Download
+
+## MeAnnouncements.jsx (useT=false, n=9)
+Notices
+No announcements right now.
+Title
+Message
+When
+From HR
+Announcements
+Notices from the office.
+All notices
+
+## OnboardingChecklist.jsx (useT=false, n=8)
+Hire type
+Pick one checklist for this worker. Steps change with the type.
+Not started
+Still
+Documents
+Required
+Upload related files
+Note
+
+## ClientTimesheets.jsx (useT=false, n=7)
+Timesheets
+Date
+Worker
+Site
+Hours
+Status
+Approve
+
+## Requests.jsx (useT=true, n=7)
+Waiting
+Decided
+All
+You do not have access to this screen.
+Workers
+Approve
+Refuse
+
+## ClientHome.jsx (useT=false, n=6)
+Your company
+Open balance
+Invoices
+Open
+Locked timesheets
+Review
+
+## MeShifts.jsx (useT=false, n=6)
+Month
+Week
+Operations
+My shifts
+Week and month calendars — same assign/accept flow as HR. Pending shifts need your accept.
+Tap a shift for site map, pay, and accept or reject.
+
+## Announcements.jsx (useT=true, n=5)
+You do not have access to this screen.
+Communications
+New announcement
+Publish
+No announcements yet.
+
+## Expenses.jsx (useT=false, n=5)
+You do not have access to this screen.
+Payroll
+Expense claims
+Pay
+Refuse
+
+## NotificationsBell.jsx (useT=false, n=4)
+Notifications
+Mark all read
+Loading…
+No notifications yet.
+
+## Onboarding.jsx (useT=true, n=4)
+All open checklists
+Not started
+In probation
+Offer accepted
+
+## WorkerShiftsPanel.jsx (useT=true, n=4)
+Open shifts
+Board
+No shifts assigned to this worker yet.
+Choose worker…
+
+## MyShiftsWeek.jsx (useT=true, n=3)
+Previous
+Next
+No shift
+
+## PdfPreviewModal.jsx (useT=false, n=1)
+Document
+
+## SiteMapPicker.jsx (useT=false, n=1)
+No pin yet — click the map.
+
+## Skeleton.jsx (useT=false, n=1)
+Loading
+
+## WorkerOnboarding.jsx (useT=false, n=1)
+Onboarding
+
+## PendingShifts.jsx (useT=false, n=0)
+
+
+TOTAL FILES WITH ENGLISH: 64

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { IconButton } from '../icons';
 import { SiteMapPicker } from './SiteMapPicker';
 import { PageSkeleton } from './Skeleton';
@@ -9,6 +10,7 @@ import { PageSkeleton } from './Skeleton';
 export function Site() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { t } = useT();
   const navigate = useNavigate();
   const [site, setSite] = useState(null);
   const [error, setError] = useState('');
@@ -46,7 +48,7 @@ export function Site() {
     <section className="page">
       <div className="page-head">
         <div>
-          <p className="eyebrow"><Link to="/hr/sites">Sites</Link> · <Link to={`/hr/clients/${site.clientId}`}>{site.clientName}</Link></p>
+          <p className="eyebrow"><Link to="/hr/sites">{t('Sites')}</Link> · <Link to={`/hr/clients/${site.clientId}`}>{site.clientName}</Link></p>
           <h1>{site.name}</h1>
           <p className="lede">Update the fence pin so workers can only clock inside this site.</p>
         </div>
@@ -55,23 +57,23 @@ export function Site() {
       {message ? <p className="banner">{message}</p> : null}
       <form className="panel site-form" onSubmit={save}>
         <div className="site-form-fields">
-          <label>Name<input disabled={!user.caps.siteWrite} value={site.name} onChange={(e) => setSite({ ...site, name: e.target.value })} /></label>
-          <label>Address<input disabled={!user.caps.siteWrite} value={site.address} onChange={(e) => setSite({ ...site, address: e.target.value })} /></label>
+          <label>{t('Name')}<input disabled={!user.caps.siteWrite} value={site.name} onChange={(e) => setSite({ ...site, name: e.target.value })} /></label>
+          <label>{t('Address')}<input disabled={!user.caps.siteWrite} value={site.address} onChange={(e) => setSite({ ...site, address: e.target.value })} /></label>
           <label>Fence radius (metres)<input type="number" disabled={!user.caps.siteWrite} value={site.radiusM} onChange={(e) => setSite({ ...site, radiusM: e.target.value })} /></label>
           <label>Outside fence
             <select disabled={!user.caps.siteWrite} value={site.outsideFence || 'block'} onChange={(e) => setSite({ ...site, outsideFence: e.target.value })}>
               <option value="block">Block sign-in (must be inside)</option>
-              <option value="flag">Allow but flag as exception</option>
+              <option value="flag">{t('Allow but flag as exception')}</option>
             </select>
           </label>
           <label>Indoor / outdoor
             <select disabled={!user.caps.siteWrite} value={site.indoorOutdoor} onChange={(e) => setSite({ ...site, indoorOutdoor: e.target.value })}>
-              <option value="outdoor">Outdoor</option>
-              <option value="indoor">Indoor</option>
+              <option value="outdoor">{t('Outdoor')}</option>
+              <option value="indoor">{t('Indoor')}</option>
             </select>
           </label>
-          <label>Supervisor<input disabled={!user.caps.siteWrite} value={site.supervisorName} onChange={(e) => setSite({ ...site, supervisorName: e.target.value })} /></label>
-          <label>Induction note<input disabled={!user.caps.siteWrite} value={site.inductionNote} onChange={(e) => setSite({ ...site, inductionNote: e.target.value })} /></label>
+          <label>{t('Supervisor')}<input disabled={!user.caps.siteWrite} value={site.supervisorName} onChange={(e) => setSite({ ...site, supervisorName: e.target.value })} /></label>
+          <label>{t('Induction note')}<input disabled={!user.caps.siteWrite} value={site.inductionNote} onChange={(e) => setSite({ ...site, inductionNote: e.target.value })} /></label>
         </div>
         <SiteMapPicker
           lat={site.lat}
@@ -82,7 +84,7 @@ export function Site() {
         />
         {user.caps.siteWrite ? (
           <div className="form-actions">
-            <button className="button" type="submit">Save</button>
+            <button className="button" type="submit">{t('Save')}</button>
             <IconButton name="trash" tone="danger" label="Delete site" onClick={async () => {
               if (!window.confirm(`Delete ${site.name}?`)) return;
               try {
@@ -98,10 +100,10 @@ export function Site() {
       <div className="panel">
         <div className="page-head">
           <div>
-            <h2>Workers at this site</h2>
+            <h2>{t('Workers at this site')}</h2>
             <p className="hint">Current placements plus anyone rostered here today.</p>
           </div>
-          {user.caps.roster ? <Link className="button button-quiet" to={`/hr/board?site=${site.id}`}>Open board</Link> : null}
+          {user.caps.roster ? <Link className="button button-quiet" to={`/hr/board?site=${site.id}`}>{t('Open board')}</Link> : null}
         </div>
         {(site.crew || []).length === 0 ? (
           <p className="empty-card">No workers placed or rostered here yet.</p>

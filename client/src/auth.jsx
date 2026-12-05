@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { api } from './api';
+import { api, clearTabToken, getTabToken } from './api';
 
 const AuthContext = createContext(null);
 
@@ -20,12 +20,23 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     let live = true;
     setLoading(true);
+    // New tab with no sessionStorage token stays logged out (cookie alone must not auto-enter).
+    if (!getTabToken(portal)) {
+      setUser(null);
+      setLoading(false);
+      return () => {
+        live = false;
+      };
+    }
     api.me()
       .then((session) => {
         if (live) setUser(session?.portal === portal ? session : null);
       })
       .catch(() => {
-        if (live) setUser(null);
+        if (live) {
+          clearTabToken(portal);
+          setUser(null);
+        }
       })
       .finally(() => {
         if (live) setLoading(false);

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { PageSkeleton } from './Skeleton';
 
@@ -8,6 +10,7 @@ function when(value) {
 }
 
 export function OnboardingChecklist({ workerId, compact = false }) {
+  const { t } = useT();
   const [board, setBoard] = useState(null);
   const [hireType, setHireType] = useState('');
   const [notes, setNotes] = useState({});
@@ -69,36 +72,40 @@ export function OnboardingChecklist({ workerId, compact = false }) {
     <div className={compact ? 'stack' : 'page'} style={compact ? undefined : undefined}>
       {!compact ? (
         <>
-          <p className={blocked ? 'pill pill-bad' : 'pill'}>{blocked ? 'Blocked' : 'Ready'}</p>
+          <p className={blocked ? 'pill pill-bad' : 'pill'}>{blocked ? t('Blocked') : t('Ready')}</p>
           {board.readiness.reasons?.length ? <ul>{board.readiness.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
           {board.readiness.warnings?.length ? <ul className="warn">{board.readiness.warnings.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
         </>
       ) : (
-        <p className={blocked ? 'pill pill-bad' : 'pill'}>{blocked ? 'Blocked' : 'Ready'} · {board.progress.done || 0}/{board.progress.total || 0}</p>
+        <p className={blocked ? 'pill pill-bad' : 'pill'}>{blocked ? t('Blocked') : t('Ready')} · {board.progress.done || 0}/{board.progress.total || 0}</p>
       )}
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
       <form className={compact ? 'grid' : 'panel form-card'} onSubmit={saveType}>
-        {!compact ? <h2>Hire type</h2> : null}
-        <p className="hint">Pick one checklist for this worker. Steps change with the type.</p>
+        {!compact ? <h2>{t('Hire type')}</h2> : null}
+        <p className="hint">{t('Pick one checklist for this worker. Steps change with the type.')}</p>
         <label>
-          Checklist
+          {t('Checklist')}
           <select value={hireType} disabled={!board.canSetType || busy} onChange={(event) => setHireType(event.target.value)}>
-            <option value="">Not started</option>
-            {board.types.map((type) => <option key={type.key} value={type.key}>{type.label}</option>)}
+            <option value="">{t('Not started')}</option>
+            {board.types.map((type) => <option key={type.key} value={type.key}>{t(type.label)}</option>)}
           </select>
         </label>
         {board.canSetType ? (
           <div className="actions">
             <button className="button" type="submit" disabled={busy || !hireType || hireType === board.hireType}>
-              {busy ? 'Saving…' : 'Use this checklist'}
+              {busy ? t('Saving…') : t('Use this checklist')}
             </button>
           </div>
         ) : null}
       </form>
       {board.progress.total
         ? <p>{board.progress.done} of {board.progress.total} ticked{board.progress.nextStep ? `. Next: ${board.progress.nextStep}` : ''}.</p>
-        : <p className="lede">Still <strong>Not started</strong> — select Overseas hire, In-country transfer, Part-time, Emirati, Office staff, or GCC national, then save.</p>}
+        : <p className="lede">Still <strong>{t('Not started')}</strong> — select Overseas hire, In-country transfer, Part-time, Emirati, Office staff, or GCC national, then save.</p>}
+      <p className="hint">
+        Upload passport, visa, EID and other files on the worker{' '}
+        <Link to={`/hr/workers/${workerId}?section=documents`}>{t('Documents')}</Link> tab for each document step.
+      </p>
       <div className="steps">
         {board.steps.map((step) => (
           <article className={step.done ? 'step step-done' : 'step'} key={step.key}>
@@ -111,15 +118,18 @@ export function OnboardingChecklist({ workerId, compact = false }) {
             />
             <div>
               <div className="step-title">
-                <strong>{step.label}</strong>
-                {step.gate ? <span className="pill pill-wait">Required</span> : null}
+                <strong>{t(step.label)}</strong>
+                {step.gate ? <span className="pill pill-wait">{t('Required')}</span> : null}
               </div>
-              <p className="step-meta">{step.done && step.doneBy ? `Ticked by ${step.doneBy}${step.doneAt ? ` · ${when(step.doneAt)}` : ''}` : 'Not ticked'}</p>
+              <p className="step-meta">{step.done && step.doneBy ? `${t('Ticked by')} ${step.doneBy}${step.doneAt ? ` · ${when(step.doneAt)}` : ''}` : t('Not ticked')}</p>
+              {['documents', 'eid', 'visa', 'permit', 'contract', 'insurance'].includes(step.key) ? (
+                <p className="hint"><Link to={`/hr/workers/${workerId}?section=documents`}>Upload related files</Link></p>
+              ) : null}
               <input
                 type="text"
                 value={notes[step.key] ?? step.note}
                 disabled={!step.canTick}
-                placeholder="Note"
+                placeholder={t('Note')}
                 aria-label={`Note for ${step.label}`}
                 onChange={(event) => setNotes({ ...notes, [step.key]: event.target.value })}
                 onBlur={(event) => {

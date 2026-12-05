@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useT, statusLabel } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
@@ -27,6 +28,7 @@ function cellClass(mark) {
 }
 
 export function MeAttendance() {
+  const { t } = useT();
   const toast = useToast();
   const [month, setMonth] = useState(() => {
     const now = new Date();
@@ -91,16 +93,16 @@ export function MeAttendance() {
 
   return (
     <ListShell
-      eyebrow="Operations"
-      title="Attendance"
+      eyebrow={t('Operations')}
+      title={t('Attendance')}
       lede="Present, absent, and approved leave — same calendar marks HR uses. Shifts live on My shifts."
       stats={[
-        { key: 'p', label: 'Present days', value: present, tone: 'green', icon: 'P' },
-        { key: 'a', label: 'Absent days', value: absent, tone: 'bad', icon: 'A' },
-        { key: 'l', label: 'Leave days', value: leaveDays, tone: 'warn', icon: 'L' },
+        { key: 'p', label: t('Present days'), value: present, tone: 'green', icon: 'P' },
+        { key: 'a', label: t('Absent days'), value: absent, tone: 'bad', icon: 'A' },
+        { key: 'l', label: t('Leave days'), value: leaveDays, tone: 'warn', icon: 'L' },
         {
           key: 'leave',
-          label: 'Paid leave left',
+          label: t('Paid leave left'),
           value: pay ? Math.max(0, Number(pay.leave?.paidAllowed || 0) - Number(pay.leave?.paidTaken || 0)) : '—',
           tone: 'gold',
           icon: 'L',
@@ -108,15 +110,15 @@ export function MeAttendance() {
       ]}
       toolbar={(
         <div className="cal-toolbar att-month-nav att-nav-colored">
-          <button className="button button-att-nav" type="button" onClick={() => setMonth((current) => shiftMonth(current, -1))}>Previous</button>
+          <button className="button button-att-nav" type="button" onClick={() => setMonth((current) => shiftMonth(current, -1))}>{t('Previous')}</button>
           <strong>{monthLabel(month)}</strong>
-          <button className="button button-att-nav" type="button" onClick={() => setMonth((current) => shiftMonth(current, 1))}>Next</button>
+          <button className="button button-att-nav" type="button" onClick={() => setMonth((current) => shiftMonth(current, 1))}>{t('Next')}</button>
         </div>
       )}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
-      <SectionCard title="Calendar">
+      <SectionCard title={t('Calendar')}>
         <div className="cal-legend">
           <span className="cal-legend-item cal-legend-p"><i /> Present</span>
           <span className="cal-legend-item cal-legend-a"><i /> Absent</span>
@@ -142,42 +144,42 @@ export function MeAttendance() {
           P = present · A = absent after a rostered day with no attendance · L = approved leave · future days stay blank
         </p>
         <p className="hint">
-          Manage assigned shifts on <Link to="/me/shifts">My shifts</Link>.
+          Manage assigned shifts on <Link to="/me/shifts">{t('My shifts')}</Link>.
         </p>
       </SectionCard>
 
-      <SectionCard title="Request leave" lede="Leave requests go to HR. Once approved, those days show yellow on the calendar.">
+      <SectionCard title={t('Request leave')} lede="Leave requests go to HR. Once approved, those days show yellow on the calendar.">
         <form onSubmit={requestLeave}>
           <div className="grid">
             <label>Type
               <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
-                <option value="paid">Paid</option>
-                <option value="unpaid">Unpaid</option>
+                <option value="paid">{t('Paid')}</option>
+                <option value="unpaid">{t('Unpaid')}</option>
               </select>
             </label>
-            <label>From<input type="date" required value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value, endDate: draft.endDate || e.target.value })} /></label>
-            <label>To<input type="date" required value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
-            <label>Note<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
+            <label>{t('From')}<input type="date" required value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value, endDate: draft.endDate || e.target.value })} /></label>
+            <label>{t('To')}<input type="date" required value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
+            <label>{t('Note')}<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
           </div>
           <div className="form-actions">
             <button className="button" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send to HR'}</button>
-            <Link className="button button-quiet" to="/me/pay">Pay balances</Link>
+            <Link className="button button-quiet" to="/me/pay">{t('Pay balances')}</Link>
           </div>
         </form>
       </SectionCard>
 
-      <SectionCard title="Leave history">
+      <SectionCard title={t('Leave history')}>
         {pay?.requests?.length ? (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Dates</th><th>Type</th><th>Days</th><th>Status</th></tr></thead>
+              <thead><tr><th>{t('Dates')}</th><th>{t('Type')}</th><th>{t('Days')}</th><th>{t('Status')}</th></tr></thead>
               <tbody>
                 {pay.requests.map((row) => (
                   <tr key={row.id}>
                     <td>{row.startDate} → {row.endDate}</td>
                     <td>{row.kind}</td>
                     <td>{row.days}</td>
-                    <td><span className={`pill${row.status === 'approved' ? ' pill-wait' : row.status === 'refused' ? ' pill-bad' : ''}`}>{row.status}</span></td>
+                    <td><span className={`pill${row.status === 'approved' ? ' pill-wait' : row.status === 'refused' ? ' pill-bad' : ''}`}>{statusLabel(t, row.status)}</span></td>
                   </tr>
                 ))}
               </tbody>

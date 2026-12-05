@@ -1,9 +1,11 @@
+import { useT } from '../i18n';
 import { useSearchParams } from 'react-router-dom';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { MyShiftsWeek } from './MyShiftsWeek';
 
 export function MeShifts() {
+  const { t } = useT();
   const [params, setParams] = useSearchParams();
   const view = params.get('view') === 'week' ? 'week' : 'month';
 
@@ -16,12 +18,12 @@ export function MeShifts() {
 
   return (
     <ListShell
-      eyebrow="Operations"
-      title="My shifts"
+      eyebrow={t('Operations')}
+      title={t('My shifts')}
       lede="Week and month calendars — same assign/accept flow as HR. Pending shifts need your accept."
       tabs={[
-        { value: 'month', label: 'Month' },
-        { value: 'week', label: 'Week' },
+        { value: 'month', label: t('Month') },
+        { value: 'week', label: t('Week') },
       ]}
       tab={view}
       onTab={setView}

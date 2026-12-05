@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
@@ -35,14 +36,16 @@ const attendanceFields = [
 
 export function Settings() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const canOpen = user.caps.staffManage || user.caps.workerEditPay || user.caps.clientWrite;
-  const canEditCompany = user.caps.staffManage || user.caps.clientWrite;
-  const canEditPayroll = user.caps.staffManage;
-  const canEditAttendance = user.caps.staffManage || user.caps.clientWrite;
+  const caps = user?.caps || {};
+  const canOpen = Boolean(caps.staffManage || caps.workerEditPay || caps.clientWrite);
+  const canEditCompany = Boolean(caps.staffManage || caps.clientWrite);
+  const canEditPayroll = Boolean(caps.staffManage);
+  const canEditAttendance = Boolean(caps.staffManage || caps.clientWrite);
 
   useEffect(() => {
     if (!canOpen) return;
@@ -54,7 +57,7 @@ export function Settings() {
   }, [user, canOpen]);
 
   if (!canOpen) {
-    return <p className="page">You do not have access to this screen.</p>;
+    return <p className="page">{t('common.noAccess')}</p>;
   }
   if (!data && !error) return <PageSkeleton />;
   if (!data) {
@@ -67,9 +70,9 @@ export function Settings() {
 
   return (
     <section className="page">
-      <p className="eyebrow">Control</p>
-      <h1>Company & payroll settings</h1>
-      <p className="lede">Your company address and bank details appear on tax invoices and contract PDFs.</p>
+      <p className="eyebrow">{t('common.control')}</p>
+      <h1>{t('settings.title')}</h1>
+      <p className="lede">{t('Your company address and bank details appear on tax invoices and contract PDFs.')}</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
 
@@ -92,10 +95,10 @@ export function Settings() {
           toast.error(err.message);
         }
       }}>
-        <h2>Company profile</h2>
+        <h2>{t('Company profile')}</h2>
         <div className="grid">
           {companyFields.map((field) => (
-            <label key={field.key}>{field.label}
+            <label key={field.key}>{t(field.label)}
               <input
                 value={data[field.key] ?? ''}
                 disabled={!canEditCompany}
@@ -105,11 +108,11 @@ export function Settings() {
           ))}
         </div>
 
-        <h2>Attendance sign-in window</h2>
-        <p className="hint">Workers sign in once per day with face + site location. After the deadline, late punches go to the exception queue for accept/reject.</p>
+        <h2>{t('Attendance sign-in window')}</h2>
+        <p className="hint">{t('Workers sign in once per day with face + site location. After the deadline, late punches go to the exception queue for accept/reject.')}</p>
         <div className="grid">
           {attendanceFields.map((field) => (
-            <label key={field.key}>{field.label}
+            <label key={field.key}>{t(field.label)}
               <input
                 type={field.type}
                 value={data[field.key] ?? ''}
@@ -122,7 +125,7 @@ export function Settings() {
 
         {canEditPayroll || user.caps.workerEditPay ? (
           <>
-            <h2>UAE / payroll</h2>
+            <h2>{t('UAE / payroll')}</h2>
             <div className="grid">
               {payrollKeys.map((key) => (
                 <label key={key}>{key}
@@ -133,16 +136,16 @@ export function Settings() {
                   />
                 </label>
               ))}
-              <label>Ramadan start<input type="date" value={data.ramadanStart || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, ramadanStart: e.target.value })} /></label>
-              <label>Ramadan end<input type="date" value={data.ramadanEnd || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, ramadanEnd: e.target.value })} /></label>
-              <label>Summer midday start<input type="time" value={data.summerMiddayStart || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, summerMiddayStart: e.target.value })} /></label>
-              <label>Summer midday end<input type="time" value={data.summerMiddayEnd || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, summerMiddayEnd: e.target.value })} /></label>
+              <label>{t('Ramadan start')}<input type="date" value={data.ramadanStart || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, ramadanStart: e.target.value })} /></label>
+              <label>{t('Ramadan end')}<input type="date" value={data.ramadanEnd || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, ramadanEnd: e.target.value })} /></label>
+              <label>{t('Summer midday start')}<input type="time" value={data.summerMiddayStart || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, summerMiddayStart: e.target.value })} /></label>
+              <label>{t('Summer midday end')}<input type="time" value={data.summerMiddayEnd || ''} disabled={!canEditPayroll} onChange={(e) => setData({ ...data, summerMiddayEnd: e.target.value })} /></label>
             </div>
           </>
         ) : null}
 
         {canEditCompany || canEditPayroll ? (
-          <div className="actions"><button className="button" type="submit">Save</button></div>
+          <div className="actions"><button className="button" type="submit">{t('Save')}</button></div>
         ) : null}
       </form>
 
@@ -155,7 +158,7 @@ export function Settings() {
             } catch (err) {
               setError(err.message);
             }
-          }}>Run expiry notifications</button>
+          }}>{t('Run expiry notifications')}</button>
           <button className="button button-quiet" type="button" onClick={async () => {
             try {
               const result = await api.purgeSelfies();
@@ -163,7 +166,7 @@ export function Settings() {
             } catch (err) {
               setError(err.message);
             }
-          }}>Purge old punch selfies</button>
+          }}>{t('Purge old punch selfies')}</button>
         </div>
       ) : null}
     </section>

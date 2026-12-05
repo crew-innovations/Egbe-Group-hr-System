@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 
 export function Apply() {
+  const { t } = useT();
   const [vacancies, setVacancies] = useState([]);
   const [reference, setReference] = useState('');
   const [error, setError] = useState('');
@@ -29,35 +31,35 @@ export function Apply() {
   return (
     <main className="auth">
       <section className="auth-brand">
-        <p className="brand-mark">EGBE GROUP</p>
-        <h1>Apply for a job</h1>
+        <p className="brand-mark">{t('EGBE GROUP')}</p>
+        <h1>{t('Apply for a job')}</h1>
         <p>Your application goes straight to the HR office. Keep the reference number they give you.</p>
       </section>
       <section className="auth-panel">
         {reference ? (
           <section className="auth-card">
-            <h2>Application received</h2>
-            <p>Your reference is <strong>{reference}</strong>.</p>
-            <p className="hint"><Link to="/apply">Submit another application</Link></p>
+            <h2>{t('Application received')}</h2>
+            <p>{t('Your reference is')}<strong>{reference}</strong>.</p>
+            <p className="hint"><Link to="/apply">{t('Submit another application')}</Link></p>
           </section>
         ) : (
           <form className="auth-card" onSubmit={onSubmit}>
-            <h2>Your details</h2>
+            <h2>{t('Your details')}</h2>
             {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}
             <label>Vacancy
               <select name="vacancyId" defaultValue="">
-                <option value="">General application</option>
+                <option value="">{t('General application')}</option>
                 {vacancies.map((vacancy) => (
                   <option key={vacancy.id} value={vacancy.id}>{vacancy.title}{vacancy.location ? ` · ${vacancy.location}` : ''}</option>
                 ))}
               </select>
             </label>
-            <label>Name<input name="name" required /></label>
-            <label>Email<input name="email" type="email" /></label>
-            <label>Phone<input name="phone" /></label>
-            <label>Nationality<input name="nationality" /></label>
-            <label>Trade<input name="trade" /></label>
-            <label>Visa note<textarea name="visaNote" /></label>
+            <label>{t('Name')}<input name="name" required /></label>
+            <label>{t('Email')}<input name="email" type="email" /></label>
+            <label>{t('Phone')}<input name="phone" /></label>
+            <label>{t('Nationality')}<input name="nationality" /></label>
+            <label>{t('Trade')}<input name="trade" /></label>
+            <label>{t('Visa note')}<textarea name="visaNote" /></label>
             <label>CV<input name="cv" type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" /></label>
             <button className="button" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Submit application'}</button>
           </form>

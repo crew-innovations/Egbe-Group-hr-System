@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { DetailShell, SectionCard } from '../components/DetailShell';
@@ -68,9 +69,9 @@ function SiteRatesEditor({ rates, onChange, disabled }) {
           </label>
           <label>Basis
             <select disabled={disabled} value={row.payBasis || 'monthly'} onChange={(event) => updateRow(index, { payBasis: event.target.value })}>
-              <option value="monthly">Per month</option>
-              <option value="daily">Per day</option>
-              <option value="hourly">Per hour</option>
+              <option value="monthly">{t('Per month')}</option>
+              <option value="daily">{t('Per day')}</option>
+              <option value="hourly">{t('Per hour')}</option>
             </select>
           </label>
           {!disabled ? (
@@ -94,6 +95,7 @@ function SiteRatesEditor({ rates, onChange, disabled }) {
 }
 
 export function WorkerProfile({ creating = false }) {
+  const { t } = useT();
   const { id } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -206,18 +208,18 @@ export function WorkerProfile({ creating = false }) {
   if (creating) {
     return (
       <DetailShell
-        crumbs={[{ label: 'Workers', to: '/hr/workers' }, { label: 'New' }]}
-        title="Add worker"
+        crumbs={[{ label: t('Workers'), to: '/hr/workers' }, { label: t('New') }]}
+        title={t('Add worker')}
         subtitle="Create a profile, then fill immigration, pay, and placements."
       >
         {error ? <p className="banner banner-bad">{error}</p> : null}
-        <SectionCard title="Basics">
+        <SectionCard title={t('Basics')}>
           <form className="grid" onSubmit={createWorker}>
             <Text label="English name" value={draft.name} onChange={(name) => setDraft({ ...draft, name })} />
             <Field label="Relationship">
               <select value={draft.relationship} onChange={(event) => setDraft({ ...draft, relationship: event.target.value })}>
-                <option value="own">Own employee</option>
-                <option value="supplied">Supplied worker</option>
+                <option value="own">{t('Own employee')}</option>
+                <option value="supplied">{t('Supplied worker')}</option>
               </select>
             </Field>
             <Field label="Trade">
@@ -229,8 +231,8 @@ export function WorkerProfile({ creating = false }) {
             <Text label="Phone" value={draft.phone} onChange={(phone) => setDraft({ ...draft, phone })} />
             <Text label="Nationality" value={draft.nationality} onChange={(nationality) => setDraft({ ...draft, nationality })} />
             <div className="actions">
-              <button className="button" type="submit">Create profile</button>
-              <Link className="button button-quiet" to="/hr/workers">Cancel</Link>
+              <button className="button" type="submit">{t('Create profile')}</button>
+              <Link className="button button-quiet" to="/hr/workers">{t('Cancel')}</Link>
             </div>
           </form>
         </SectionCard>
@@ -247,17 +249,17 @@ export function WorkerProfile({ creating = false }) {
   const progress = {
     title: 'Profile',
     steps: [
-      { key: 'identity', label: 'Identity', hint: worker.identity?.trade || 'Name & trade', state: worker.name ? 'done' : 'todo' },
-      { key: 'immigration', label: 'Immigration', hint: worker.immigration?.visaExpiry ? `Visa ${worker.immigration.visaExpiry}` : 'Visa & EID', state: worker.immigration?.visaNo || worker.immigration?.eidNo ? 'done' : 'todo' },
+      { key: 'identity', label: t('Identity'), hint: worker.identity?.trade || 'Name & trade', state: worker.name ? 'done' : 'todo' },
+      { key: 'immigration', label: t('Immigration'), hint: worker.immigration?.visaExpiry ? `Visa ${worker.immigration.visaExpiry}` : 'Visa & EID', state: worker.immigration?.visaNo || worker.immigration?.eidNo ? 'done' : 'todo' },
       { key: 'ready', label: readinessDone ? 'Ready to work' : 'Blocked', hint: readinessDone ? 'Documents clear' : (worker.readiness?.reasons?.[0] || 'Fix blockers'), state: readinessDone ? 'done' : 'current' },
-      { key: 'placed', label: 'Placement', hint: hasPlacement ? 'Currently placed' : 'Assign a site', state: hasPlacement ? 'done' : 'todo' },
+      { key: 'placed', label: t('Placement'), hint: hasPlacement ? 'Currently placed' : 'Assign a site', state: hasPlacement ? 'done' : 'todo' },
     ],
   };
 
   return (
     <DetailShell
       crumbs={[
-        { label: 'Workers', to: '/hr/workers' },
+        { label: t('Workers'), to: '/hr/workers' },
         { label: worker.name },
       ]}
       title={worker.name}
@@ -268,12 +270,12 @@ export function WorkerProfile({ creating = false }) {
       ].filter(Boolean).join(' · ')}
       pills={[
         { label: readinessDone ? 'Ready' : 'Blocked', tone: readinessDone ? undefined : 'bad' },
-        worker.hasFacePhoto ? { label: 'Face on file' } : { label: 'No face photo', tone: 'warn' },
-        worker.loginEmail ? { label: 'Has login' } : { label: 'No login', tone: 'warn' },
+        worker.hasFacePhoto ? { label: t('Face on file') } : { label: t('No face photo'), tone: 'warn' },
+        worker.loginEmail ? { label: t('Has login') } : { label: t('No login'), tone: 'warn' },
       ]}
       moreActions={(
         <>
-          <button className="button button-quiet" type="button" onClick={() => setSection('onboarding')}>Onboarding</button>
+          <button className="button button-quiet" type="button" onClick={() => setSection('onboarding')}>{t('Onboarding')}</button>
           <Link className="button button-quiet" to={`/hr/workers/${worker.id}/account`}>{worker.loginEmail ? 'Account' : 'Create login'}</Link>
           {worker.can.identity ? (
             <IconButton name="trash" tone="danger" label={`Delete ${worker.name}`} onClick={async () => {
@@ -288,7 +290,7 @@ export function WorkerProfile({ creating = false }) {
           ) : null}
         </>
       )}
-      primaryAction={worker.candidate ? <Link className="button" to={`/hr/candidates/${worker.candidate.id}`}>Open candidate</Link> : null}
+      primaryAction={worker.candidate ? <Link className="button" to={`/hr/candidates/${worker.candidate.id}`}>{t('Open candidate')}</Link> : null}
       tabs={sections.map((item) => ({ value: item, label: item.charAt(0).toUpperCase() + item.slice(1) }))}
       tab={section}
       onTab={setSection}
@@ -299,7 +301,7 @@ export function WorkerProfile({ creating = false }) {
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
       {section === 'identity' && worker.can.identity ? (
-        <SectionCard title="Face photo for clock" lede={worker.hasFacePhoto ? 'A face photo is on file.' : 'No face photo yet.'}>
+        <SectionCard title={t('Face photo for clock')} lede={worker.hasFacePhoto ? 'A face photo is on file.' : 'No face photo yet.'}>
           {worker.hasFacePhoto ? <img className="thumb" src={`/api/workers/${worker.id}/face-photo`} alt="" /> : null}
           <label>Upload face photo
             <input type="file" accept="image/*" onChange={async (event) => {
@@ -328,7 +330,7 @@ export function WorkerProfile({ creating = false }) {
         </SectionCard>
       ) : null}
       {section === 'identity' && worker.identity ? (
-        <SectionCard title="Identity">
+        <SectionCard title={t('Identity')}>
         <div className="grid">
           <Text label="English name" value={worker.name} disabled={!worker.can.identity} onChange={(name) => setWorker({ ...worker, name })} />
           <Text label="Arabic name" value={worker.identity.nameAr} disabled={!worker.can.identity} onChange={(value) => setIdentity('nameAr', value)} />
@@ -336,10 +338,29 @@ export function WorkerProfile({ creating = false }) {
           <Text label="Phone" value={worker.identity.phone} disabled={!worker.can.identity} onChange={(value) => setIdentity('phone', value)} />
           <Text label="WhatsApp" value={worker.identity.whatsapp} disabled={!worker.can.identity} onChange={(value) => setIdentity('whatsapp', value)} />
           <Text label="Nationality" value={worker.identity.nationality} disabled={!worker.can.identity} onChange={(value) => setIdentity('nationality', value)} />
-          <Field label="Language">
-            <select value={worker.identity.language || ''} disabled={!worker.can.identity} onChange={(event) => setIdentity('language', event.target.value)}>
-              {languages.map((language) => <option key={language}>{language}</option>)}
+          <Field label={t('Preferred languages')}>
+            <select
+              multiple
+              size={Math.min(6, languages.length)}
+              value={Array.isArray(worker.identity.languages)
+                ? worker.identity.languages
+                : String(worker.identity.language || '').split(',').map((item) => item.trim()).filter(Boolean)}
+              disabled={!worker.can.identity}
+              onChange={(event) => {
+                const selected = Array.from(event.target.selectedOptions).map((option) => option.value);
+                setWorker({
+                  ...worker,
+                  identity: {
+                    ...worker.identity,
+                    languages: selected,
+                    language: selected[0] || '',
+                  },
+                });
+              }}
+            >
+              {languages.map((language) => <option key={language} value={language}>{language}</option>)}
             </select>
+            <small className="hint">{t('Hold Ctrl/Cmd to select more than one.')}</small>
           </Field>
           <Field label="Trade">
             <select value={worker.identity.trade || ''} disabled={!worker.can.identity} onChange={(event) => setIdentity('trade', event.target.value)}>
@@ -349,8 +370,8 @@ export function WorkerProfile({ creating = false }) {
           </Field>
           <Field label="Relationship">
             <select value={worker.identity.relationship} disabled={!worker.can.identity} onChange={(event) => setIdentity('relationship', event.target.value)}>
-              <option value="own">Own employee</option>
-              <option value="supplied">Supplied worker</option>
+              <option value="own">{t('Own employee')}</option>
+              <option value="supplied">{t('Supplied worker')}</option>
             </select>
           </Field>
           <Text label="Skills" value={worker.identity.skills} disabled={!worker.can.identity} onChange={(value) => setIdentity('skills', value)} />
@@ -362,7 +383,7 @@ export function WorkerProfile({ creating = false }) {
         </SectionCard>
       ) : null}
       {section === 'immigration' && worker.immigration ? (
-        <SectionCard title="Immigration">
+        <SectionCard title={t('Immigration')}>
         <div className="grid">
           {['passportNo', 'passportExpiry', 'visaType', 'visaNo', 'visaExpiry', 'eidNo', 'eidExpiry', 'permitNo', 'permitExpiry', 'sponsor', 'medical', 'insuranceExpiry', 'iloe'].map((key) => (
             <Text key={key} label={labels[key] || key} type={key.toLowerCase().includes('expiry') || key === 'medical' ? 'date' : 'text'} value={worker.immigration[key]} disabled={!worker.can.immigration} onChange={(value) => setWorker({ ...worker, immigration: { ...worker.immigration, [key]: value } })} />
@@ -372,7 +393,7 @@ export function WorkerProfile({ creating = false }) {
         </SectionCard>
       ) : null}
       {section === 'contract' && worker.contract ? (
-        <SectionCard title="Employment contract">
+        <SectionCard title={t('Employment contract')}>
         <div className="grid">
           <Field label="Work model">
             <select value={worker.contract.workModel || ''} disabled={!worker.can.identity} onChange={(event) => setWorker({ ...worker, contract: { ...worker.contract, workModel: event.target.value } })}>
@@ -388,7 +409,7 @@ export function WorkerProfile({ creating = false }) {
         </SectionCard>
       ) : null}
       {section === 'pay' ? (
-        <SectionCard title="Pay" lede="Basic accrues on the ledger. Allowances are claim caps — they credit the account only after the worker claims and HR approves.">
+        <SectionCard title={t('Pay')} lede="Basic accrues on the ledger. Allowances are claim caps — they credit the account only after the worker claims and HR approves.">
         <div className="stack pay-profile-stack">
           {!worker.pay ? (
             <p className="empty-card">Pay details are hidden for your role on this profile.</p>
@@ -396,7 +417,7 @@ export function WorkerProfile({ creating = false }) {
           <>
           <div className="pay-profile-block">
             <div className="pay-profile-block-head">
-              <h3>Basic & banking</h3>
+              <h3>{t('Basic & banking')}</h3>
               {String(worker.identity?.relationship || '') === 'supplied' ? (
                 <p className="hint">Supplied worker — paid from roster shifts. Profile rate suggests shift amounts.</p>
               ) : (
@@ -408,29 +429,39 @@ export function WorkerProfile({ creating = false }) {
               <Text label={labels.basic} value={worker.pay.basic ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, basic: value } })} />
               <Field label="Pay basis">
                 <select value={worker.pay.payBasis || 'monthly'} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, payBasis: event.target.value } })}>
-                  <option value="monthly">Per month</option>
-                  <option value="daily">Per day</option>
-                  <option value="hourly">Per hour</option>
+                  <option value="monthly">{t('Per month')}</option>
+                  <option value="daily">{t('Per day')}</option>
+                  <option value="hourly">{t('Per hour')}</option>
                 </select>
               </Field>
               <Text label={labels.paidLeavePerMonth} value={worker.pay.paidLeavePerMonth ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, paidLeavePerMonth: value } })} />
               <label className="check pay-profile-check"><input type="checkbox" checked={Boolean(worker.pay.emirati)} disabled={!worker.can.pay} onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, emirati: event.target.checked } })} /> Emirati</label>
               <Text label={labels.iban} value={worker.pay.iban ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, iban: value } })} />
               <Text label={labels.wpsId} value={worker.pay.wpsId ?? ''} disabled={!worker.can.pay} onChange={(value) => setWorker({ ...worker, pay: { ...worker.pay, wpsId: value } })} />
+              <Field label={t('Gratuity basis')}>
+                <select
+                  value={worker.pay.gratuity || 'basic'}
+                  disabled={!worker.can.pay}
+                  onChange={(event) => setWorker({ ...worker, pay: { ...worker.pay, gratuity: event.target.value } })}
+                >
+                  <option value="basic">{t('Basic salary only')}</option>
+                  <option value="gross">{t('Gross (basic + allowances)')}</option>
+                </select>
+              </Field>
             </div>
           </div>
 
           <div className="pay-profile-block">
             <div className="pay-profile-block-head">
-              <h3>Claimable allowances</h3>
+              <h3>{t('Claimable allowances')}</h3>
               <p className="hint">Set the monthly cap and turn claim on. Amount reaches ledger/account only when the worker requests it and HR approves.</p>
             </div>
             <div className="pay-allowance-list">
               {[
-                { amountKey: 'allowHousing', enabledKey: 'allowHousingEnabled', label: 'Housing' },
-                { amountKey: 'allowTransport', enabledKey: 'allowTransportEnabled', label: 'Transport' },
-                { amountKey: 'allowFood', enabledKey: 'allowFoodEnabled', label: 'Food' },
-                { amountKey: 'allowOther', enabledKey: 'allowOtherEnabled', label: 'Other' },
+                { amountKey: 'allowHousing', enabledKey: 'allowHousingEnabled', label: t('Housing') },
+                { amountKey: 'allowTransport', enabledKey: 'allowTransportEnabled', label: t('Transport') },
+                { amountKey: 'allowFood', enabledKey: 'allowFoodEnabled', label: t('Food') },
+                { amountKey: 'allowOther', enabledKey: 'allowOtherEnabled', label: t('Other') },
               ].map((item) => (
                 <div className="pay-allowance-row" key={item.amountKey}>
                   <label className="check pay-allowance-toggle">
@@ -443,9 +474,9 @@ export function WorkerProfile({ creating = false }) {
                         pay: { ...worker.pay, [item.enabledKey]: event.target.checked },
                       })}
                     />
-                    <span>Claimable</span>
+                    <span>{t('Claimable')}</span>
                   </label>
-                  <label className="pay-allowance-field">{item.label} cap (AED)
+                  <label className="pay-allowance-field">{t(item.label)} cap (AED)
                     <input
                       value={worker.pay[item.amountKey] ?? ''}
                       disabled={!worker.can.pay}
@@ -504,7 +535,7 @@ export function WorkerProfile({ creating = false }) {
             <div className="panel form-card pay-profile-slip">
               <div className="page-head">
                 <div>
-                  <h2>Generate payslip</h2>
+                  <h2>{t('Generate payslip')}</h2>
                   <p className="hint">Prefill from basic + approved allowance claims and locked hours, then preview or issue.</p>
                 </div>
                 <button
@@ -583,7 +614,7 @@ export function WorkerProfile({ creating = false }) {
                     </label>
                   ))}
                   <div className="actions" style={{ gridColumn: '1 / -1' }}>
-                    <button className="button" type="submit">Save & issue</button>
+                    <button className="button" type="submit">{t('Save & issue')}</button>
                     <button
                       className="button button-quiet"
                       type="button"
@@ -602,11 +633,11 @@ export function WorkerProfile({ creating = false }) {
                         }
                       }}
                     >
-                      Preview PDF
+                      {t('Preview PDF')}
                     </button>
                     {slipDraft.id ? (
                       <a className="button button-quiet" href={api.payslipPdfUrl(slipDraft.id, { download: true })}>
-                        Download
+                        {t('Download')}
                       </a>
                     ) : null}
                   </div>
@@ -627,7 +658,7 @@ export function WorkerProfile({ creating = false }) {
                       }
                     }}
                   >
-                    Generate payslip
+                    {t('Generate payslip')}
                   </button>
                 </div>
               )}
@@ -643,17 +674,17 @@ export function WorkerProfile({ creating = false }) {
         </SectionCard>
       ) : null}
       {section === 'onboarding' ? (
-        <SectionCard title="Onboarding checklist" lede="Tick hire steps here on the worker profile. Incomplete docs warn on roster; they do not block assignment by themselves.">
+        <SectionCard title={t('Onboarding checklist')} lede="Tick hire steps here on the worker profile. Incomplete docs warn on roster; they do not block assignment by themselves.">
           <OnboardingChecklist workerId={worker.id} compact />
         </SectionCard>
       ) : null}
       {section === 'shifts' ? (
-        <SectionCard title="Shifts" lede="Assigned shifts for this worker. Pending means the worker still needs to accept or reject.">
+        <SectionCard title={t('Shifts')} lede="Assigned shifts for this worker. Pending means the worker still needs to accept or reject.">
           <WorkerShiftsPanel workerId={worker.id} />
         </SectionCard>
       ) : null}
       {section === 'documents' ? (
-        <SectionCard title="Documents">
+        <SectionCard title={t('Documents')}>
         <div>
           <ul className="plain">
             {(worker.documents || []).map((doc) => (
@@ -662,7 +693,7 @@ export function WorkerProfile({ creating = false }) {
                 {doc.fileName ? (
                   <>
                     {' · '}
-                    <a href={api.workerDocumentFileUrl(worker.id, doc.id)} target="_blank" rel="noreferrer">Download</a>
+                    <a href={api.workerDocumentFileUrl(worker.id, doc.id)} target="_blank" rel="noreferrer">{t('Download')}</a>
                   </>
                 ) : null}
                 {worker.can.documents ? (
@@ -703,7 +734,7 @@ export function WorkerProfile({ creating = false }) {
               </label>
               <div className="actions">
                 <button className="button" type="submit">{documentDraft.docId ? 'Save document' : 'Add document'}</button>
-                {documentDraft.docId ? <button className="button button-quiet" type="button" onClick={() => setDocumentDraft({ type: 'certificate', number: '', expiry: '' })}>Cancel</button> : null}
+                {documentDraft.docId ? <button className="button button-quiet" type="button" onClick={() => setDocumentDraft({ type: 'certificate', number: '', expiry: '' })}>{t('Cancel')}</button> : null}
               </div>
             </form>
           ) : null}
@@ -711,9 +742,9 @@ export function WorkerProfile({ creating = false }) {
         </SectionCard>
       ) : null}
       {section === 'placements' ? (
-        <SectionCard title="Placements" lede="Long-term company and site assignment. Day/time shifts live under Operations → Shifts / Board.">
+        <SectionCard title={t('Placements')} lede="Long-term company and site assignment. Day/time shifts live under Operations → Shifts / Board.">
         <div>
-          <p className="hint"><Link to={`/hr/shifts?worker=${worker.id}`}>Open shifts</Link> · <Link to="/hr/board">Board</Link></p>
+          <p className="hint"><Link to={`/hr/shifts?worker=${worker.id}`}>{t('Open shifts')}</Link> · <Link to="/hr/board">{t('Board')}</Link></p>
           <ul className="plain">
             {(worker.placements || []).map((row) => (
               <li key={row.id}>
@@ -730,7 +761,7 @@ export function WorkerProfile({ creating = false }) {
                       clientId: row.clientId || '',
                       siteId: row.siteId || '',
                     })} />
-                    {row.status !== 'finished' ? <button type="button" className="button button-quiet" onClick={() => finishPlacement(row)}>Mark finished</button> : null}
+                    {row.status !== 'finished' ? <button type="button" className="button button-quiet" onClick={() => finishPlacement(row)}>{t('Mark finished')}</button> : null}
                     <IconButton name="trash" tone="danger" label="Delete placement" onClick={async () => {
                       if (!window.confirm('Delete this placement?')) return;
                       setError('');
@@ -796,7 +827,7 @@ export function WorkerProfile({ creating = false }) {
               <Text label="End" type="date" value={placement.end} onChange={(end) => setPlacement({ ...placement, end })} />
               <div className="actions">
                 <button className="button" type="submit">{placement.id ? 'Save placement' : 'Add placement'}</button>
-                {placement.id ? <button className="button button-quiet" type="button" onClick={() => setPlacement({ status: 'planned', client: '', site: '', start: '', end: '', clientId: '', siteId: '' })}>Cancel</button> : null}
+                {placement.id ? <button className="button button-quiet" type="button" onClick={() => setPlacement({ status: 'planned', client: '', site: '', start: '', end: '', clientId: '', siteId: '' })}>{t('Cancel')}</button> : null}
               </div>
             </form>
           ) : null}

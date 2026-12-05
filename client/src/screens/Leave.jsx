@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { statusLabel, useT } from '../i18n';
 
 const filters = [
   { id: 'pending', label: 'Waiting' },
@@ -10,6 +11,7 @@ const filters = [
 
 export function Leave() {
   const { user } = useAuth();
+  const { t } = useT();
   const [rows, setRows] = useState([]);
   const [workers, setWorkers] = useState([]);
   const [filter, setFilter] = useState('pending');
@@ -27,7 +29,7 @@ export function Leave() {
     if (user.caps.requestManage) load();
   }, [user.caps.requestManage]);
 
-  if (!user.caps.requestManage) return <p className="page">You do not have access to this screen.</p>;
+  if (!user.caps.requestManage) return <p className="page">{t('common.noAccess')}</p>;
 
   const visible = rows.filter((row) => {
     if (filter === 'pending') return row.status === 'pending';
@@ -40,7 +42,7 @@ export function Leave() {
     setMessage('');
     try {
       await api.decideLeave(row.id, { status, reason: reasons[row.id] || '' });
-      setMessage(status === 'approved' ? 'Leave approved.' : 'Leave refused.');
+      setMessage(status === 'approved' ? t('leave.approvedMsg') : t('leave.refusedMsg'));
       window.dispatchEvent(new Event('egbe-queues'));
       load();
     } catch (err) {
@@ -57,7 +59,7 @@ export function Leave() {
         ...draft,
         workerId: Number(draft.workerId),
       });
-      setMessage('Leave recorded and the worker was notified.');
+      setMessage(t('leave.recordedMsg'));
       setDraft({ workerId: '', kind: 'paid', startDate: '', endDate: '', note: '' });
       window.dispatchEvent(new Event('egbe-queues'));
       load();
@@ -70,58 +72,58 @@ export function Leave() {
     <section className="page">
       <div className="page-head">
         <div>
-          <p className="eyebrow">Workers</p>
-          <h1>Leave</h1>
-          <p className="lede">Approve worker leave requests or record paid/unpaid leave yourself. Paid allowance is set on the worker pay profile.</p>
+          <p className="eyebrow">{t('Workers')}</p>
+          <h1>{t('leave.title')}</h1>
+          <p className="lede">{t('leave.lede')}</p>
         </div>
       </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
 
       <form className="panel form-card" onSubmit={create}>
-        <h2>Record leave</h2>
+        <h2>{t('leave.record')}</h2>
         <div className="grid">
-          <label>Worker
+          <label>{t('Worker')}
             <select required value={draft.workerId} onChange={(e) => setDraft({ ...draft, workerId: e.target.value })}>
-              <option value="">Choose…</option>
+              <option value="">{t('Choose…')}</option>
               {workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}</option>)}
             </select>
           </label>
-          <label>Type
+          <label>{t('Type')}
             <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
-              <option value="paid">Paid</option>
-              <option value="unpaid">Unpaid</option>
+              <option value="paid">{t('Paid')}</option>
+              <option value="unpaid">{t('Unpaid')}</option>
             </select>
           </label>
-          <label>From<input type="date" required value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value, endDate: draft.endDate || e.target.value })} /></label>
-          <label>To<input type="date" required value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
-          <label>Note<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
+          <label>{t('From')}<input type="date" required value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value, endDate: draft.endDate || e.target.value })} /></label>
+          <label>{t('To')}<input type="date" required value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} /></label>
+          <label>{t('Note')}<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
         </div>
-        <div className="actions"><button className="button" type="submit">Save leave</button></div>
+        <div className="actions"><button className="button" type="submit">{t('leave.save')}</button></div>
       </form>
 
       <div className="chips">
         {filters.map((item) => (
-          <button key={item.id} className={filter === item.id ? 'chip chip-on' : 'chip'} type="button" onClick={() => setFilter(item.id)}>{item.label}</button>
+          <button key={item.id} className={filter === item.id ? 'chip chip-on' : 'chip'} type="button" onClick={() => setFilter(item.id)}>{t(item.label)}</button>
         ))}
       </div>
 
-      {visible.length === 0 ? <p className="empty-card">No leave in this list.</p> : (
+      {visible.length === 0 ? <p className="empty-card">{t('leave.empty')}</p> : (
         <div className="stack">
           {visible.map((row) => (
             <article className="panel" key={row.id}>
               <h2>{row.workerName}</h2>
-              <p>{row.kind} · {row.startDate} → {row.endDate} · {row.days} day(s)</p>
+              <p>{statusLabel(t, row.kind)} · {row.startDate} → {row.endDate} · {row.days} {t('leave.days')}</p>
               {row.note ? <p className="hint">{row.note}</p> : null}
-              <p><span className="pill">{row.status}</span></p>
+              <p><span className="pill">{statusLabel(t, row.status)}</span></p>
               {row.status === 'pending' ? (
                 <div className="grid">
-                  <label>Refuse reason
+                  <label>{t('leave.refuseReason')}
                     <input value={reasons[row.id] || ''} onChange={(e) => setReasons({ ...reasons, [row.id]: e.target.value })} />
                   </label>
                   <div className="actions">
-                    <button className="button" type="button" onClick={() => decide(row, 'approved')}>Approve</button>
-                    <button className="button button-quiet" type="button" onClick={() => decide(row, 'refused')}>Refuse</button>
+                    <button className="button" type="button" onClick={() => decide(row, 'approved')}>{t('Approve')}</button>
+                    <button className="button button-quiet" type="button" onClick={() => decide(row, 'refused')}>{t('Refuse')}</button>
                   </div>
                 </div>
               ) : row.reason ? <p className="hint">{row.reason}</p> : null}

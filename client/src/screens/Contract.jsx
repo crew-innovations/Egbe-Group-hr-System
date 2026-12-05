@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { IconButton } from '../icons';
 import { PdfPreviewModal } from './PdfPreviewModal';
@@ -24,6 +25,7 @@ const blankRate = {
 export function Contract() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { t } = useT();
   const navigate = useNavigate();
   const [contract, setContract] = useState(null);
   const [rate, setRate] = useState(blankRate);
@@ -84,17 +86,17 @@ export function Contract() {
   const progress = {
     title: 'Contract',
     steps: [
-      { key: 'draft', label: 'Draft', hint: 'Terms being set', state: contract.status === 'draft' ? 'current' : 'done' },
-      { key: 'rates', label: 'Rate cards', hint: `${(contract.rates || []).length} card(s)`, state: (contract.rates || []).length ? 'done' : 'todo' },
-      { key: 'active', label: 'Active supply', hint: `${contract.headcount || 0} headcount`, state: contract.status === 'active' ? 'done' : contract.status === 'draft' ? 'todo' : 'current' },
-      { key: 'placements', label: 'In field', hint: `${contract.currentPlacements ?? 0} placed · ${contract.openJobOrders ?? 0} open orders`, state: (contract.currentPlacements || 0) > 0 ? 'done' : 'todo' },
+      { key: 'draft', label: t('Draft'), hint: 'Terms being set', state: contract.status === 'draft' ? 'current' : 'done' },
+      { key: 'rates', label: t('Rate cards'), hint: `${(contract.rates || []).length} card(s)`, state: (contract.rates || []).length ? 'done' : 'todo' },
+      { key: 'active', label: t('Active supply'), hint: `${contract.headcount || 0} headcount`, state: contract.status === 'active' ? 'done' : contract.status === 'draft' ? 'todo' : 'current' },
+      { key: 'placements', label: t('In field'), hint: `${contract.currentPlacements ?? 0} placed · ${contract.openJobOrders ?? 0} open orders`, state: (contract.currentPlacements || 0) > 0 ? 'done' : 'todo' },
     ],
   };
 
   return (
     <DetailShell
       crumbs={[
-        { label: 'Contracts', to: '/hr/contracts' },
+        { label: t('Contracts'), to: '/hr/contracts' },
         { label: contract.clientName, to: `/hr/clients/${contract.clientId}` },
         { label: contract.reference || `Contract ${contract.id}` },
       ]}
@@ -104,7 +106,7 @@ export function Contract() {
         { label: contract.status || 'draft', tone: contract.status === 'active' ? undefined : 'warn' },
         contract.headcount ? { label: `${contract.headcount} workers` } : null,
       ].filter(Boolean)}
-      primaryAction={<Link className="button" to={`/hr/clients/${contract.clientId}`}>Open client</Link>}
+      primaryAction={<Link className="button" to={`/hr/clients/${contract.clientId}`}>{t('Open client')}</Link>}
       moreActions={(
         <>
           {contract.jobOrder?.id ? (
@@ -121,9 +123,9 @@ export function Contract() {
               downloadHref: api.contractPdfUrl(contract.id, { download: true }),
             })}
           >
-            Preview PDF
+            {t('Preview PDF')}
           </button>
-          <a className="button button-quiet" href={api.contractPdfUrl(contract.id, { download: true })}>Download</a>
+          <a className="button button-quiet" href={api.contractPdfUrl(contract.id, { download: true })}>{t('Download')}</a>
           {user.caps.contractWrite ? (
             <IconButton name="trash" tone="danger" label="Delete contract" onClick={async () => {
               if (!window.confirm('Delete this contract and its rate cards?')) return;
@@ -138,8 +140,8 @@ export function Contract() {
         </>
       )}
       tabs={[
-        { value: 'details', label: 'Details' },
-        { value: 'rates', label: 'Rate cards', count: (contract.rates || []).length },
+        { value: 'details', label: t('Details') },
+        { value: 'rates', label: t('Rate cards'), count: (contract.rates || []).length },
       ]}
       tab={tab}
       onTab={setTab}
@@ -150,7 +152,7 @@ export function Contract() {
       {tab === 'details' ? (
       <>
       {contract.jobOrder?.id ? (
-        <SectionCard title="Linked job order" lede="This contract was made against a job order.">
+        <SectionCard title={t('Linked job order')} lede="This contract was made against a job order.">
           <p>
             <Link to={`/hr/job-orders/${contract.jobOrder.id}`}><strong>{contract.jobOrder.ref}</strong></Link>
             {' · '}{contract.jobOrder.trade || 'Any trade'}
@@ -159,24 +161,24 @@ export function Contract() {
           </p>
         </SectionCard>
       ) : null}
-      <SectionCard title="Terms">
+      <SectionCard title={t('Terms')}>
       <form onSubmit={save}>
         <div className="grid">
-          <label>Reference<input disabled={!user.caps.contractWrite} value={contract.reference || ''} onChange={(e) => setContract({ ...contract, reference: e.target.value })} /></label>
+          <label>{t('Reference')}<input disabled={!user.caps.contractWrite} value={contract.reference || ''} onChange={(e) => setContract({ ...contract, reference: e.target.value })} /></label>
           <label>Type
             <select disabled={!user.caps.contractWrite} value={contract.type} onChange={(e) => setContract({ ...contract, type: e.target.value })}>
-              {types.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
+              {types.map((type) => <option key={type.value} value={type.value}>{t(type.label)}</option>)}
             </select>
           </label>
           <label>Status
             <select disabled={!user.caps.contractWrite} value={contract.status || 'draft'} onChange={(e) => setContract({ ...contract, status: e.target.value })}>
-              <option value="draft">Draft</option>
-              <option value="active">Active</option>
-              <option value="expired">Expired</option>
-              <option value="terminated">Terminated</option>
+              <option value="draft">{t('Draft')}</option>
+              <option value="active">{t('Active')}</option>
+              <option value="expired">{t('Expired')}</option>
+              <option value="terminated">{t('Terminated')}</option>
             </select>
           </label>
-          <label>Start<input type="date" disabled={!user.caps.contractWrite} value={contract.startDate} onChange={(e) => setContract({ ...contract, startDate: e.target.value })} /></label>
+          <label>{t('Start')}<input type="date" disabled={!user.caps.contractWrite} value={contract.startDate} onChange={(e) => setContract({ ...contract, startDate: e.target.value })} /></label>
           <label>Duration (days)
             <input
               type="number"
@@ -186,7 +188,7 @@ export function Contract() {
               onChange={(e) => setContract({ ...contract, durationDays: e.target.value })}
             />
           </label>
-          <label>End<input type="date" disabled={!user.caps.contractWrite} value={contract.endDate} onChange={(e) => setContract({ ...contract, endDate: e.target.value })} /></label>
+          <label>{t('End')}<input type="date" disabled={!user.caps.contractWrite} value={contract.endDate} onChange={(e) => setContract({ ...contract, endDate: e.target.value })} /></label>
           <label>Headcount
             <input
               type="number"
@@ -206,12 +208,12 @@ export function Contract() {
               {(contract.sites || []).map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
             </select>
           </label>
-          <label>Work location note<input disabled={!user.caps.contractWrite} value={contract.workLocationNote || ''} onChange={(e) => setContract({ ...contract, workLocationNote: e.target.value })} /></label>
-          <label>Monthly value<input disabled={!user.caps.contractWrite} value={contract.monthlyValue || ''} onChange={(e) => setContract({ ...contract, monthlyValue: e.target.value })} /></label>
-          <label>Currency<input disabled={!user.caps.contractWrite} value={contract.currency || 'AED'} onChange={(e) => setContract({ ...contract, currency: e.target.value })} /></label>
-          <label>Payment terms override<input disabled={!user.caps.contractWrite} value={contract.paymentTermsOverride || ''} onChange={(e) => setContract({ ...contract, paymentTermsOverride: e.target.value })} /></label>
-          <label>Client signatory<input disabled={!user.caps.contractWrite} value={contract.clientSignatory || ''} onChange={(e) => setContract({ ...contract, clientSignatory: e.target.value })} /></label>
-          <label>EGBE signatory<input disabled={!user.caps.contractWrite} value={contract.egbeSignatory || ''} onChange={(e) => setContract({ ...contract, egbeSignatory: e.target.value })} /></label>
+          <label>{t('Work location note')}<input disabled={!user.caps.contractWrite} value={contract.workLocationNote || ''} onChange={(e) => setContract({ ...contract, workLocationNote: e.target.value })} /></label>
+          <label>{t('Monthly value')}<input disabled={!user.caps.contractWrite} value={contract.monthlyValue || ''} onChange={(e) => setContract({ ...contract, monthlyValue: e.target.value })} /></label>
+          <label>{t('Currency')}<input disabled={!user.caps.contractWrite} value={contract.currency || 'AED'} onChange={(e) => setContract({ ...contract, currency: e.target.value })} /></label>
+          <label>{t('Payment terms override')}<input disabled={!user.caps.contractWrite} value={contract.paymentTermsOverride || ''} onChange={(e) => setContract({ ...contract, paymentTermsOverride: e.target.value })} /></label>
+          <label>{t('Client signatory')}<input disabled={!user.caps.contractWrite} value={contract.clientSignatory || ''} onChange={(e) => setContract({ ...contract, clientSignatory: e.target.value })} /></label>
+          <label>{t('EGBE signatory')}<input disabled={!user.caps.contractWrite} value={contract.egbeSignatory || ''} onChange={(e) => setContract({ ...contract, egbeSignatory: e.target.value })} /></label>
           <label>Renewal notice (days)
             <input
               type="number"
@@ -225,7 +227,7 @@ export function Contract() {
         </div>
         {user.caps.contractWrite ? (
           <div className="actions">
-            <button className="button" type="submit">Save</button>
+            <button className="button" type="submit">{t('Save')}</button>
           </div>
         ) : null}
       </form>
@@ -234,15 +236,15 @@ export function Contract() {
       ) : null}
 
       {tab === 'rates' ? (
-        <SectionCard title="Rate cards" lede="Do not edit an old card to change a price — add a new one with a new effective-from date.">
+        <SectionCard title={t('Rate cards')} lede="Do not edit an old card to change a price — add a new one with a new effective-from date.">
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Trade</th>
-                  <th>Effective</th>
-                  <th>Bill</th>
-                  <th>Pay</th>
+                  <th>{t('Trade')}</th>
+                  <th>{t('Effective')}</th>
+                  <th>{t('Bill')}</th>
+                  <th>{t('Pay')}</th>
                   {user.caps.contractWrite ? <th></th> : null}
                 </tr>
               </thead>
@@ -275,21 +277,21 @@ export function Contract() {
 
           {user.caps.contractWrite ? (
             <form onSubmit={addRate} style={{ marginTop: '1rem' }}>
-              <h3>Add rate card</h3>
+              <h3>{t('Add rate card')}</h3>
               <div className="grid">
-                <label>Trade<input required value={rate.trade} onChange={(e) => setRate({ ...rate, trade: e.target.value })} /></label>
-                <label>Effective from<input type="date" required value={rate.effectiveFrom} onChange={(e) => setRate({ ...rate, effectiveFrom: e.target.value })} /></label>
-                <label>Effective to<input type="date" value={rate.effectiveTo} onChange={(e) => setRate({ ...rate, effectiveTo: e.target.value })} /></label>
-                <label>Bill normal<input value={rate.billNormal} onChange={(e) => setRate({ ...rate, billNormal: e.target.value })} /></label>
-                <label>Bill OT<input value={rate.billOt} onChange={(e) => setRate({ ...rate, billOt: e.target.value })} /></label>
-                <label>Bill night<input value={rate.billNight} onChange={(e) => setRate({ ...rate, billNight: e.target.value })} /></label>
-                <label>Bill holiday<input value={rate.billHoliday} onChange={(e) => setRate({ ...rate, billHoliday: e.target.value })} /></label>
-                <label>Pay normal<input value={rate.payNormal} onChange={(e) => setRate({ ...rate, payNormal: e.target.value })} /></label>
-                <label>Pay OT<input value={rate.payOt} onChange={(e) => setRate({ ...rate, payOt: e.target.value })} /></label>
-                <label>Pay night<input value={rate.payNight} onChange={(e) => setRate({ ...rate, payNight: e.target.value })} /></label>
-                <label>Pay holiday<input value={rate.payHoliday} onChange={(e) => setRate({ ...rate, payHoliday: e.target.value })} /></label>
+                <label>{t('Trade')}<input required value={rate.trade} onChange={(e) => setRate({ ...rate, trade: e.target.value })} /></label>
+                <label>{t('Effective from')}<input type="date" required value={rate.effectiveFrom} onChange={(e) => setRate({ ...rate, effectiveFrom: e.target.value })} /></label>
+                <label>{t('Effective to')}<input type="date" value={rate.effectiveTo} onChange={(e) => setRate({ ...rate, effectiveTo: e.target.value })} /></label>
+                <label>{t('Bill normal')}<input value={rate.billNormal} onChange={(e) => setRate({ ...rate, billNormal: e.target.value })} /></label>
+                <label>{t('Bill OT')}<input value={rate.billOt} onChange={(e) => setRate({ ...rate, billOt: e.target.value })} /></label>
+                <label>{t('Bill night')}<input value={rate.billNight} onChange={(e) => setRate({ ...rate, billNight: e.target.value })} /></label>
+                <label>{t('Bill holiday')}<input value={rate.billHoliday} onChange={(e) => setRate({ ...rate, billHoliday: e.target.value })} /></label>
+                <label>{t('Pay normal')}<input value={rate.payNormal} onChange={(e) => setRate({ ...rate, payNormal: e.target.value })} /></label>
+                <label>{t('Pay OT')}<input value={rate.payOt} onChange={(e) => setRate({ ...rate, payOt: e.target.value })} /></label>
+                <label>{t('Pay night')}<input value={rate.payNight} onChange={(e) => setRate({ ...rate, payNight: e.target.value })} /></label>
+                <label>{t('Pay holiday')}<input value={rate.payHoliday} onChange={(e) => setRate({ ...rate, payHoliday: e.target.value })} /></label>
               </div>
-              <div className="actions"><button className="button" type="submit">Add rate card</button></div>
+              <div className="actions"><button className="button" type="submit">{t('Add rate card')}</button></div>
             </form>
           ) : null}
         </SectionCard>

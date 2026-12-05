@@ -2,34 +2,36 @@ import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { LangToggle, useT } from '../i18n';
 import { Icon } from '../icons';
 import { NotificationsBell } from './NotificationsBell';
 
 const items = [
-  { to: '/me', end: true, label: 'Home', icon: 'home' },
-  { to: '/me/clock', label: 'Clock', icon: 'attendance' },
-  { to: '/me/shifts', label: 'Shifts', icon: 'roster', badge: 'pendingShifts' },
-  { to: '/me/attendance', label: 'Attendance', icon: 'attendance' },
-  { to: '/me/timesheets', label: 'Timesheet', icon: 'timesheets' },
-  { to: '/me/pay', label: 'Pay', icon: 'contracts' },
-  { to: '/me/profile', label: 'Profile', icon: 'workers' },
-  { to: '/me/account', label: 'Account', icon: 'staff' },
-  { to: '/me/documents', label: 'Documents', icon: 'vacancies' },
-  { to: '/me/letters', label: 'Letters', icon: 'letters' },
-  { to: '/me/announcements', label: 'News', icon: 'bell' },
+  { to: '/me', end: true, labelKey: 'nav.home', icon: 'home' },
+  { to: '/me/clock', labelKey: 'nav.me.clock', icon: 'attendance' },
+  { to: '/me/shifts', labelKey: 'nav.shifts', icon: 'roster', badge: 'pendingShifts' },
+  { to: '/me/attendance', labelKey: 'nav.attendance', icon: 'attendance' },
+  { to: '/me/timesheets', labelKey: 'nav.me.timesheet', icon: 'timesheets' },
+  { to: '/me/pay', labelKey: 'nav.me.pay', icon: 'contracts' },
+  { to: '/me/profile', labelKey: 'nav.me.profile', icon: 'workers' },
+  { to: '/me/account', labelKey: 'nav.me.account', icon: 'staff' },
+  { to: '/me/documents', labelKey: 'nav.me.documents', icon: 'vacancies' },
+  { to: '/me/letters', labelKey: 'nav.letters', icon: 'letters' },
+  { to: '/me/announcements', labelKey: 'nav.me.news', icon: 'bell' },
 ];
 
 const primaryMobile = [
-  { to: '/me', end: true, label: 'Home', icon: 'home' },
-  { to: '/me/clock', label: 'Clock', icon: 'attendance' },
-  { to: '/me/shifts', label: 'Shifts', icon: 'roster', badge: 'pendingShifts' },
-  { to: '/me/pay', label: 'Pay', icon: 'contracts' },
+  { to: '/me', end: true, labelKey: 'nav.home', icon: 'home' },
+  { to: '/me/clock', labelKey: 'nav.me.clock', icon: 'attendance' },
+  { to: '/me/shifts', labelKey: 'nav.shifts', icon: 'roster', badge: 'pendingShifts' },
+  { to: '/me/pay', labelKey: 'nav.me.pay', icon: 'contracts' },
 ];
 
 const morePaths = ['/me/attendance', '/me/timesheets', '/me/profile', '/me/account', '/me/documents', '/me/letters', '/me/announcements'];
 
 export function MeShell() {
   const { user, signOut } = useAuth();
+  const { t } = useT();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('egbe-me-side') === '1');
   const [moreOpen, setMoreOpen] = useState(false);
@@ -70,21 +72,22 @@ export function MeShell() {
 
   return (
     <div className={`shell me-shell${collapsed ? ' shell-collapsed' : ''}`}>
-      <aside className="side me-side-desktop" aria-label="Worker navigation">
+      <aside className="side me-side-desktop" aria-label={t('app.worker')}>
         <div className="brand-row">
           <img className="logo-mark" src="/egbe-logo.png" alt="EGBE Group" />
           <div className="brand-copy">
-            <p className="brand">EGBE</p>
-            <p className="side-label">My work</p>
+            <p className="brand">{t('app.name')}</p>
+            <p className="side-label">{t('app.worker')}</p>
           </div>
         </div>
         <nav>
           {items.map((item) => {
             const count = badgeFor(item);
+            const label = t(item.labelKey);
             return (
-              <NavLink key={item.to} to={item.to} end={item.end} title={item.label} className="side-link">
+              <NavLink key={item.to} to={item.to} end={item.end} title={label} className="side-link">
                 <Icon name={item.icon} />
-                <span className="nav-label">{item.label}</span>
+                <span className="nav-label">{label}</span>
                 {count > 0 ? <span className="nav-badge">{count}</span> : null}
               </NavLink>
             );
@@ -94,11 +97,11 @@ export function MeShell() {
           className="side-toggle"
           type="button"
           onClick={toggle}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
+          title={collapsed ? t('nav.expand') : t('nav.collapse')}
         >
           <Icon name="menu" />
-          <span className="nav-label">{collapsed ? 'Expand' : 'Collapse'}</span>
+          <span className="nav-label">{collapsed ? t('nav.expand') : t('nav.collapse')}</span>
         </button>
       </aside>
 
@@ -107,14 +110,15 @@ export function MeShell() {
           <div className="who">
             <div>
               <strong>{user.name}</strong>
-              <small>Worker · EGBE</small>
+              <small>{t('login.workerEyebrow')} · {t('app.name')}</small>
             </div>
           </div>
           <div className="top-actions">
+            <LangToggle />
             <NotificationsBell />
             <button className="button button-quiet" type="button" onClick={signOut}>
               <Icon name="signout" />
-              <span className="me-signout-label">Sign out</span>
+              <span className="me-signout-label">{t('nav.signOut')}</span>
             </button>
           </div>
         </header>
@@ -127,13 +131,13 @@ export function MeShell() {
         <button
           className="me-more-backdrop"
           type="button"
-          aria-label="Close menu"
+          aria-label={t('nav.closeMenu')}
           onClick={() => setMoreOpen(false)}
         />
       ) : null}
 
-      <div className={`me-more-sheet${moreOpen ? ' me-more-open' : ''}`} role="dialog" aria-label="More screens">
-        <p className="eyebrow">More</p>
+      <div className={`me-more-sheet${moreOpen ? ' me-more-open' : ''}`} role="dialog" aria-label={t('nav.me.more')}>
+        <p className="eyebrow">{t('nav.me.more')}</p>
         <nav className="me-more-nav">
           {items.filter((item) => morePaths.includes(item.to)).map((item) => (
             <NavLink
@@ -142,13 +146,13 @@ export function MeShell() {
               onClick={() => setMoreOpen(false)}
             >
               <Icon name={item.icon} />
-              {item.label}
+              {t(item.labelKey)}
             </NavLink>
           ))}
         </nav>
       </div>
 
-      <nav className="me-bottom-nav" aria-label="Primary">
+      <nav className="me-bottom-nav" aria-label={t('nav.home')}>
         {primaryMobile.map((item) => {
           const count = badgeFor(item);
           return (
@@ -157,7 +161,7 @@ export function MeShell() {
                 <Icon name={item.icon} />
                 {count > 0 ? <span className="nav-badge me-bottom-badge">{count}</span> : null}
               </span>
-              <span>{item.label}</span>
+              <span>{t(item.labelKey)}</span>
             </NavLink>
           );
         })}
@@ -167,7 +171,7 @@ export function MeShell() {
           onClick={() => setMoreOpen((open) => !open)}
         >
           <Icon name="menu" />
-          <span>More</span>
+          <span>{t('nav.me.more')}</span>
         </button>
       </nav>
     </div>

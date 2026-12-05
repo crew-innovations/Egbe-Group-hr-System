@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
 import { SiteMapPicker } from './SiteMapPicker';
@@ -13,6 +14,7 @@ const blank = {
 
 export function Sites() {
   const { user } = useAuth();
+  const { t } = useT();
   const [params, setParams] = useSearchParams();
   const clientId = params.get('clientId') || '';
   const tab = params.get('tab') || 'all';
@@ -96,8 +98,8 @@ export function Sites() {
 
   return (
     <ListShell
-      eyebrow="Commercial"
-      title="Sites"
+      eyebrow={t('nav.group.clients')}
+      title={t('sites.title')}
       lede="Work locations and GPS fences — like a service catalogue for where people can clock in."
       secondary={<button className="button button-quiet" type="button" onClick={() => {
         const lines = [['Name', 'Client', 'Address', 'Radius', 'Type', 'Map'], ...visible.map((r) => [r.name, r.clientName, r.address || '', r.radiusM, r.indoorOutdoor, r.lat != null ? 'Yes' : 'No'])];
@@ -106,31 +108,31 @@ export function Sites() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url; a.download = 'egbe-sites.csv'; a.click(); URL.revokeObjectURL(url);
-      }}>Export</button>}
-      primary={user.caps.siteWrite ? <button className="button" type="button" onClick={() => setParam('new', '1')}>Add site</button> : null}
+      }}>{t('Export')}</button>}
+      primary={user.caps.siteWrite ? <button className="button" type="button" onClick={() => setParam('new', '1')}>{t('Add site')}</button> : null}
       stats={[
-        { key: 'all', label: 'All sites', value: counts.all, tone: 'green', icon: 'S' },
-        { key: 'pin', label: 'Map pin set', value: counts.pinned, hint: `${Math.round((counts.pinned / Math.max(1, counts.all)) * 100)}% ready`, tone: 'gold', icon: '📍' },
-        { key: 'out', label: 'Outdoor', value: counts.outdoor, to: '/hr/sites?tab=outdoor', tone: 'green', icon: 'O' },
-        { key: 'in', label: 'Indoor', value: counts.indoor, to: '/hr/sites?tab=indoor', tone: 'green', icon: 'I' },
+        { key: 'all', label: t('All sites'), value: counts.all, tone: 'green', icon: 'S' },
+        { key: 'pin', label: t('Map pin set'), value: counts.pinned, hint: `${Math.round((counts.pinned / Math.max(1, counts.all)) * 100)}% ready`, tone: 'gold', icon: '📍' },
+        { key: 'out', label: t('Outdoor'), value: counts.outdoor, to: '/hr/sites?tab=outdoor', tone: 'green', icon: 'O' },
+        { key: 'in', label: t('Indoor'), value: counts.indoor, to: '/hr/sites?tab=indoor', tone: 'green', icon: 'I' },
       ]}
       tabs={[
-        { value: 'all', label: 'All', count: counts.all },
-        { value: 'pinned', label: 'Ready', count: counts.pinned },
-        { value: 'missing', label: 'No map pin', count: counts.all - counts.pinned },
-        { value: 'outdoor', label: 'Outdoor', count: counts.outdoor },
-        { value: 'indoor', label: 'Indoor', count: counts.indoor },
+        { value: 'all', label: t('All'), count: counts.all },
+        { value: 'pinned', label: t('Ready'), count: counts.pinned },
+        { value: 'missing', label: t('No map pin'), count: counts.all - counts.pinned },
+        { value: 'outdoor', label: t('Outdoor'), count: counts.outdoor },
+        { value: 'indoor', label: t('Indoor'), count: counts.indoor },
       ]}
       tab={tab}
       onTab={(value) => setParam('tab', value === 'all' ? '' : value)}
       toolbar={(
         <>
-          <label>Search
-            <input value={search} placeholder="Site, client, address" onChange={(e) => setParam('search', e.target.value)} />
+          <label>{t('Search')}
+            <input value={search} placeholder={t('Site, client, address')} onChange={(e) => setParam('search', e.target.value)} />
           </label>
           <label>Client
             <select value={clientId} onChange={(e) => setParam('clientId', e.target.value)}>
-              <option value="">All clients</option>
+              <option value="">{t('All clients')}</option>
               {clients.map((client) => <option key={client.id} value={client.id}>{client.legalName}</option>)}
             </select>
           </label>
@@ -143,8 +145,8 @@ export function Sites() {
       {creating && user.caps.siteWrite ? (
         <form className="section-card site-form" style={{ marginTop: '1rem' }} onSubmit={create}>
           <div className="section-card-head">
-            <h3>Add site</h3>
-            <button className="button button-quiet" type="button" onClick={() => setParam('new', '')}>Cancel</button>
+            <h3>{t('Add site')}</h3>
+            <button className="button button-quiet" type="button" onClick={() => setParam('new', '')}>{t('Cancel')}</button>
           </div>
           <div className="site-form-fields">
             <label>Client
@@ -153,17 +155,17 @@ export function Sites() {
                 {clients.map((client) => <option key={client.id} value={client.id}>{client.legalName}</option>)}
               </select>
             </label>
-            <label>Name<input required value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-            <label>Address<input value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} /></label>
+            <label>{t('Name')}<input required value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+            <label>{t('Address')}<input value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} /></label>
             <label>Fence radius (metres)<input type="number" min="1" value={draft.radiusM} onChange={(e) => setDraft({ ...draft, radiusM: e.target.value })} /></label>
             <label>Indoor / outdoor
               <select value={draft.indoorOutdoor} onChange={(e) => setDraft({ ...draft, indoorOutdoor: e.target.value })}>
-                <option value="outdoor">Outdoor</option>
-                <option value="indoor">Indoor</option>
+                <option value="outdoor">{t('Outdoor')}</option>
+                <option value="indoor">{t('Indoor')}</option>
               </select>
             </label>
-            <label>Supervisor<input value={draft.supervisorName} onChange={(e) => setDraft({ ...draft, supervisorName: e.target.value })} /></label>
-            <label>Induction note<input value={draft.inductionNote} onChange={(e) => setDraft({ ...draft, inductionNote: e.target.value })} /></label>
+            <label>{t('Supervisor')}<input value={draft.supervisorName} onChange={(e) => setDraft({ ...draft, supervisorName: e.target.value })} /></label>
+            <label>{t('Induction note')}<input value={draft.inductionNote} onChange={(e) => setDraft({ ...draft, inductionNote: e.target.value })} /></label>
           </div>
           <SiteMapPicker
             lat={draft.lat}
@@ -171,7 +173,7 @@ export function Sites() {
             radiusM={draft.radiusM}
             onChange={({ lat, lng }) => setDraft({ ...draft, lat, lng })}
           />
-          <div className="form-actions"><button className="button" type="submit">Save site</button></div>
+          <div className="form-actions"><button className="button" type="submit">{t('Save site')}</button></div>
         </form>
       ) : null}
 
@@ -180,12 +182,12 @@ export function Sites() {
           <table>
             <thead>
               <tr>
-                <th>Name</th>
-                <th>Client</th>
-                <th>Type</th>
-                <th>Fence</th>
-                <th>Ready?</th>
-                <th>Supervisor</th>
+                <th>{t('Name')}</th>
+                <th>{t('Client')}</th>
+                <th>{t('Type')}</th>
+                <th>{t('Fence')}</th>
+                <th>{t('Ready?')}</th>
+                <th>{t('Supervisor')}</th>
                 {user.caps.siteWrite ? <th></th> : null}
               </tr>
             </thead>
@@ -201,8 +203,8 @@ export function Sites() {
                   <td>{row.radiusM}m</td>
                   <td>
                     {row.lat != null && row.lng != null
-                      ? <span className="pill">Ready</span>
-                      : <span className="pill pill-warn">No map pin</span>}
+                      ? <span className="pill">{t('Ready')}</span>
+                      : <span className="pill pill-warn">{t('No map pin')}</span>}
                   </td>
                   <td>{row.supervisorName || '—'}</td>
                   {user.caps.siteWrite ? (

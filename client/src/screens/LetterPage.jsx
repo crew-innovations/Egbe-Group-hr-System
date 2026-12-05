@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
@@ -62,6 +63,7 @@ function recomputeGross(fields) {
 export function LetterPage({ back }) {
   const { id } = useParams();
   const { user } = useAuth();
+  const { t } = useT();
   const [letter, setLetter] = useState(null);
   const [fields, setFields] = useState({});
   const [error, setError] = useState('');
@@ -180,7 +182,7 @@ export function LetterPage({ back }) {
 
   return (
     <section className="page">
-      <p className="eyebrow"><Link to={back}>Letters</Link></p>
+      <p className="eyebrow"><Link to={back}>{t('Letters')}</Link></p>
       <h1>{letter.typeLabel}</h1>
       <p className="lede">
         {canManage ? <Link to={`/hr/workers/${letter.workerId}`}>{letter.workerName}</Link> : letter.workerName}
@@ -195,7 +197,7 @@ export function LetterPage({ back }) {
 
       {workerCanPreview || hrCanPreview ? (
         <div className="actions" style={{ marginTop: '0.75rem' }}>
-          <button className="button" type="button" onClick={previewStored}>Preview PDF</button>
+          <button className="button" type="button" onClick={previewStored}>{t('Preview PDF')}</button>
           <a className="button button-quiet" href={api.letterFileUrl(letter.id, { download: true })}>
             Download {letter.fileName || 'letter'}
           </a>
@@ -205,7 +207,7 @@ export function LetterPage({ back }) {
 
       {canManage && letter.status !== 'refused' ? (
         <div className="panel form-card" style={{ marginTop: '1rem' }}>
-          <h2>Generate branded PDF</h2>
+          <h2>{t('Generate branded PDF')}</h2>
           <p className="hint">
             Prefill comes from the worker profile. Review the {letter.typeLabel.toLowerCase()} fields,
             preview the one-page PDF, then mark it ready for the worker portal.
@@ -229,15 +231,15 @@ export function LetterPage({ back }) {
             </label>
             <label>Employment status
               <select value={fields.employment_status || ''} onChange={(e) => setField('employment_status', e.target.value)}>
-                <option value="Currently employed">Currently employed</option>
-                <option value="Former employee">Former employee</option>
+                <option value="Currently employed">{t('Currently employed')}</option>
+                <option value="Former employee">{t('Former employee')}</option>
               </select>
             </label>
             <label>Issue date
               <input type="date" value={fields.issue_date || ''} onChange={(e) => setField('issue_date', e.target.value)} />
             </label>
             <label>Document number
-              <input value={fields.document_number || letter.documentNumber || ''} onChange={(e) => setField('document_number', e.target.value)} placeholder="Assigned on issue" />
+              <input value={fields.document_number || letter.documentNumber || ''} onChange={(e) => setField('document_number', e.target.value)} placeholder={t('Assigned on issue')} />
             </label>
             <label>Signatory name
               <input value={fields.authorized_person_name || ''} onChange={(e) => setField('authorized_person_name', e.target.value)} />
@@ -257,7 +259,7 @@ export function LetterPage({ back }) {
                   rows={4}
                   value={fields.job_responsibilities || ''}
                   onChange={(e) => setField('job_responsibilities', e.target.value)}
-                  placeholder="Principal duties during employment"
+                  placeholder={t('Principal duties during employment')}
                 />
               </label>
               <label style={{ gridColumn: '1 / -1' }}>Performance remark (optional)
@@ -274,7 +276,7 @@ export function LetterPage({ back }) {
             <div className="grid" style={{ marginTop: '0.75rem' }}>
               <label>NOC purpose
                 <select value={fields.noc_purpose || ''} onChange={(e) => setField('noc_purpose', e.target.value)}>
-                  <option value="">Select purpose</option>
+                  <option value="">{t('Select purpose')}</option>
                   {NOC_PURPOSES.map((item) => <option key={item} value={item}>{item}</option>)}
                 </select>
               </label>
@@ -310,7 +312,7 @@ export function LetterPage({ back }) {
                 <input value={fields.recipient_organization || ''} onChange={(e) => setField('recipient_organization', e.target.value)} />
               </label>
               <label>Salary effective date
-                <input value={fields.salary_effective_date || ''} onChange={(e) => setField('salary_effective_date', e.target.value)} placeholder="YYYY-MM" />
+                <input value={fields.salary_effective_date || ''} onChange={(e) => setField('salary_effective_date', e.target.value)} placeholder={t('YYYY-MM')} />
               </label>
               <label>Currency
                 <input value={fields.currency || 'AED'} onChange={(e) => setField('currency', e.target.value)} />
@@ -334,15 +336,15 @@ export function LetterPage({ back }) {
                 <input value={fields.gross_salary || ''} onChange={(e) => setField('gross_salary', e.target.value)} />
               </label>
               <label>Salary in words
-                <input value={fields.salary_in_words || ''} onChange={(e) => setField('salary_in_words', e.target.value)} placeholder="Auto-filled from gross if left blank" />
+                <input value={fields.salary_in_words || ''} onChange={(e) => setField('salary_in_words', e.target.value)} placeholder={t('Auto-filled from gross if left blank')} />
               </label>
               <label>Show deductions
                 <select
                   value={fields.show_deductions ? 'yes' : 'no'}
                   onChange={(e) => setField('show_deductions', e.target.value === 'yes')}
                 >
-                  <option value="no">No</option>
-                  <option value="yes">Yes</option>
+                  <option value="no">{t('No')}</option>
+                  <option value="yes">{t('Yes')}</option>
                 </select>
               </label>
               {fields.show_deductions ? (
@@ -375,7 +377,7 @@ export function LetterPage({ back }) {
 
       {canManage && letter.status !== 'refused' ? (
         <div className="panel form-card" style={{ marginTop: '1rem' }}>
-          <h2>Or upload manually</h2>
+          <h2>{t('Or upload manually')}</h2>
           <p className="hint">Optional override — PDF or image. Also stored on the worker Documents tab.</p>
           <label>File
             <input

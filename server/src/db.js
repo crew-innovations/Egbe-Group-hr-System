@@ -591,6 +591,49 @@ CREATE TABLE IF NOT EXISTS supplied_pay_lines (
   UNIQUE (batch_id, worker_id)
 );
 ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS receipt_name TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS password_resets (
+  id SERIAL PRIMARY KEY,
+  email TEXT NOT NULL,
+  portal TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS password_resets_email_portal ON password_resets (email, portal);
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS reference TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS pdc_cheque_no TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS pdc_bank TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS pdc_due_date TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS e_invoice_uuid TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS e_invoice_status TEXT NOT NULL DEFAULT '';
+ALTER TABLE candidates ADD COLUMN IF NOT EXISTS stage_at TIMESTAMPTZ;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS offer_accepted_at TIMESTAMPTZ;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS contract_accepted_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS client_requests (
+  id SERIAL PRIMARY KEY,
+  reference TEXT NOT NULL UNIQUE,
+  company TEXT NOT NULL DEFAULT '',
+  contact_name TEXT NOT NULL DEFAULT '',
+  contact_email TEXT NOT NULL DEFAULT '',
+  contact_phone TEXT NOT NULL DEFAULT '',
+  division TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'new',
+  headcount INTEGER NOT NULL DEFAULT 0,
+  category TEXT NOT NULL DEFAULT '',
+  location TEXT NOT NULL DEFAULT '',
+  duration TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  job_order_id INTEGER REFERENCES job_orders(id) ON DELETE SET NULL,
+  wp_id INTEGER,
+  meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS client_requests_status ON client_requests (status);
+CREATE INDEX IF NOT EXISTS client_requests_wp ON client_requests (wp_id);
 `;
 
 export async function migrate() {

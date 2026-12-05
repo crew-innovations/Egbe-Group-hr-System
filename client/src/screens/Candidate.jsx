@@ -2,21 +2,22 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { IconButton } from '../icons';
 import { PageSkeleton } from './Skeleton';
 
-const STAGES = ['new', 'screening', 'hold', 'placed', 'rejected'];
+const STAGES = ['new', 'screening', 'interview', 'offer', 'hold', 'placed', 'rejected'];
 
 function stageState(current, stage) {
-  const order = { new: 0, screening: 1, hold: 2, placed: 3, rejected: 3 };
+  const order = { new: 0, screening: 1, interview: 2, offer: 3, hold: 3.5, placed: 4, rejected: 4 };
   const cur = order[current] ?? 0;
   const at = order[stage] ?? 0;
   if (current === 'rejected' && stage === 'rejected') return 'current';
   if (current === 'rejected' && stage !== 'rejected' && stage !== 'new') return 'todo';
   if (current === 'placed' && stage === 'placed') return 'done';
   if (stage === current) return 'current';
-  if (at < cur && stage !== 'rejected') return 'done';
+  if (at < cur && stage !== 'rejected' && stage !== 'hold') return 'done';
   return 'todo';
 }
 
@@ -24,8 +25,11 @@ export function Candidate() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { t } = useT();
   const [candidate, setCandidate] = useState(null);
   const [relationship, setRelationship] = useState('supplied');
+  const [hireType, setHireType] = useState('transfer');
+  const [offerLang, setOfferLang] = useState('en');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -52,7 +56,7 @@ export function Candidate() {
     setBusy(true);
     setError('');
     try {
-      const created = await api.convertCandidate(candidate.id, relationship);
+      const created = await api.convertCandidate(candidate.id, relationship, hireType);
       navigate(`/hr/workers/${created.workerId}`);
     } catch (err) {
       setError(err.message);
@@ -60,16 +64,27 @@ export function Candidate() {
     }
   }
 
+  async function openOfferPdf() {
+    setError('');
+    try {
+      const url = await api.candidateOfferPdf(candidate.id, { language: offerLang });
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   const progress = {
-    title: 'Progress',
+    title: 'Pipeline',
     steps: [
-      { key: 'new', label: 'New enquiry', hint: 'Application received', state: stageState(candidate.status, 'new') },
-      { key: 'screening', label: 'Screening', hint: 'Review CV and contact', state: stageState(candidate.status, 'screening') },
-      { key: 'hold', label: 'On hold / decide', hint: 'Waiting or parked', state: stageState(candidate.status, 'hold') },
+      { key: 'new', label: t('Applied'), hint: 'Application received', state: stageState(candidate.status, 'new') },
+      { key: 'screening', label: t('Screened'), hint: 'CV reviewed', state: stageState(candidate.status, 'screening') },
+      { key: 'interview', label: t('Interview'), hint: 'Interview arranged', state: stageState(candidate.status, 'interview') },
+      { key: 'offer', label: t('Offer'), hint: 'Offer sent', state: stageState(candidate.status, 'offer') },
       {
         key: 'end',
-        label: candidate.status === 'rejected' ? 'Rejected' : 'Placed as worker',
-        hint: candidate.status === 'placed' && candidate.workerId ? 'Worker profile exists' : 'Convert when ready',
+        label: candidate.status === 'rejected' ? t('Rejected') : t('Hired'),
+        hint: candidate.status === 'placed' && candidate.workerId ? t('Worker profile exists') : t('Convert when ready'),
         state: stageState(candidate.status, candidate.status === 'rejected' ? 'rejected' : 'placed'),
       },
     ],
@@ -78,14 +93,14 @@ export function Candidate() {
   return (
     <DetailShell
       crumbs={[
-        { label: 'Candidates', to: '/hr/candidates' },
+        { label: t('Candidates'), to: '/hr/candidates' },
         { label: candidate.reference || candidate.name },
       ]}
       title={candidate.name}
       subtitle={`${candidate.reference || '—'}${candidate.vacancyTitle ? ` · ${candidate.vacancyTitle}` : ''}`}
       pills={[
-        { label: candidate.status, tone: candidate.status === 'rejected' ? 'bad' : candidate.status === 'new' ? 'warn' : undefined },
-        candidate.wpId ? { label: 'From website' } : { label: 'Manual' },
+        { label: statusLabel(t, candidate.status), tone: candidate.status === 'rejected' ? 'bad' : candidate.status === 'new' ? 'warn' : undefined },
+        candidate.wpId ? { label: t('From website') } : { label: t('Manual') },
         candidate.trade ? { label: candidate.trade } : null,
       ].filter(Boolean)}
       moreActions={user.caps.candidateWrite ? (
@@ -104,15 +119,15 @@ export function Candidate() {
       ) : null}
       primaryAction={
         candidate.status === 'placed' && candidate.workerId
-          ? <Link className="button" to={`/hr/workers/${candidate.workerId}`}>Open worker</Link>
+          ? <Link className="button" to={`/hr/workers/${candidate.workerId}`}>{t('Open worker')}</Link>
           : (user.caps.candidateWrite && candidate.status !== 'placed'
-            ? <button className="button" type="button" onClick={() => setTab('convert')}>Convert to worker</button>
+            ? <button className="button" type="button" onClick={() => setTab('convert')}>{t('Convert to worker')}</button>
             : null)
       }
       tabs={[
-        { value: 'details', label: 'Details' },
-        { value: 'convert', label: 'Convert' },
-        { value: 'history', label: 'Notes' },
+        { value: 'details', label: t('Details') },
+        { value: 'convert', label: t('Convert') },
+        { value: 'history', label: t('Notes') },
       ]}
       tab={tab}
       onTab={setTab}
@@ -123,9 +138,9 @@ export function Candidate() {
       {tab === 'details' ? (
         <>
           <SectionCard
-            title="Contact"
+            title={t('Contact')}
             actions={user.caps.candidateWrite && !editing ? (
-              <button className="button button-quiet" type="button" onClick={() => setEditing(true)}>Edit</button>
+              <button className="button button-quiet" type="button" onClick={() => setEditing(true)}>{t('Edit')}</button>
             ) : null}
           >
             {editing ? (
@@ -147,37 +162,44 @@ export function Candidate() {
                   setError(err.message);
                 }
               }}>
-                <label>Name<input name="name" defaultValue={candidate.name} required /></label>
-                <label>Email<input name="email" type="email" defaultValue={candidate.email} /></label>
-                <label>Phone<input name="phone" defaultValue={candidate.phone} /></label>
-                <label>Nationality<input name="nationality" defaultValue={candidate.nationality} /></label>
-                <label>Trade<input name="trade" defaultValue={candidate.trade} /></label>
-                <label>Visa note<textarea name="visaNote" defaultValue={candidate.visaNote} /></label>
+                <label>{t('Name')}<input name="name" defaultValue={candidate.name} required /></label>
+                <label>{t('Email')}<input name="email" type="email" defaultValue={candidate.email} /></label>
+                <label>{t('Phone')}<input name="phone" defaultValue={candidate.phone} /></label>
+                <label>{t('Nationality')}<input name="nationality" defaultValue={candidate.nationality} /></label>
+                <label>{t('Trade')}<input name="trade" defaultValue={candidate.trade} /></label>
+                <label>{t('Visa note')}<textarea name="visaNote" defaultValue={candidate.visaNote} /></label>
                 <div className="form-actions">
-                  <button className="button" type="submit">Save changes</button>
-                  <button className="button button-quiet" type="button" onClick={() => setEditing(false)}>Cancel</button>
+                  <button className="button" type="submit">{t('Save changes')}</button>
+                  <button className="button button-quiet" type="button" onClick={() => setEditing(false)}>{t('Cancel')}</button>
                 </div>
               </form>
             ) : (
               <div className="grid">
-                <p><strong>Email</strong><br />{candidate.email || '—'}</p>
-                <p><strong>Phone</strong><br />{candidate.phone || '—'}</p>
-                <p><strong>Nationality</strong><br />{candidate.nationality || '—'}</p>
-                <p><strong>Trade</strong><br />{candidate.trade || '—'}</p>
+                <p><strong>{t('Email')}</strong><br />{candidate.email || '—'}</p>
+                <p><strong>{t('Phone')}</strong><br />{candidate.phone || '—'}</p>
+                <p><strong>{t('Nationality')}</strong><br />{candidate.nationality || '—'}</p>
+                <p><strong>{t('Trade')}</strong><br />{candidate.trade || '—'}</p>
+                {candidate.whatsappUrl ? (
+                  <p>
+                    <strong>{t('WhatsApp')}</strong><br />
+                    <a className="wa-link" href={candidate.whatsappUrl} target="_blank" rel="noreferrer">{t('Message on WhatsApp')}</a>
+                  </p>
+                ) : null}
               </div>
             )}
           </SectionCard>
 
-          <SectionCard title="Application">
+          <SectionCard title={t('Application')}>
             <div className="grid">
-              <p><strong>Vacancy</strong><br />{candidate.vacancyTitle || '—'}</p>
-              <p><strong>Visa note</strong><br />{candidate.visaNote || '—'}</p>
+              <p><strong>{t('Vacancy')}</strong><br />{candidate.vacancyTitle || '—'}</p>
+              <p><strong>{t('Visa note')}</strong><br />{candidate.visaNote || '—'}</p>
               <p>
                 <strong>CV</strong><br />
                 {candidate.hasCv
                   ? <a href={`/api/candidates/${candidate.id}/cv`}>{candidate.cvName || 'Download CV'}</a>
                   : '—'}
               </p>
+              <p><strong>{t('Stage since')}</strong><br />{candidate.stageAt ? new Date(candidate.stageAt).toLocaleString() : '—'}</p>
               {user.caps.candidateWrite ? (
                 <label>Stage
                   <select value={candidate.status} onChange={(event) => changeStatus(event.target.value)}>
@@ -187,23 +209,44 @@ export function Candidate() {
                   </select>
                 </label>
               ) : (
-                <p><strong>Stage</strong><br />{candidate.status}</p>
+                <p><strong>{t('Stage')}</strong><br />{statusLabel(t, candidate.status)}</p>
               )}
+              {user.caps.candidateWrite ? (
+                <div className="actions">
+                  <label>Offer language
+                    <select value={offerLang} onChange={(e) => setOfferLang(e.target.value)}>
+                      <option value="en">{t('English')}</option>
+                      <option value="ar">{t('Arabic')}</option>
+                    </select>
+                  </label>
+                  <button className="button button-quiet" type="button" onClick={openOfferPdf}>{t('Offer PDF')}</button>
+                </div>
+              ) : null}
             </div>
           </SectionCard>
         </>
       ) : null}
 
       {tab === 'convert' ? (
-        <SectionCard title="Convert to worker" lede="Creates a worker profile from this application. The candidate is marked placed.">
+        <SectionCard title={t('Convert to worker')} lede="Creates a worker profile from this application. The candidate is marked placed.">
           {candidate.status === 'placed' && candidate.workerId ? (
-            <p><Link to={`/hr/workers/${candidate.workerId}`}>Open the worker profile</Link></p>
+            <p><Link to={`/hr/workers/${candidate.workerId}`}>{t('Open the worker profile')}</Link></p>
           ) : user.caps.candidateWrite ? (
             <form className="grid" onSubmit={convert}>
               <label>Relationship
                 <select value={relationship} onChange={(event) => setRelationship(event.target.value)}>
-                  <option value="supplied">Supplied worker</option>
-                  <option value="own">Own employee</option>
+                  <option value="supplied">{t('Supplied worker')}</option>
+                  <option value="own">{t('Own employee')}</option>
+                </select>
+              </label>
+              <label>Hire type
+                <select value={hireType} onChange={(event) => setHireType(event.target.value)}>
+                  <option value="transfer">{t('In-country transfer')}</option>
+                  <option value="overseas">{t('Overseas hire')}</option>
+                  <option value="partTime">{t('Part-time')}</option>
+                  <option value="emirati">{t('Emirati')}</option>
+                  <option value="office">{t('Office staff')}</option>
+                  <option value="gcc">{t('GCC national')}</option>
                 </select>
               </label>
               <div className="form-actions">
@@ -219,7 +262,7 @@ export function Candidate() {
       ) : null}
 
       {tab === 'history' ? (
-        <SectionCard title="Notes">
+        <SectionCard title={t('Notes')}>
           <p className="hint">Visa and application notes for this candidate.</p>
           <p>{candidate.visaNote || 'No notes yet.'}</p>
         </SectionCard>

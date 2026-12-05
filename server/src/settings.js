@@ -7,7 +7,8 @@ const DEFAULTS = {
   ramadanEnd: '',
   summerMiddayStart: '12:30',
   summerMiddayEnd: '15:00',
-  summerMonths: [6, 7, 8],
+  // Docs: outdoor midday ban 15 Jun – 15 Sep (month 9 included with day cap in isSummerMidday).
+  summerMonths: [6, 7, 8, 9],
   selfieRetentionDays: 90,
   otFlagHours: 2,
   dayFlagHours: 10,
@@ -33,6 +34,9 @@ const DEFAULTS = {
   bankIban: '',
   bankAccountNumber: '',
   bankSwift: '',
+  publicHolidays: [],
+  restWeekday: 5,
+  nightOtStartHour: 21,
   // Workers must sign in by this Dubai time (HH:MM). Empty = no deadline.
   signInByTime: '',
   // Date range when the sign-in deadline applies (inclusive). Empty from/to = always when time is set.
@@ -127,8 +131,14 @@ export function shiftHours(startTime, endTime) {
 }
 
 export function isSummerMidday(workDate, startTime, endTime, settings) {
-  const month = Number(String(workDate || '').slice(5, 7));
-  if (!(settings.summerMonths || []).includes(month)) return false;
+  const date = String(workDate || '');
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8, 10));
+  const months = settings.summerMonths || [6, 7, 8, 9];
+  if (!months.includes(month)) return false;
+  // Spec window: 15 June – 15 September inclusive.
+  if (month === 6 && day < 15) return false;
+  if (month === 9 && day > 15) return false;
   const start = String(startTime || '');
   const end = String(endTime || '');
   const midStart = settings.summerMiddayStart || '12:30';

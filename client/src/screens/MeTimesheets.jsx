@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useT, statusLabel } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
@@ -17,6 +18,7 @@ function monthIso() {
 }
 
 export function MeTimesheets() {
+  const { t } = useT();
   const [range, setRange] = useState('week');
   const [anchor, setAnchor] = useState(() => todayIso());
   const [hours, setHours] = useState(null);
@@ -53,17 +55,17 @@ export function MeTimesheets() {
 
   return (
     <ListShell
-      eyebrow="Operations"
-      title="Timesheets"
+      eyebrow={t('Operations')}
+      title={t('Timesheets')}
       lede="Recorded hours for the selected period — the same lines HR reviews on Timesheets."
-      secondary={<Link className="button button-quiet" to="/me/shifts">My shifts</Link>}
+      secondary={<Link className="button button-quiet" to="/me/shifts">{t('My shifts')}</Link>}
       stats={[
-        { key: 'hours', label: 'Total hours', value: hours.hours, tone: 'green', icon: 'H' },
-        { key: 'lines', label: 'Hour lines', value: hours.timesheets.length, tone: 'gold', icon: 'T' },
+        { key: 'hours', label: t('Total hours'), value: hours.hours, tone: 'green', icon: 'H' },
+        { key: 'lines', label: t('Hour lines'), value: hours.timesheets.length, tone: 'gold', icon: 'T' },
       ]}
       tabs={[
-        { value: 'hours', label: 'Hours' },
-        { value: 'roster', label: 'Week roster' },
+        { value: 'hours', label: t('Hours') },
+        { value: 'roster', label: t('Week roster') },
       ]}
       tab={tab}
       onTab={setTab}
@@ -71,9 +73,9 @@ export function MeTimesheets() {
         <>
           <div className="filter-tabs" style={{ margin: 0 }}>
             {[
-              { id: 'day', label: 'Day' },
-              { id: 'week', label: 'Week' },
-              { id: 'month', label: 'Month' },
+              { id: 'day', label: t('Day') },
+              { id: 'week', label: t('Week') },
+              { id: 'month', label: t('Month') },
             ].map((item) => (
               <button
                 key={item.id}
@@ -81,7 +83,7 @@ export function MeTimesheets() {
                 className={`filter-tab${range === item.id ? ' is-on' : ''}`}
                 onClick={() => changeRange(item.id)}
               >
-                {item.label}
+                {t(item.label)}
               </button>
             ))}
           </div>
@@ -114,22 +116,22 @@ export function MeTimesheets() {
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
       {tab === 'roster' ? (
-        <SectionCard title="Week shifts" lede="Tap a shift for details, map, and accept/reject. Full month board is on My shifts.">
+        <SectionCard title={t('Week shifts')} lede="Tap a shift for details, map, and accept/reject. Full month board is on My shifts.">
           {range === 'week' ? (
             <MyShiftsWeek initialWeek={anchor} showToolbar onChanged={() => load(range, anchor)} />
           ) : (
             <p className="hint">
-              Choose Week above, or open <Link to="/me/shifts">My shifts</Link> for the month board.
+              Choose Week above, or open <Link to="/me/shifts">{t('My shifts')}</Link> for the month board.
             </p>
           )}
         </SectionCard>
       ) : (
-        <SectionCard title="Hours" lede={`Total: ${hours.hours} hours`}>
+        <SectionCard title={t('Hours')} lede={`Total: ${hours.hours} hours`}>
           {hours.timesheets.length === 0 ? <div className="empty-card">No hours recorded in this {range} yet.</div> : (
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Date</th><th>Site</th><th>Hours</th><th>OT</th><th>Status</th></tr>
+                  <tr><th>{t('Date')}</th><th>{t('Site')}</th><th>{t('Hours')}</th><th>{t('OT')}</th><th>{t('Status')}</th></tr>
                 </thead>
                 <tbody>
                   {hours.timesheets.map((row) => (
@@ -138,7 +140,7 @@ export function MeTimesheets() {
                       <td>{row.clientName} / {row.siteName}</td>
                       <td>{row.normalHours}</td>
                       <td>{row.otHours}</td>
-                      <td><span className="pill">{row.status}</span></td>
+                      <td><span className="pill">{statusLabel(t, row.status)}</span></td>
                     </tr>
                   ))}
                 </tbody>

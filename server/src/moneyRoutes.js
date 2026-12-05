@@ -12,7 +12,7 @@ import { buildInvoicePdf, buildPayslipPdf, sendPdf } from './pdfDocs.js';
 import {
   getSettings, saveSettings, companyFromSettings, money, moneyText, monthBounds, inclusiveDays,
 } from './settings.js';
-import { addDays } from './rules.js';
+import { addDays, readinessOf as readinessOfFn, readyAllowed } from './rules.js';
 
 const ALLOWANCE_KINDS = {
   housing: { amountKey: 'allowHousing', enabledKey: 'allowHousingEnabled', label: 'Housing allowance' },
@@ -705,6 +705,17 @@ export function registerMoneyRoutes(app, ctx) {
     const amount = money(req.body.amount);
     if (amount <= 0) throw new HttpError(400, 'Enter an amount.');
     const kind = req.body.kind === 'loan' ? 'loan' : 'advance';
+    const settings = await getSettings();
+    const capPercent = Number(settings.deductionCapPercent || 50);
+    const wage = money(worker.pay?.basic);
+    const earned = wage > 0 ? wage : await earnedApproved(worker.id);
+    const cap = earned * (capPercent / 100);
+    if (kind === 'advance' && earned > 0 && amount > cap + 0.001) {
+      throw new HttpError(
+        400,
+        `Advances are capped at ${capPercent}% of wage/earnings (max AED ${moneyText(cap)}).`,
+      );
+    }
     const note = String(req.body.note || '').trim() || (kind === 'loan' ? 'Loan' : 'Advance');
     const markPaid = req.body.markPaid !== false;
     const created = await query(
@@ -757,6 +768,19 @@ export function registerMoneyRoutes(app, ctx) {
     const kind = req.body.kind === 'loan' ? 'loan' : 'advance';
     const earned = await earnedApproved(worker.id);
     const wage = money(worker.pay?.basic) || earned;
+    const settings = await getSettings();
+    const capPercent = Number(settings.deductionCapPercent || 50);
+    const basis = wage || earned;
+    const cap = basis * (capPercent / 100);
+    if (kind === 'advance' && basis > 0 && amount > cap + 0.001) {
+      throw new HttpError(
+        400,
+        `Advances are capped at ${capPercent}% of wage/earnings (max AED ${moneyText(cap)}).`,
+      );
+    }
+    if (!worker.deduction_consent_at && !worker.deductionConsentAt) {
+      // Soft: allow request but note consent missing for HR review
+    }
     const note = String(req.body.note || '').trim() || (kind === 'loan' ? 'Loan request' : 'Advance request');
     const relationship = isSuppliedWorker(worker) ? 'supplied' : 'own';
     const created = await query(
@@ -1739,14 +1763,30 @@ export function registerMoneyRoutes(app, ctx) {
       hr_checked: { from: ['draft'], field: 'hr_by', status: 'hr_checked' },
       finance_approved: { from: ['hr_checked'], field: 'finance_by', status: 'finance_approved' },
       director_approved: { from: ['finance_approved'], field: 'director_by', status: 'director_approved' },
-      locked: { from: ['director_approved', 'finance_approved', 'hr_checked', 'draft'], field: 'locked_by', status: 'locked' },
-      approve: { from: ['draft', 'hr_checked', 'finance_approved', 'director_approved'], field: 'locked_by', status: 'locked' },
+      // Lock only after at least one approval hop — preparer cannot self-lock a draft.
+      locked: { from: ['director_approved', 'finance_approved', 'hr_checked'], field: 'locked_by', status: 'locked' },
+      approve: { from: ['hr_checked', 'finance_approved', 'director_approved'], field: 'locked_by', status: 'locked' },
       paid: { from: ['locked'], field: null, status: 'paid' },
     };
     const effectiveStep = step === 'approve' ? 'locked' : step;
     const rule = map[step];
     if (!rule || !rule.from.includes(run.status)) throw new HttpError(400, 'That approval step is not allowed.');
-    // WPS ID / bank route is checked when downloading WPS — slips can still generate/lock without them.
+    const isAdmin = req.user.role === 'administrator';
+    if (!isAdmin && Number(run.preparer_id) === Number(req.user.id) && ['hr_checked', 'finance_approved', 'director_approved', 'locked', 'approve'].includes(step)) {
+      throw new HttpError(403, 'The person who prepared this pay run cannot approve or lock it.');
+    }
+    if (effectiveStep === 'locked') {
+      const wpsGaps = await query(
+        `SELECT COUNT(*)::int AS count FROM payroll_run_lines WHERE run_id = $1 AND COALESCE(wps_ok, false) = false`,
+        [run.id],
+      );
+      if (wpsGaps.rows[0].count > 0) {
+        throw new HttpError(
+          400,
+          `Cannot lock: ${wpsGaps.rows[0].count} worker(s) are missing WPS ID or bank/IBAN route.`,
+        );
+      }
+    }
     if (effectiveStep === 'locked') {
       const lines = await query(
         `SELECT l.*, w.name, w.pay FROM payroll_run_lines l JOIN workers w ON w.id = l.worker_id WHERE l.run_id = $1`,
@@ -2370,10 +2410,11 @@ export function registerMoneyRoutes(app, ctx) {
   });
 
   // --- Invoices ---
-  async function assertClientBillable(clientRow, extraTotal = 0) {
+  async function assertClientBillable(clientRow, extraTotal = 0, actor = null) {
     if (!clientRow) throw new HttpError(404, 'That client was not found.');
-    if (clientRow.status === 'credit_stop') {
-      throw new HttpError(400, 'Client is on credit stop — cannot invoice.');
+    // Administrator acts as director override for credit-stop (docs §5).
+    if (clientRow.status === 'credit_stop' && actor?.role !== 'administrator') {
+      throw new HttpError(400, 'Client is on credit stop — cannot invoice (director/admin override required).');
     }
     const open = await query(
       `SELECT COALESCE(SUM(CAST(total AS numeric) - CAST(paid_total AS numeric)),0)::float AS bal
@@ -2452,18 +2493,25 @@ export function registerMoneyRoutes(app, ctx) {
        ORDER BY c.legal_name`,
       [from, to],
     );
+    // Loaded cost ≈ pay cost + monthly gratuity provision factor on pay (21/30/12).
+    const gratuityFactor = (21 / 30) / 12;
     res.json({
       period: month,
-      rows: result.rows.map((row) => ({
-        clientId: row.client_id,
-        clientName: row.client_name,
-        siteId: row.site_id,
-        siteName: row.site_name || '—',
-        contractId: row.contract_id,
-        bill: moneyText(row.bill),
-        payCost: moneyText(row.pay_cost),
-        margin: moneyText(row.bill - row.pay_cost),
-      })),
+      rows: result.rows.map((row) => {
+        const payCost = Number(row.pay_cost || 0);
+        const loadedCost = payCost + (payCost * gratuityFactor);
+        return {
+          clientId: row.client_id,
+          clientName: row.client_name,
+          siteId: row.site_id,
+          siteName: row.site_name || '—',
+          contractId: row.contract_id,
+          bill: moneyText(row.bill),
+          payCost: moneyText(payCost),
+          loadedCost: moneyText(loadedCost),
+          margin: moneyText(Number(row.bill || 0) - loadedCost),
+        };
+      }),
     });
   });
 
@@ -2476,7 +2524,7 @@ export function registerMoneyRoutes(app, ctx) {
     if (!clientId) throw new HttpError(400, 'Choose a client.');
     const client = await query(`SELECT * FROM clients WHERE id = $1`, [clientId]);
     if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
-    await assertClientBillable(client.rows[0], 0);
+    await assertClientBillable(client.rows[0], 0, req.user);
     const { from, to } = monthBounds(req.body.period);
     const lines = await query(
       `SELECT t.*, w.name AS worker_name, w.identity
@@ -2529,9 +2577,18 @@ export function registerMoneyRoutes(app, ctx) {
         });
       }
     }
-    if (!invoiceLines.length) throw new HttpError(400, 'No unbilled locked hours (or fixed fee) for this client period.');
+    if (!invoiceLines.length) {
+      if (needsClientApproval && lines.rows.length) {
+        throw new HttpError(400, 'No billable lines — waiting for client timesheet approval on locked hours.');
+      }
+      throw new HttpError(400, 'No unbilled locked hours (or fixed fee) for this client period.');
+    }
     const subtotal = invoiceLines.reduce((sum, line) => sum + money(line.amount), 0);
-    const vat = req.body.vat !== undefined && req.body.vat !== '' ? money(req.body.vat) : 0;
+    const settingsVat = await getSettings();
+    const vatRate = Number(settingsVat.vatPercent || 5) / 100;
+    const vat = req.body.vat !== undefined && req.body.vat !== ''
+      ? money(req.body.vat)
+      : money(subtotal * vatRate);
     const total = subtotal + vat;
     const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
     const number = `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
@@ -2716,7 +2773,7 @@ export function registerMoneyRoutes(app, ctx) {
     if (!clientId) throw new HttpError(400, 'Choose a client.');
     const client = await query(`SELECT * FROM clients WHERE id = $1`, [clientId]);
     if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
-    await assertClientBillable(client.rows[0], req.body.total);
+    await assertClientBillable(client.rows[0], req.body.total, req.user);
 
     const { from, to, month } = monthBounds(req.body.period);
     let invoiceLines = Array.isArray(req.body.lines) ? req.body.lines : [];
@@ -2883,15 +2940,22 @@ export function registerMoneyRoutes(app, ctx) {
     if (found.rows[0].status !== 'final') throw new HttpError(400, 'Finalise the invoice before recording payment.');
     const amount = money(req.body.amount);
     if (amount <= 0) throw new HttpError(400, 'Enter a payment amount.');
+    const method = ['transfer', 'cheque', 'cash', 'pdc'].includes(req.body.method) ? req.body.method : 'transfer';
     const payment = await query(
-      `INSERT INTO invoice_payments (invoice_id, amount, method, cheque_date, note, recorded_by)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      `INSERT INTO invoice_payments (
+         invoice_id, amount, method, cheque_date, note, recorded_by,
+         reference, pdc_cheque_no, pdc_bank, pdc_due_date
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
       [
         req.params.id, moneyText(amount),
-        ['transfer', 'cheque', 'cash'].includes(req.body.method) ? req.body.method : 'transfer',
-        String(req.body.chequeDate || '').trim(),
+        method,
+        String(req.body.chequeDate || req.body.pdcDueDate || '').trim(),
         String(req.body.note || '').trim(),
         req.user.id,
+        String(req.body.reference || '').trim(),
+        String(req.body.pdcChequeNo || '').trim(),
+        String(req.body.pdcBank || '').trim(),
+        String(req.body.pdcDueDate || '').trim(),
       ],
     );
     const paid = money(found.rows[0].paid_total) + amount;
@@ -3486,7 +3550,11 @@ export function registerMoneyRoutes(app, ctx) {
         [order.id, order.site_id, order.start_date, endDate || order.start_date, `%Job order #${order.id}%`],
       )
       : { rows: [] };
-    const workers = await visibleWorkerRows(req.user, { light: true, withSteps: false });
+    const workers = await visibleWorkerRows(req.user, { light: true, withSteps: true });
+    const readyWorkers = workers.filter((row) => {
+      const ready = (readinessOf || readinessOfFn)(row);
+      return ready.status === 'ready' && readyAllowed(row);
+    });
     res.json({
       order: publicJobOrder(order),
       crew: crew.rows.map((row) => ({
@@ -3495,11 +3563,12 @@ export function registerMoneyRoutes(app, ctx) {
         trade: row.identity?.trade || '',
         status: row.placement_status,
       })),
-      workers: workers.map((row) => ({
+      workers: readyWorkers.map((row) => ({
         id: row.id,
         name: row.name,
         trade: row.identity?.trade || '',
         relationship: String(row.identity?.relationship || 'own').toLowerCase() === 'supplied' ? 'supplied' : 'own',
+        readiness: 'ready',
       })),
       shifts: shifts.rows.map((row) => ({
         id: row.id,
@@ -3751,6 +3820,19 @@ export function registerMoneyRoutes(app, ctx) {
     const created = [];
     const notified = new Set();
     for (const item of assignments) {
+      const foundWorker = await query('SELECT * FROM workers WHERE id = $1', [item.workerId]);
+      if (!foundWorker.rowCount) throw new HttpError(400, `Worker #${item.workerId} was not found.`);
+      const mapped = mapWorker(foundWorker.rows[0]);
+      // Steps may be empty on light map — reload steps via onboarding table if present on worker object.
+      const steps = await query(
+        `SELECT step_key, done FROM onboarding_steps WHERE worker_id = $1`,
+        [item.workerId],
+      );
+      mapped.steps = steps.rows.map((row) => ({ key: row.step_key, done: row.done }));
+      const deploy = (readinessOf || readinessOfFn)(mapped);
+      if (deploy.status !== 'ready' || !readyAllowed(mapped)) {
+        throw new HttpError(400, `${mapped.name || `Worker #${item.workerId}`} is not ready to deploy.`);
+      }
       const shift = await query(
         `INSERT INTO roster_shifts (
            site_id, work_date, start_time, end_time, worker_id, notes, created_by,
@@ -3790,7 +3872,7 @@ export function registerMoneyRoutes(app, ctx) {
     if (!clientId) throw new HttpError(400, 'Choose a client.');
     const client = await query(`SELECT * FROM clients WHERE id = $1`, [clientId]);
     if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
-    await assertClientBillable(client.rows[0], 0);
+    await assertClientBillable(client.rows[0], 0, req.user);
 
     let ids = Array.isArray(req.body.jobOrderIds)
       ? req.body.jobOrderIds.map(Number).filter(Boolean)
@@ -3836,7 +3918,7 @@ export function registerMoneyRoutes(app, ctx) {
     if (!lines.length) throw new HttpError(400, 'Those job orders are already invoiced.');
 
     const subtotal = lines.reduce((sum, line) => sum + money(line.amount), 0);
-    await assertClientBillable(client.rows[0], subtotal);
+    await assertClientBillable(client.rows[0], subtotal, req.user);
     const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
     const number = String(req.body.number || '').trim()
       || `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
@@ -3959,10 +4041,41 @@ export function registerMoneyRoutes(app, ctx) {
     if (!req.user.caps.staffManage && !req.user.caps.workerEditPay) {
       throw new HttpError(403, 'You cannot open the audit log.');
     }
+    const clauses = [];
+    const params = [];
+    const action = String(req.query.action || '').trim();
+    const entityType = String(req.query.entityType || '').trim();
+    const actor = String(req.query.actor || '').trim();
+    const from = String(req.query.from || '').trim();
+    const to = String(req.query.to || '').trim();
+    if (action) {
+      params.push(`%${action}%`);
+      clauses.push(`a.action ILIKE $${params.length}`);
+    }
+    if (entityType) {
+      params.push(entityType);
+      clauses.push(`a.entity_type = $${params.length}`);
+    }
+    if (actor) {
+      params.push(`%${actor}%`);
+      clauses.push(`COALESCE(u.name, '') ILIKE $${params.length}`);
+    }
+    if (from) {
+      params.push(from);
+      clauses.push(`a.created_at::date >= $${params.length}::date`);
+    }
+    if (to) {
+      params.push(to);
+      clauses.push(`a.created_at::date <= $${params.length}::date`);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    params.push(Math.min(500, Math.max(1, Number(req.query.limit) || 200)));
     const result = await query(
       `SELECT a.*, u.name AS actor_name FROM audit_log a
        LEFT JOIN users u ON u.id = a.actor_id
-       ORDER BY a.created_at DESC LIMIT 200`,
+       ${where}
+       ORDER BY a.created_at DESC LIMIT $${params.length}`,
+      params,
     );
     res.json({
       entries: result.rows.map((row) => ({

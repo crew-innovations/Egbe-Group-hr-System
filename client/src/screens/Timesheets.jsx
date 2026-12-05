@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
 import { useToast } from '../toast';
@@ -15,6 +16,7 @@ const STATUS_TABS = [
 
 export function Timesheets() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const raw = params.get('status');
@@ -109,10 +111,10 @@ export function Timesheets() {
 
   return (
     <ListShell
-      eyebrow="Attendance"
-      title="Timesheets"
+      eyebrow={t('nav.attendance')}
+      title={t('timesheets.title')}
       lede="Approve and lock hours that feed payroll and client invoices. Status tabs filter the list; use Approve / Lock to change a line."
-      secondary={<Link className="button button-quiet" to="/hr/attendance">Attendance</Link>}
+      secondary={<Link className="button button-quiet" to="/hr/attendance">{t('Attendance')}</Link>}
       tabs={tabs}
       tab={tab}
       onTab={(value) => {
@@ -138,11 +140,11 @@ export function Timesheets() {
           <table>
             <thead>
               <tr>
-                <th>Date</th>
-                <th>Worker</th>
-                <th>Site</th>
-                <th>Hours</th>
-                <th>Status</th>
+                <th>{t('Date')}</th>
+                <th>{t('Worker')}</th>
+                <th>{t('Site')}</th>
+                <th>{t('Hours')}</th>
+                <th>{t('Status')}</th>
                 <th />
               </tr>
             </thead>
@@ -153,7 +155,7 @@ export function Timesheets() {
                   <td>{row.workerName}</td>
                   <td>{row.siteName || '—'}</td>
                   <td>{row.hours ?? row.totalHours ?? '—'}</td>
-                  <td><span className="pill">{row.status}</span></td>
+                  <td><span className="pill">{statusLabel(t, row.status)}</span></td>
                   <td className="row-actions">
                     <IconButton name="letters" label="Open" to={`/hr/timesheets/${row.id}`} />
                     {row.status === 'draft' && canApprove ? (

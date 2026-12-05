@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
@@ -14,6 +15,7 @@ const labels = {
 };
 
 export function MeProfile() {
+  const { t } = useT();
   const [profile, setProfile] = useState(null);
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState('');
@@ -64,18 +66,18 @@ export function MeProfile() {
 
   return (
     <ListShell
-      eyebrow="Your record"
+      eyebrow={t('Your record')}
       title={profile.name}
       lede={profile.nameAr || 'Contact details and face photo for clock.'}
       stats={[
-        { key: 'trade', label: 'Trade', value: profile.trade || '—', tone: 'green', icon: 'T' },
-        { key: 'site', label: 'Assignment', value: profile.assignment ? 'Placed' : 'None', tone: 'gold', icon: 'S' },
-        { key: 'pending', label: 'HR review', value: profile.pending ? 'Waiting' : 'Clear', tone: profile.pending ? 'gold' : 'green', icon: 'H' },
+        { key: 'trade', label: t('Trade'), value: profile.trade || '—', tone: 'green', icon: 'T' },
+        { key: 'site', label: t('Assignment'), value: profile.assignment ? 'Placed' : 'None', tone: 'gold', icon: 'S' },
+        { key: 'pending', label: t('HR review'), value: profile.pending ? 'Waiting' : 'Clear', tone: profile.pending ? 'gold' : 'green', icon: 'H' },
       ]}
       tabs={[
-        { value: 'overview', label: 'Overview' },
-        { value: 'face', label: 'Face photo' },
-        { value: 'change', label: 'Ask HR' },
+        { value: 'overview', label: t('Overview') },
+        { value: 'face', label: t('Face photo') },
+        { value: 'change', label: t('Ask HR') },
       ]}
       tab={tab}
       onTab={setTab}
@@ -84,7 +86,7 @@ export function MeProfile() {
       {message ? <p className="banner">{message}</p> : null}
 
       {tab === 'overview' ? (
-        <SectionCard title="Profile facts">
+        <SectionCard title={t('Profile facts')}>
           <div className="stat-grid">
             {[
               ['Phone', profile.phone],
@@ -117,7 +119,7 @@ export function MeProfile() {
       ) : null}
 
       {tab === 'face' ? (
-        <SectionCard title="Face photo for clock" lede="Used only for attendance matching on the clock page.">
+        <SectionCard title={t('Face photo for clock')} lede="Used only for attendance matching on the clock page.">
           <img className="thumb" src="/api/me/face-photo" alt="" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
           <label>Upload face photo
             <input type="file" accept="image/*" onChange={async (event) => {
@@ -146,7 +148,7 @@ export function MeProfile() {
       ) : null}
 
       {tab === 'change' ? (
-        <SectionCard title="Ask HR to change a detail">
+        <SectionCard title={t('Ask HR to change a detail')}>
           {profile.pending ? (
             <p className="hint">A change is already waiting for HR. You cannot send another until they decide.</p>
           ) : (
@@ -156,7 +158,7 @@ export function MeProfile() {
                   <input value={draft[key]} onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))} />
                 </label>
               ))}
-              <div className="form-actions"><button className="button" type="submit">Send to HR</button></div>
+              <div className="form-actions"><button className="button" type="submit">{t('Send to HR')}</button></div>
             </form>
           )}
         </SectionCard>

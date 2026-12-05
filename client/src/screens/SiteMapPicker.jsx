@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useT } from '../i18n';
 
 const defaultCenter = [25.2697, 55.3095];
 
@@ -14,6 +15,7 @@ export function SiteMapPicker({
   disabled = false,
   onChange,
 }) {
+  const { t } = useT();
   const wrapRef = useRef(null);
   const mapRef = useRef(null);
   const mapObj = useRef(null);

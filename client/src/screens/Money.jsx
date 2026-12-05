@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { useToast } from '../toast';
 
@@ -14,6 +15,7 @@ const TABS = [
 
 export function Money() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const [advances, setAdvances] = useState([]);
@@ -132,16 +134,16 @@ export function Money() {
 
   return (
     <ListShell
-      eyebrow="Finance"
-      title="Money"
+      eyebrow={t('Finance')}
+      title={t('Money')}
       lede="Transactions queue — advances, expense claims, deductions, and paid/recovered ledgers."
-      secondary={<Link className="button button-quiet" to="/hr/accounts">Accounts hub</Link>}
-      primary={user.caps.workerEditPay ? <Link className="button" to="/hr/payroll">Payroll</Link> : null}
+      secondary={<Link className="button button-quiet" to="/hr/accounts">{t('Accounts hub')}</Link>}
+      primary={user.caps.workerEditPay ? <Link className="button" to="/hr/payroll">{t('Payroll')}</Link> : null}
       stats={[
-        { key: 'adv', label: 'Advances waiting', value: advanceWaiting, tone: advanceWaiting ? 'warn' : 'green', icon: 'A' },
-        { key: 'exp', label: 'Expenses waiting', value: expenseWaiting, tone: expenseWaiting ? 'bad' : 'green', icon: 'E' },
-        { key: 'ded', label: 'Deductions', value: deductions.length, tone: 'gold', icon: 'D' },
-        { key: 'all', label: 'Advance rows', value: advances.length, tone: 'green', icon: 'Σ' },
+        { key: 'adv', label: t('Advances waiting'), value: advanceWaiting, tone: advanceWaiting ? 'warn' : 'green', icon: 'A' },
+        { key: 'exp', label: t('Expenses waiting'), value: expenseWaiting, tone: expenseWaiting ? 'bad' : 'green', icon: 'E' },
+        { key: 'ded', label: t('Deductions'), value: deductions.length, tone: 'gold', icon: 'D' },
+        { key: 'all', label: t('Advance rows'), value: advances.length, tone: 'green', icon: 'Σ' },
       ]}
       tabs={visibleTabs.map((item) => ({
         value: item.id,
@@ -164,7 +166,7 @@ export function Money() {
               <div className="grid">
                 <label>Worker
                   <select required value={loanDraft.workerId} onChange={(e) => setLoanDraft({ ...loanDraft, workerId: e.target.value })}>
-                    <option value="">Select</option>
+                    <option value="">{t('Select')}</option>
                     {workers.filter((w) => String(w.identity?.relationship || w.relationship || 'own') !== 'supplied').map((w) => (
                       <option key={w.id} value={w.id}>{w.name}</option>
                     ))}
@@ -172,24 +174,24 @@ export function Money() {
                 </label>
                 <label>Type
                   <select value={loanDraft.kind} onChange={(e) => setLoanDraft({ ...loanDraft, kind: e.target.value })}>
-                    <option value="advance">Advance</option>
-                    <option value="loan">Loan</option>
+                    <option value="advance">{t('Advance')}</option>
+                    <option value="loan">{t('Loan')}</option>
                   </select>
                 </label>
-                <label>Amount<input required value={loanDraft.amount} onChange={(e) => setLoanDraft({ ...loanDraft, amount: e.target.value })} /></label>
-                <label>Recovery amount<input value={loanDraft.recoveryAmount} placeholder="Same as amount" onChange={(e) => setLoanDraft({ ...loanDraft, recoveryAmount: e.target.value })} /></label>
-                <label>Note<input value={loanDraft.note} onChange={(e) => setLoanDraft({ ...loanDraft, note: e.target.value })} /></label>
+                <label>{t('Amount')}<input required value={loanDraft.amount} onChange={(e) => setLoanDraft({ ...loanDraft, amount: e.target.value })} /></label>
+                <label>{t('Recovery amount')}<input value={loanDraft.recoveryAmount} placeholder={t('Same as amount')} onChange={(e) => setLoanDraft({ ...loanDraft, recoveryAmount: e.target.value })} /></label>
+                <label>{t('Note')}<input value={loanDraft.note} onChange={(e) => setLoanDraft({ ...loanDraft, note: e.target.value })} /></label>
                 <label className="check">
                   <input type="checkbox" checked={loanDraft.markPaid} onChange={(e) => setLoanDraft({ ...loanDraft, markPaid: e.target.checked })} />
                   Mark paid now (start recovery)
                 </label>
               </div>
-              <div className="form-actions"><button className="button" type="submit">Save</button></div>
+              <div className="form-actions"><button className="button" type="submit">{t('Save')}</button></div>
             </form>
           ) : null}
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Worker</th><th>Type</th><th>Amount</th><th>Earned</th><th>Status</th><th /></tr></thead>
+              <thead><tr><th>{t('Worker')}</th><th>{t('Type')}</th><th>{t('Amount')}</th><th>{t('Earned')}</th><th>{t('Status')}</th><th /></tr></thead>
               <tbody>
                 {advances.length ? advances.map((row) => (
                   <tr key={row.id}>
@@ -197,11 +199,11 @@ export function Money() {
                     <td><span className="pill">{row.kind || 'advance'}</span></td>
                     <td>{row.amount}</td>
                     <td>{row.earnedBasis}</td>
-                    <td><span className="pill">{row.status}</span></td>
+                    <td><span className="pill">{statusLabel(t, row.status)}</span></td>
                     <td className="row-actions">
                       {row.status === 'requested' ? <button className="button button-quiet" type="button" onClick={() => decideAdvance(row, 'hr_ok')}>HR OK</button> : null}
-                      {['requested', 'supervisor_ok', 'hr_ok'].includes(row.status) ? <button className="button" type="button" onClick={() => decideAdvance(row, 'finance_paid')}>Mark paid</button> : null}
-                      {row.status === 'requested' ? <button className="button button-quiet" type="button" onClick={() => decideAdvance(row, 'refused')}>Refuse</button> : null}
+                      {['requested', 'supervisor_ok', 'hr_ok'].includes(row.status) ? <button className="button" type="button" onClick={() => decideAdvance(row, 'finance_paid')}>{t('Mark paid')}</button> : null}
+                      {row.status === 'requested' ? <button className="button button-quiet" type="button" onClick={() => decideAdvance(row, 'refused')}>{t('Refuse')}</button> : null}
                     </td>
                   </tr>
                 )) : (
@@ -218,20 +220,20 @@ export function Money() {
           {expenses.length ? expenses.map((row) => (
             <article className="panel" key={row.id}>
               <h2>{row.workerName} · {row.amount} AED</h2>
-              <p>{row.note || 'No note'} · <span className="pill">{row.status}</span></p>
+              <p>{row.note || 'No note'} · <span className="pill">{statusLabel(t, row.status)}</span></p>
               {row.status === 'requested' ? (
                 <div className="actions">
                   <button className="button" type="button" onClick={async () => {
                     await api.decideExpense(row.id, { status: 'paid' });
                     window.dispatchEvent(new Event('egbe-queues'));
                     load();
-                  }}>Pay</button>
+                  }}>{t('Pay')}</button>
                   <button className="button button-quiet" type="button" onClick={async () => {
                     const reason = window.prompt('Reason') || '';
                     await api.decideExpense(row.id, { status: 'refused', reason });
                     window.dispatchEvent(new Event('egbe-queues'));
                     load();
-                  }}>Refuse</button>
+                  }}>{t('Refuse')}</button>
                 </div>
               ) : null}
             </article>
@@ -242,7 +244,7 @@ export function Money() {
       {tab === 'deductions' && canDeductions ? (
         <>
           <form className="panel form-card" onSubmit={createDeduction}>
-            <h2>Add deduction</h2>
+            <h2>{t('Add deduction')}</h2>
             <p className="hint">Legal categories only. Recruitment fees cannot be deducted. Consent is required.</p>
             <div className="grid">
               <label>Worker
@@ -256,16 +258,16 @@ export function Money() {
                   {categories.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
               </label>
-              <label>Amount<input required value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: e.target.value })} /></label>
-              <label>Period<input type="month" value={draft.period} onChange={(e) => setDraft({ ...draft, period: e.target.value })} /></label>
-              <label>Consent ref<input value={draft.consentRef} onChange={(e) => setDraft({ ...draft, consentRef: e.target.value })} /></label>
-              <label>Note<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
+              <label>{t('Amount')}<input required value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: e.target.value })} /></label>
+              <label>{t('Period')}<input type="month" value={draft.period} onChange={(e) => setDraft({ ...draft, period: e.target.value })} /></label>
+              <label>{t('Consent ref')}<input value={draft.consentRef} onChange={(e) => setDraft({ ...draft, consentRef: e.target.value })} /></label>
+              <label>{t('Note')}<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
             </div>
             <div className="actions"><button className="button" type="submit">Save deduction (needs second confirm)</button></div>
           </form>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Worker</th><th>Category</th><th>Amount</th><th>Period</th><th>Status</th><th /></tr></thead>
+              <thead><tr><th>{t('Worker')}</th><th>{t('Category')}</th><th>{t('Amount')}</th><th>{t('Period')}</th><th>{t('Status')}</th><th /></tr></thead>
               <tbody>
                 {deductions.map((row) => (
                   <tr key={row.id}>
@@ -273,7 +275,7 @@ export function Money() {
                     <td>{row.category}</td>
                     <td>{row.amount}</td>
                     <td>{row.period || '—'}</td>
-                    <td>{row.status}</td>
+                    <td>{statusLabel(t, row.status)}</td>
                     <td>
                       {row.status === 'pending_confirm' ? (
                         <button
@@ -320,19 +322,19 @@ export function Money() {
           {ledger ? (
             <>
               <div className="facts">
-                <article className="fact"><span>Credits</span><strong>{ledger.summary.credits || ledger.summary.paidOut} AED</strong></article>
-                <article className="fact"><span>Debits</span><strong>{ledger.summary.debits || ledger.summary.recovered} AED</strong></article>
-                <article className="fact"><span>Balance</span><strong>{ledger.summary.balance || ledger.summary.outstanding} AED</strong></article>
-                <article className="fact"><span>Pending advances</span><strong>{ledger.summary.pending} AED</strong></article>
+                <article className="fact"><span>{t('Credits')}</span><strong>{ledger.summary.credits || ledger.summary.paidOut} AED</strong></article>
+                <article className="fact"><span>{t('Debits')}</span><strong>{ledger.summary.debits || ledger.summary.recovered} AED</strong></article>
+                <article className="fact"><span>{t('Balance')}</span><strong>{ledger.summary.balance || ledger.summary.outstanding} AED</strong></article>
+                <article className="fact"><span>{t('Pending advances')}</span><strong>{ledger.summary.pending} AED</strong></article>
               </div>
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>When</th><th>Entry</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
+                  <thead><tr><th>{t('When')}</th><th>{t('Entry')}</th><th>{t('Debit')}</th><th>{t('Credit')}</th><th>{t('Balance')}</th></tr></thead>
                   <tbody>
                     {ledger.entries.map((row) => (
                       <tr key={row.id}>
                         <td>{row.date ? new Date(row.date).toLocaleDateString() : '—'}</td>
-                        <td>{row.label}{row.note ? ` · ${row.note}` : ''}</td>
+                        <td>{t(row.label)}{row.note ? ` · ${row.note}` : ''}</td>
                         <td>{row.debit || (row.direction === 'debit' ? row.amount : '')}</td>
                         <td>{row.credit || (row.direction === 'credit' ? row.amount : '')}</td>
                         <td>{row.balance || '—'}</td>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
 import { useToast } from '../toast';
@@ -13,6 +14,7 @@ const employmentTypes = ['Full-time', 'Part-time', 'Temporary', 'Project-based',
 
 export function Vacancies() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') || 'open';
@@ -130,8 +132,8 @@ export function Vacancies() {
 
   return (
     <ListShell
-      eyebrow="Recruitment"
-      title="Vacancies"
+      eyebrow={t('nav.group.people')}
+      title={t('vacancies.title')}
       lede="Open roles published to the website — catalogue of what you are hiring for."
       secondary={<button className="button button-quiet" type="button" onClick={() => {
         const lines = [['Title', 'Trade', 'Location', 'Type', 'Salary', 'Openings', 'Status'], ...visible.map((r) => [r.title, r.trade || '', r.location || '', r.employmentType || '', r.salary || '', r.openings || '', r.status])];
@@ -140,29 +142,29 @@ export function Vacancies() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url; a.download = 'egbe-vacancies.csv'; a.click(); URL.revokeObjectURL(url);
-      }}>Export</button>}
+      }}>{t('Export')}</button>}
       primary={user.caps.candidateWrite ? (
         <button className="button" type="button" onClick={() => {
           setEditingId(null);
           setDraft(empty);
           setParam('new', '1');
-        }}>Publish vacancy</button>
+        }}>{t('Publish vacancy')}</button>
       ) : null}
       stats={[
-        { key: 'all', label: 'All roles', value: counts.all, tone: 'green', icon: 'V' },
-        { key: 'open', label: 'Open on site', value: counts.open, to: '/hr/vacancies?tab=open', tone: 'gold', icon: 'O' },
-        { key: 'closed', label: 'Closed', value: counts.closed, to: '/hr/vacancies?tab=closed', tone: 'green', icon: 'C' },
+        { key: 'all', label: t('All roles'), value: counts.all, tone: 'green', icon: 'V' },
+        { key: 'open', label: t('Open on site'), value: counts.open, to: '/hr/vacancies?tab=open', tone: 'gold', icon: 'O' },
+        { key: 'closed', label: t('Closed'), value: counts.closed, to: '/hr/vacancies?tab=closed', tone: 'green', icon: 'C' },
       ]}
       tabs={[
-        { value: 'open', label: 'Open', count: counts.open },
-        { value: 'closed', label: 'Closed', count: counts.closed },
-        { value: 'all', label: 'All', count: counts.all },
+        { value: 'open', label: t('Open'), count: counts.open },
+        { value: 'closed', label: t('Closed'), count: counts.closed },
+        { value: 'all', label: t('All'), count: counts.all },
       ]}
       tab={tab}
       onTab={(value) => setParam('tab', value === 'open' ? '' : value)}
       toolbar={(
-        <label>Search
-          <input value={search} placeholder="Title, trade, location" onChange={(e) => setParam('search', e.target.value)} />
+        <label>{t('Search')}
+          <input value={search} placeholder={t('Title, trade, location')} onChange={(e) => setParam('search', e.target.value)} />
         </label>
       )}
     >
@@ -177,11 +179,11 @@ export function Vacancies() {
               setEditingId(null);
               setDraft(empty);
               setParam('new', '');
-            }}>Cancel</button>
+            }}>{t('Cancel')}</button>
           </div>
           <div className="grid">
-            <label>Title<input value={draft.title} onChange={(e) => setField('title', e.target.value)} required /></label>
-            <label>Trade<input value={draft.trade} onChange={(e) => setField('trade', e.target.value)} /></label>
+            <label>{t('Title')}<input value={draft.title} onChange={(e) => setField('title', e.target.value)} required /></label>
+            <label>{t('Trade')}<input value={draft.trade} onChange={(e) => setField('trade', e.target.value)} /></label>
             <label>Employment type
               <select value={draft.employmentType} onChange={(e) => setField('employmentType', e.target.value)}>
                 <option value="">—</option>
@@ -189,10 +191,10 @@ export function Vacancies() {
                 {employmentTypes.map((type) => <option key={type}>{type}</option>)}
               </select>
             </label>
-            <label>Location<input value={draft.location} onChange={(e) => setField('location', e.target.value)} /></label>
-            <label>Salary<input value={draft.salary} onChange={(e) => setField('salary', e.target.value)} /></label>
-            <label>Openings<input value={draft.openings} onChange={(e) => setField('openings', e.target.value)} /></label>
-            <label style={{ gridColumn: '1 / -1' }}>Description<textarea value={draft.description} onChange={(e) => setField('description', e.target.value)} /></label>
+            <label>{t('Location')}<input value={draft.location} onChange={(e) => setField('location', e.target.value)} /></label>
+            <label>{t('Salary')}<input value={draft.salary} onChange={(e) => setField('salary', e.target.value)} /></label>
+            <label>{t('Openings')}<input value={draft.openings} onChange={(e) => setField('openings', e.target.value)} /></label>
+            <label style={{ gridColumn: '1 / -1' }}>{t('Description')}<textarea value={draft.description} onChange={(e) => setField('description', e.target.value)} /></label>
           </div>
           <div className="form-actions">
             <button className="button" type="submit">{editingId ? 'Save vacancy' : 'Publish vacancy'}</button>
@@ -205,12 +207,12 @@ export function Vacancies() {
           <table>
             <thead>
               <tr>
-                <th>Role</th>
-                <th>Trade</th>
-                <th>Type</th>
-                <th>Location</th>
-                <th>Openings</th>
-                <th>Status</th>
+                <th>{t('Role')}</th>
+                <th>{t('Trade')}</th>
+                <th>{t('Type')}</th>
+                <th>{t('Location')}</th>
+                <th>{t('Openings')}</th>
+                <th>{t('Status')}</th>
                 {user.caps.candidateWrite ? <th></th> : null}
               </tr>
             </thead>
@@ -227,7 +229,7 @@ export function Vacancies() {
                   <td>{row.location || '—'}</td>
                   <td>{row.openings || '—'}</td>
                   <td>
-                    <span className={row.status === 'open' ? 'pill' : 'pill pill-warn'}>{row.status}</span>
+                    <span className={row.status === 'open' ? 'pill' : 'pill pill-warn'}>{statusLabel(t, row.status)}</span>
                   </td>
                   {user.caps.candidateWrite ? (
                     <td>

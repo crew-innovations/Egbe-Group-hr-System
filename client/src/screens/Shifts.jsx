@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
@@ -35,6 +36,7 @@ function statusTone(status) {
 
 export function Shifts() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const month = params.get('month') || monthNow();
@@ -88,10 +90,10 @@ export function Shifts() {
     const accepted = shifts.filter((row) => statusOf(row) === 'accepted').length;
     const rejected = shifts.filter((row) => statusOf(row) === 'rejected').length;
     return [
-      { key: 'total', label: 'Shifts', value: shifts.length, tone: 'green', icon: 'S' },
-      { key: 'accepted', label: 'Accepted', value: accepted, tone: 'green', icon: '✓' },
-      { key: 'pending', label: 'Pending', value: pending, tone: pending ? 'warn' : 'green', icon: 'P' },
-      { key: 'rejected', label: 'Rejected', value: rejected, tone: rejected ? 'bad' : 'green', icon: 'R' },
+      { key: 'total', label: t('Shifts'), value: shifts.length, tone: 'green', icon: 'S' },
+      { key: 'accepted', label: t('Accepted'), value: accepted, tone: 'green', icon: '✓' },
+      { key: 'pending', label: t('Pending'), value: pending, tone: pending ? 'warn' : 'green', icon: 'P' },
+      { key: 'rejected', label: t('Rejected'), value: rejected, tone: rejected ? 'bad' : 'green', icon: 'R' },
     ];
   }, [shifts]);
 
@@ -120,26 +122,26 @@ export function Shifts() {
 
   return (
     <ListShell
-      eyebrow="Operations"
-      title="Shifts"
+      eyebrow={t('common.operations')}
+      title={t('shifts.title')}
       lede="Pick a worker and browse their shifts month by month — same detail as the worker profile table."
-      primary={<Link className="button" to="/hr/board">Open board</Link>}
-      secondary={selectedWorker ? <Link className="button button-quiet" to={`/hr/workers/${selectedWorker.id}`}>Worker profile</Link> : null}
+      primary={<Link className="button" to="/hr/board">{t('Open board')}</Link>}
+      secondary={selectedWorker ? <Link className="button button-quiet" to={`/hr/workers/${selectedWorker.id}`}>{t('Worker profile')}</Link> : null}
       stats={stats}
       toolbar={(
         <>
           <label>Worker
             <select value={workerId} onChange={(e) => setParam('worker', e.target.value)}>
-              {!workers.length ? <option value="">No workers</option> : null}
+              {!workers.length ? <option value="">{t('No workers')}</option> : null}
               {workers.map((worker) => (
                 <option key={worker.id} value={worker.id}>{worker.name}</option>
               ))}
             </select>
           </label>
           <div className="cal-toolbar att-month-nav">
-            <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, -1))}>Previous</button>
+            <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, -1))}>{t('Previous')}</button>
             <strong>{monthLabel(month)}</strong>
-            <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, 1))}>Next</button>
+            <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, 1))}>{t('Next')}</button>
           </div>
           <label>Month
             <input type="month" value={month} onChange={(e) => setParam('month', e.target.value)} />
@@ -158,12 +160,12 @@ export function Shifts() {
           <table className="roster-neat-table">
             <thead>
               <tr>
-                <th>Date</th>
-                <th>Time</th>
-                <th>Site</th>
-                <th>Pay</th>
-                <th>Status</th>
-                <th>Notes</th>
+                <th>{t('Date')}</th>
+                <th>{t('Time')}</th>
+                <th>{t('Site')}</th>
+                <th>{t('Pay')}</th>
+                <th>{t('Status')}</th>
+                <th>{t('Notes')}</th>
                 <th />
               </tr>
             </thead>
@@ -200,7 +202,7 @@ export function Shifts() {
                         </>
                       ) : (
                         <Link className="button button-quiet" to={`/hr/board?site=${shift.siteId || ''}&grain=day&day=${shift.workDate}`}>
-                          Board
+                          {t('Board')}
                         </Link>
                       )}
                     </td>

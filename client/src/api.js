@@ -10,6 +10,40 @@ function currentPortal() {
   return 'hr';
 }
 
+function tokenKey(portal = currentPortal()) {
+  return `egbe_token_${portal || 'hr'}`;
+}
+
+export function getTabToken(portal = currentPortal()) {
+  try {
+    return sessionStorage.getItem(tokenKey(portal)) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setTabToken(portal, token) {
+  try {
+    if (token) sessionStorage.setItem(tokenKey(portal), token);
+    else sessionStorage.removeItem(tokenKey(portal));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function clearTabToken(portal = currentPortal()) {
+  setTabToken(portal, '');
+}
+
+function authHeaders(portal) {
+  const headers = {
+    'X-EGBE-Portal': portal || currentPortal(),
+  };
+  const token = getTabToken(headers['X-EGBE-Portal']);
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
 function cacheKey(path, portal) {
   return `${portal || currentPortal()}:${path}`;
 }
@@ -33,9 +67,7 @@ function bustGetCache() {
 }
 
 async function request(path, { method = 'GET', body, portal, cache = false } = {}) {
-  const headers = {
-    'X-EGBE-Portal': portal || currentPortal(),
-  };
+  const headers = authHeaders(portal);
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (method === 'GET' && cache) {
     const cached = readGetCache(path, headers['X-EGBE-Portal']);
@@ -49,6 +81,7 @@ async function request(path, { method = 'GET', body, portal, cache = false } = {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401) clearTabToken(headers['X-EGBE-Portal']);
     const error = new Error(data.message || 'Something went wrong.');
     error.status = response.status;
     throw error;
@@ -59,15 +92,33 @@ async function request(path, { method = 'GET', body, portal, cache = false } = {
 }
 
 export const api = {
-  register: (body) => request('/auth/register', { method: 'POST', body }),
+  register: async (body) => {
+    const session = await request('/auth/register', { method: 'POST', body, portal: 'hr' });
+    if (session?.token) setTabToken('hr', session.token);
+    return session;
+  },
   setup: () => request('/auth/setup'),
-  login: (email, password, portal) => request('/auth/login', {
-    method: 'POST',
-    body: { email, password, portal },
-    portal: portal === 'me' || portal === 'client' ? portal : 'hr',
-  }),
-  logout: () => request('/auth/logout', { method: 'POST', body: {} }),
+  login: async (email, password, portal) => {
+    const nextPortal = portal === 'me' || portal === 'client' ? portal : 'hr';
+    const session = await request('/auth/login', {
+      method: 'POST',
+      body: { email, password, portal: nextPortal },
+      portal: nextPortal,
+    });
+    if (session?.token) setTabToken(nextPortal, session.token);
+    return session;
+  },
+  logout: async () => {
+    const portal = currentPortal();
+    try {
+      await request('/auth/logout', { method: 'POST', body: {} });
+    } finally {
+      clearTabToken(portal);
+    }
+  },
   me: () => request('/auth/me'),
+  forgotPassword: (body) => request('/auth/forgot', { method: 'POST', body, portal: body?.portal }),
+  resetPassword: (body) => request('/auth/reset', { method: 'POST', body, portal: body?.portal }),
   stats: () => request('/stats', { cache: true }),
   statsNav: () => request('/stats/nav', { cache: true }),
   onboarding: (params) => {
@@ -117,7 +168,10 @@ export const api = {
   syncCandidates: () => request('/candidates/sync', { method: 'POST', body: {} }),
   updateCandidate: (id, body) => request(`/candidates/${id}`, { method: 'PATCH', body }),
   deleteCandidate: (id) => request(`/candidates/${id}`, { method: 'DELETE' }),
-  convertCandidate: (id, relationship) => request(`/candidates/${id}/convert`, { method: 'POST', body: { relationship } }),
+  convertCandidate: (id, relationship, hireType) => request(`/candidates/${id}/convert`, {
+    method: 'POST',
+    body: { relationship, hireType },
+  }),
   myHome: () => request('/me/home'),
   myProfile: () => request('/me/profile'),
   requestProfileChange: (body) => request('/me/profile-requests', { method: 'POST', body }),
@@ -294,8 +348,8 @@ export const api = {
       method: 'POST',
       credentials: 'include',
       headers: {
+        ...authHeaders(),
         'Content-Type': 'application/json',
-        'X-EGBE-Portal': currentPortal(),
       },
       body: JSON.stringify(body || {}),
     });
@@ -324,6 +378,16 @@ export const api = {
     query.set('format', 'csv');
     return `/api/reports/attendance?${query}`;
   },
+  clientRequests: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value) query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/client-requests${suffix}`);
+  },
+  syncClientRequests: () => request('/client-requests/sync', { method: 'POST', body: {} }),
+  updateClientRequest: (id, body) => request(`/client-requests/${id}`, { method: 'PATCH', body }),
   jobOrders: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
@@ -343,8 +407,46 @@ export const api = {
   createClientLogin: (body) => request('/staff/client-login', { method: 'POST', body }),
   settings: () => request('/settings'),
   saveSettings: (body) => request('/settings', { method: 'PATCH', body }),
+  audit: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/audit${suffix}`);
+  },
   runExpiryAlerts: () => request('/expiry-alerts/run', { method: 'POST', body: {} }),
   purgeSelfies: () => request('/attendance/selfie-purge', { method: 'POST', body: {} }),
+  candidateOfferPdf: async (id, body) => {
+    const response = await fetch(`${base}/candidates/${id}/offer-pdf`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        ...authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body || {}),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.message || 'Could not build offer PDF.');
+    }
+    return URL.createObjectURL(await response.blob());
+  },
+  convertCandidatesBulk: (body) => request('/candidates/convert-bulk', { method: 'POST', body }),
+  acceptMyOffer: (body) => request('/me/offer-accept', { method: 'POST', body: body || {} }),
+  acceptMyContract: (body) => request('/me/contract-accept', { method: 'POST', body: body || {} }),
+  financeAgedDebtors: () => request('/finance/aged-debtors'),
+  payrollWpsSifUrl: (id) => `/api/payroll/runs/${id}/wps`,
+  rosterNoShows: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value) query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/roster/no-shows${suffix}`);
+  },
+  contractRenewalReminders: () => request('/contracts/renewal-reminders', { method: 'POST', body: {} }),
   clientHome: () => request('/client/home'),
   clientInvoices: () => request('/client/invoices'),
   clientTimesheets: () => request('/client/timesheets'),

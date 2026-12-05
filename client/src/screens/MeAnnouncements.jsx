@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
 
 export function MeAnnouncements() {
+  const { t } = useT();
   const [rows, setRows] = useState(null);
   const [error, setError] = useState('');
 
@@ -18,10 +20,10 @@ export function MeAnnouncements() {
   return (
     <ListShell
       eyebrow="From HR"
-      title="Announcements"
+      title={t('Announcements')}
       lede="Notices from the office."
       stats={[
-        { key: 'all', label: 'Notices', value: rows.length, tone: 'green', icon: 'N' },
+        { key: 'all', label: t('Notices'), value: rows.length, tone: 'green', icon: 'N' },
       ]}
     >
       <SectionCard title="All notices">
@@ -29,7 +31,7 @@ export function MeAnnouncements() {
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Title</th><th>Message</th><th>When</th></tr>
+                <tr><th>{t('Title')}</th><th>{t('Message')}</th><th>{t('When')}</th></tr>
               </thead>
               <tbody>
                 {rows.map((row) => (

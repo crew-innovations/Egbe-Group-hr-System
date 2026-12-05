@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useT } from '../i18n';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
@@ -21,6 +22,7 @@ function bandText(band) {
 const emptyDraft = { type: '', number: '', expiry: '', fileName: '', fileData: '' };
 
 export function MeDocuments() {
+  const { t } = useT();
   const [documents, setDocuments] = useState(null);
   const [files, setFiles] = useState([]);
   const [draft, setDraft] = useState(emptyDraft);
@@ -64,17 +66,17 @@ export function MeDocuments() {
 
   return (
     <ListShell
-      eyebrow="Vault"
-      title="Documents"
+      eyebrow={t('Vault')}
+      title={t('Documents')}
       lede="Upload and update your files. Expiry within 90 days is flagged."
-      primary={<button className="button" type="button" onClick={() => { setDraft(emptyDraft); setTab('upload'); }}>Upload</button>}
+      primary={<button className="button" type="button" onClick={() => { setDraft(emptyDraft); setTab('upload'); }}>{t('Upload')}</button>}
       stats={[
-        { key: 'all', label: 'Documents', value: documents.length, tone: 'green', icon: 'D' },
-        { key: 'flag', label: 'Expiring soon', value: flagged, tone: 'gold', icon: '!' },
-        { key: 'files', label: 'Files', value: files.length, tone: 'green', icon: 'F' },
+        { key: 'all', label: t('Documents'), value: documents.length, tone: 'green', icon: 'D' },
+        { key: 'flag', label: t('Expiring soon'), value: flagged, tone: 'gold', icon: '!' },
+        { key: 'files', label: t('Files'), value: files.length, tone: 'green', icon: 'F' },
       ]}
       tabs={[
-        { value: 'list', label: 'All', count: documents.length },
+        { value: 'list', label: t('All'), count: documents.length },
         { value: 'upload', label: draft.docId ? 'Edit' : 'Upload' },
       ]}
       tab={tab}
@@ -87,7 +89,7 @@ export function MeDocuments() {
         <SectionCard title={draft.docId ? 'Edit document' : 'Upload document'}>
           <form className="grid" onSubmit={save}>
             <label>Type
-              <input required value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })} placeholder="Passport, visa, certificate…" />
+              <input required value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })} placeholder={t('Passport, visa, certificate…')} />
             </label>
             <label>Number
               <input value={draft.number} onChange={(e) => setDraft({ ...draft, number: e.target.value })} />
@@ -114,17 +116,17 @@ export function MeDocuments() {
             </label>
             <div className="form-actions">
               <button className="button" type="submit">{draft.docId ? 'Save' : 'Upload'}</button>
-              <button className="button button-quiet" type="button" onClick={() => { setDraft(emptyDraft); setTab('list'); }}>Cancel</button>
+              <button className="button button-quiet" type="button" onClick={() => { setDraft(emptyDraft); setTab('list'); }}>{t('Cancel')}</button>
             </div>
           </form>
         </SectionCard>
       ) : (
-        <SectionCard title="Your documents">
+        <SectionCard title={t('Your documents')}>
           {documents.length === 0 ? <div className="empty-card">No documents yet.</div> : (
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Type</th><th>Number</th><th>Expiry</th><th>Flag</th><th></th></tr>
+                  <tr><th>{t('Type')}</th><th>{t('Number')}</th><th>{t('Expiry')}</th><th>{t('Flag')}</th><th></th></tr>
                 </thead>
                 <tbody>
                   {documents.map((doc) => (

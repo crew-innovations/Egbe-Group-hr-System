@@ -382,16 +382,138 @@ export async function pushCandidateStatus(row) {
   return { skipped: false };
 }
 
+function mapRequestStatus(value) {
+  const status = String(value || '').toLowerCase().replace(/\s+/g, '_');
+  if (['new', 'in_progress', 'quoted', 'confirmed', 'completed', 'closed'].includes(status)) return status;
+  if (status === 'in-progress') return 'in_progress';
+  return 'new';
+}
+
+function metaOf(post, keys) {
+  const meta = post?.meta || post?.acf || {};
+  for (const key of keys) {
+    if (meta[key] != null && String(meta[key]).trim()) return String(meta[key]).trim();
+    if (meta[`_${key}`] != null && String(meta[`_${key}`]).trim()) return String(meta[`_${key}`]).trim();
+  }
+  return '';
+}
+
+async function upsertWebsiteClientRequest(post) {
+  const wpId = Number(post.id);
+  if (!wpId) return { action: 'skipped' };
+  const reference = metaOf(post, ['_egbe_reference', 'egbe_reference', 'reference'])
+    || `EG-${wpId}`;
+  const company = metaOf(post, ['_egbe_company', 'company', 'organisation']) || String(post.title?.rendered || post.title || '').replace(/<[^>]+>/g, '').trim();
+  const contactName = metaOf(post, ['_egbe_contact', '_egbe_name', 'contact_name', 'name']);
+  const contactEmail = metaOf(post, ['_egbe_email', 'email']);
+  const contactPhone = metaOf(post, ['_egbe_phone', 'phone']);
+  const division = metaOf(post, ['_egbe_division', 'division']);
+  const source = metaOf(post, ['_egbe_source', 'source']) || 'website';
+  const status = mapRequestStatus(metaOf(post, ['_egbe_status', 'status']));
+  const headcount = Number(metaOf(post, ['_egbe_headcount', 'headcount']) || 0) || 0;
+  const category = metaOf(post, ['_egbe_category', 'category', 'trade']);
+  const location = metaOf(post, ['_egbe_location', 'location']);
+  const duration = metaOf(post, ['_egbe_duration', 'duration']);
+  const message = String(post.content?.rendered || post.content || metaOf(post, ['_egbe_message', 'message']) || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const existing = await query(
+    `SELECT id FROM client_requests WHERE wp_id = $1 OR lower(reference) = lower($2) LIMIT 1`,
+    [wpId, reference],
+  );
+  if (existing.rowCount) {
+    await query(
+      `UPDATE client_requests SET
+         company=$2, contact_name=$3, contact_email=$4, contact_phone=$5, division=$6, source=$7,
+         status=$8, headcount=$9, category=$10, location=$11, duration=$12, message=$13,
+         wp_id=$14, updated_at=now()
+       WHERE id=$1`,
+      [
+        existing.rows[0].id, company, contactName, contactEmail, contactPhone, division, source,
+        status, headcount, category, location, duration, message, wpId,
+      ],
+    );
+    return { action: 'updated', id: existing.rows[0].id, reference };
+  }
+  const created = await query(
+    `INSERT INTO client_requests (
+       reference, company, contact_name, contact_email, contact_phone, division, source, status,
+       headcount, category, location, duration, message, wp_id
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+    [
+      reference, company, contactName, contactEmail, contactPhone, division, source, status,
+      headcount, category, location, duration, message, wpId,
+    ],
+  );
+  return { action: 'imported', id: created.rows[0].id, reference };
+}
+
+export async function pullWebsiteClientRequests() {
+  if (!websiteConfigured() && !syncKey()) {
+    return { configured: false, imported: 0, updated: 0, errors: ['Website credentials are not set.'] };
+  }
+  const errors = [];
+  let imported = 0;
+  let updated = 0;
+  let page = 1;
+  const endpoints = [
+    (p) => `${site()}/wp-json/egbe/v1/requests?per_page=50&page=${p}`,
+    (p) => `${site()}/wp-json/wp/v2/egbe_request?per_page=50&page=${p}&status=any&context=edit`,
+  ];
+  let useIndex = 0;
+  while (page <= 20) {
+    const headers = useIndex === 0
+      ? (syncKey() ? { 'X-EGBE-Sync-Key': syncKey() } : candidateListHeaders())
+      : candidateListHeaders();
+    const response = await fetch(endpoints[useIndex](page), { headers });
+    const data = await response.json().catch(() => ([]));
+    if (!response.ok) {
+      if (useIndex === 0 && (data?.code === 'rest_no_route' || /no route was found/i.test(String(data?.message || '')))) {
+        useIndex = 1;
+        page = 1;
+        continue;
+      }
+      errors.push(cleanMessage(data));
+      break;
+    }
+    if (!Array.isArray(data) || !data.length) break;
+    for (const post of data) {
+      try {
+        const result = await upsertWebsiteClientRequest(post);
+        if (result.action === 'imported') imported += 1;
+        else if (result.action === 'updated') updated += 1;
+      } catch (error) {
+        errors.push(`WP request ${post.id}: ${error.message}`);
+      }
+    }
+    if (data.length < 50) break;
+    page += 1;
+  }
+  return { configured: true, imported, updated, errors, source: useIndex === 0 ? 'egbe/v1' : 'wp/v2' };
+}
+
 export function startCandidatePoll(intervalMs = 5 * 60 * 1000) {
   if (!websiteConfigured() && !syncKey()) return;
-  const run = () => pullWebsiteCandidates()
-    .then((result) => {
-      if (result.imported || result.updated) {
-        console.log(`Website candidates: imported ${result.imported}, updated ${result.updated}`);
-      }
-      if (result.errors?.length) console.error(result.errors.join(' | '));
-    })
-    .catch((error) => console.error(error.message));
+  const run = () => {
+    pullWebsiteCandidates()
+      .then((result) => {
+        if (result.imported || result.updated) {
+          console.log(`Website candidates: imported ${result.imported}, updated ${result.updated}`);
+        }
+        if (result.errors?.length) console.error(result.errors.join(' | '));
+      })
+      .catch((error) => console.error(error.message));
+    pullWebsiteClientRequests()
+      .then((result) => {
+        if (result.imported || result.updated) {
+          console.log(`Website client requests: imported ${result.imported}, updated ${result.updated}`);
+        }
+        if (result.errors?.length) console.error(result.errors.join(' | '));
+      })
+      .catch((error) => console.error(error.message));
+  };
   run();
   setInterval(run, intervalMs);
 }

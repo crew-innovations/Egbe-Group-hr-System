@@ -232,8 +232,16 @@ export async function rebuildTimesheetLine(workerId, siteId, workDate) {
   const dayCap = inRamadan ? Number(settings.ramadanDayHours || 6) : Number(settings.standardDayHours || 8);
   const normalHours = Math.min(dayCap, totalHours);
   const otHours = Math.max(0, totalHours - dayCap);
+  const holidays = Array.isArray(settings.publicHolidays) ? settings.publicHolidays : [];
+  const restWeekday = settings.restWeekday == null ? 5 : Number(settings.restWeekday); // Friday default (UAE)
+  const dow = new Date(`${workDate}T12:00:00`).getDay();
+  const nightStartHour = Number(settings.nightOtStartHour ?? 21);
+  const inHour = new Date(punchIn.punched_at).getHours();
   let hourType = 'normal';
-  if (inRamadan) hourType = 'ramadan';
+  if (holidays.includes(workDate)) hourType = 'holiday';
+  else if (dow === restWeekday) hourType = 'rest';
+  else if (inRamadan) hourType = 'ramadan';
+  else if (inHour >= nightStartHour || inHour < 5) hourType = 'night';
   else if (otHours > 0) hourType = 'ot';
   const warnings = [];
   if (otHours > Number(settings.otFlagHours || 2)) warnings.push('Overtime over 2 hours');
@@ -263,7 +271,9 @@ export async function rebuildTimesheetLine(workerId, siteId, workDate) {
   const rate = worker ? await findRateForDay(worker, siteId, workDate) : null;
   const contractId = rate?.contract_id || null;
   if (!rate) warnings.push('Missing rate card');
-  const rates = pickRates(rate, hourType === 'ramadan' ? 'normal' : hourType);
+  const rateKey = hourType === 'ramadan' || hourType === 'rest' ? 'normal'
+    : (hourType === 'holiday' ? 'holiday' : hourType === 'night' ? 'night' : hourType === 'ot' ? 'ot' : 'normal');
+  const rates = pickRates(rate, rateKey);
 
   if (existing.rowCount) {
     if (existing.rows[0].status !== 'draft') return existing.rows[0];

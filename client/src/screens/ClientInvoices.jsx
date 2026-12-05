@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
+import { useT, statusLabel } from '../i18n';
 import { api } from '../api';
 import { PdfPreviewModal } from './PdfPreviewModal';
 
 export function ClientInvoices() {
+  const { t } = useT();
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
   const [pdfPreview, setPdfPreview] = useState(null);
@@ -18,13 +20,13 @@ export function ClientInvoices() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Billing</p>
-          <h1>Invoices</h1>
+          <h1>{t('Invoices')}</h1>
           <p className="lede">Preview or download branded tax invoices for your company.</p>
         </div>
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Number</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th><th /></tr></thead>
+          <thead><tr><th>{t('Number')}</th><th>{t('Total')}</th><th>{t('Paid')}</th><th>{t('Balance')}</th><th>{t('Status')}</th><th /></tr></thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
@@ -32,7 +34,7 @@ export function ClientInvoices() {
                 <td>{row.total}</td>
                 <td>{row.paidTotal}</td>
                 <td>{row.balance}</td>
-                <td>{row.status}</td>
+                <td>{statusLabel(t, row.status)}</td>
                 <td className="row-actions">
                   <button
                     className="button button-quiet"
@@ -43,9 +45,9 @@ export function ClientInvoices() {
                       downloadHref: api.invoicePdfUrl(row.id, { download: true }),
                     })}
                   >
-                    Preview
+                    {t('Preview')}
                   </button>
-                  <a className="button button-quiet" href={api.invoicePdfUrl(row.id, { download: true })}>Download</a>
+                  <a className="button button-quiet" href={api.invoicePdfUrl(row.id, { download: true })}>{t('Download')}</a>
                 </td>
               </tr>
             ))}

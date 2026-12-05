@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT, statusLabel } from '../i18n';
 import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 
@@ -38,6 +39,7 @@ function totalsFromLines(lines, vatValue = '0') {
 
 export function Invoices() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [rows, setRows] = useState([]);
   const [clients, setClients] = useState([]);
@@ -180,13 +182,13 @@ export function Invoices() {
     <section className="page">
       <div className="page-head">
         <div>
-          <p className="eyebrow">Finance</p>
-          <h1>Invoices</h1>
+          <p className="eyebrow">{t('Finance')}</p>
+          <h1>{t('invoices.title')}</h1>
           <p className="lede">Prefers job-order worker-days; falls back to locked hours. Company details come from Settings.</p>
         </div>
       </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {billingMode ? <p className="hint">Last prefill mode: <strong>{billingMode === 'job_orders' ? 'Job orders' : 'Hours'}</strong></p> : null}
+      {billingMode ? <p className="hint">{t('Last prefill mode:')}<strong>{billingMode === 'job_orders' ? 'Job orders' : 'Hours'}</strong></p> : null}
       {jobOrderSummaries.length ? (
         <div className="facts">
           {jobOrderSummaries.map((jo) => (
@@ -210,7 +212,7 @@ export function Invoices() {
           <h2>Margin · {margin.period}</h2>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Client</th><th>Site</th><th>Bill</th><th>Pay cost</th><th>Margin</th></tr></thead>
+              <thead><tr><th>{t('Client')}</th><th>{t('Site')}</th><th>{t('Bill')}</th><th>{t('Pay cost')}</th><th>{t('Margin')}</th></tr></thead>
               <tbody>
                 {margin.rows.slice(0, 12).map((row, index) => (
                   <tr key={`${row.clientId}-${row.siteId}-${index}`}>
@@ -228,7 +230,7 @@ export function Invoices() {
       ) : null}
       {canWrite ? (
         <form className="panel form-card" onSubmit={(event) => create(event)}>
-          <h2>Generate invoice</h2>
+          <h2>{t('Generate invoice')}</h2>
           <div className="grid">
             <label>Client
               <select required value={draft.clientId} onChange={(e) => setDraft({ ...draft, clientId: e.target.value })}>
@@ -253,13 +255,13 @@ export function Invoices() {
             </label>
           </div>
           <div className="actions">
-            <button className="button button-quiet" type="button" onClick={prefill}>Prefill unbilled hours</button>
-            <button className="button button-quiet" type="button" onClick={() => setDraft(applyTotals({ ...draft, lines: [...draft.lines, emptyLine()] }))}>Add line</button>
+            <button className="button button-quiet" type="button" onClick={prefill}>{t('Prefill unbilled hours')}</button>
+            <button className="button button-quiet" type="button" onClick={() => setDraft(applyTotals({ ...draft, lines: [...draft.lines, emptyLine()] }))}>{t('Add line')}</button>
           </div>
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Description</th><th>Hours</th><th>Rate</th><th>Amount</th></tr>
+                <tr><th>{t('Description')}</th><th>{t('Hours')}</th><th>{t('Rate')}</th><th>{t('Amount')}</th></tr>
               </thead>
               <tbody>
                 {draft.lines.map((line, index) => (
@@ -274,19 +276,19 @@ export function Invoices() {
             </table>
           </div>
           <div className="facts">
-            <article className="fact"><span>Subtotal</span><strong>{draft.subtotal}</strong></article>
-            <article className="fact"><span>VAT</span><strong>{draft.vat || '0.00'}</strong></article>
-            <article className="fact"><span>Invoice total</span><strong>{draft.total}</strong></article>
+            <article className="fact"><span>{t('Subtotal')}</span><strong>{draft.subtotal}</strong></article>
+            <article className="fact"><span>{t('VAT')}</span><strong>{draft.vat || '0.00'}</strong></article>
+            <article className="fact"><span>{t('Invoice total')}</span><strong>{draft.total}</strong></article>
           </div>
           <div className="actions">
-            <button className="button" type="submit">Save draft</button>
-            <button className="button button-quiet" type="button" onClick={(event) => create(event, { preview: true })}>Save & preview PDF</button>
+            <button className="button" type="submit">{t('Save draft')}</button>
+            <button className="button button-quiet" type="button" onClick={(event) => create(event, { preview: true })}>{t('Save & preview PDF')}</button>
           </div>
         </form>
       ) : null}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Number</th><th>Client</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th><th /></tr></thead>
+          <thead><tr><th>{t('Number')}</th><th>{t('Client')}</th><th>{t('Total')}</th><th>{t('Paid')}</th><th>{t('Balance')}</th><th>{t('Status')}</th><th /></tr></thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
@@ -295,10 +297,10 @@ export function Invoices() {
                 <td>{row.total}</td>
                 <td>{row.paidTotal}</td>
                 <td>{row.balance}</td>
-                <td><span className="pill">{row.status}</span></td>
+                <td><span className="pill">{statusLabel(t, row.status)}</span></td>
                 <td className="row-actions">
                   {row.status === 'final' && Number(row.balance) > 0 ? (
-                    <Link className="button" to={`/hr/invoices/${row.id}`}>Record payment</Link>
+                    <Link className="button" to={`/hr/invoices/${row.id}`}>{t('Record payment')}</Link>
                   ) : null}
                   <button
                     className="button button-quiet"
@@ -309,9 +311,9 @@ export function Invoices() {
                       downloadHref: api.invoicePdfUrl(row.id, { download: true }),
                     })}
                   >
-                    Preview
+                    {t('Preview')}
                   </button>
-                  <a className="button button-quiet" href={api.invoicePdfUrl(row.id, { download: true })}>Download</a>
+                  <a className="button button-quiet" href={api.invoicePdfUrl(row.id, { download: true })}>{t('Download')}</a>
                 </td>
               </tr>
             ))}

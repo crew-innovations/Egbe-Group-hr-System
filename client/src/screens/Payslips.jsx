@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
@@ -25,6 +26,7 @@ function monthLabel(month) {
 
 export function Payslips() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const month = params.get('month') || monthNow();
@@ -97,27 +99,27 @@ export function Payslips() {
 
   return (
     <ListShell
-      eyebrow="People"
-      title="Payslips"
+      eyebrow={t('common.people')}
+      title={t('payslips.title')}
       lede="Issue and download employee payslips by month. Finance still runs WPS and mark-paid for the whole payroll."
-      primary={<Link className="button button-quiet" to="/hr/finance/own">Finance · Own</Link>}
+      primary={<Link className="button button-quiet" to="/hr/finance/own">{t('Finance · Own')}</Link>}
       stats={[
-        { key: 'issued', label: 'Issued', value: payslips.length, tone: 'green', icon: 'P' },
-        { key: 'missing', label: 'No slip yet', value: workersWithoutSlip.length, tone: workersWithoutSlip.length ? 'warn' : 'green', icon: '!' },
+        { key: 'issued', label: t('Issued'), value: payslips.length, tone: 'green', icon: 'P' },
+        { key: 'missing', label: t('No slip yet'), value: workersWithoutSlip.length, tone: workersWithoutSlip.length ? 'warn' : 'green', icon: '!' },
       ]}
       toolbar={(
         <>
           <div className="cal-toolbar att-month-nav">
-            <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, -1))}>Previous</button>
+            <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, -1))}>{t('Previous')}</button>
             <strong>{monthLabel(month)}</strong>
-            <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, 1))}>Next</button>
+            <button className="button button-quiet" type="button" onClick={() => setParam('month', shiftMonth(month, 1))}>{t('Next')}</button>
           </div>
           <label>Month
             <input type="month" value={month} onChange={(e) => setParam('month', e.target.value)} />
           </label>
           <label>Worker
             <select value={workerFilter} onChange={(e) => setParam('worker', e.target.value)}>
-              <option value="">All workers</option>
+              <option value="">{t('All workers')}</option>
               {workers.map((worker) => (
                 <option key={worker.id} value={worker.id}>{worker.name}</option>
               ))}
@@ -134,11 +136,11 @@ export function Payslips() {
           <table>
             <thead>
               <tr>
-                <th>Worker</th>
-                <th>Period</th>
-                <th>Gross</th>
-                <th>Net</th>
-                <th>Status</th>
+                <th>{t('Worker')}</th>
+                <th>{t('Period')}</th>
+                <th>{t('Gross')}</th>
+                <th>{t('Net')}</th>
+                <th>{t('Status')}</th>
                 <th />
               </tr>
             </thead>
@@ -162,10 +164,10 @@ export function Payslips() {
                         downloadHref: api.payslipPdfUrl(row.id, { download: true }),
                       })}
                     >
-                      Preview
+                      {t('Preview')}
                     </button>
-                    <a className="button button-quiet" href={api.payslipPdfUrl(row.id, { download: true })}>PDF</a>
-                    <Link className="button button-quiet" to={`/hr/workers/${row.workerId}`}>Profile</Link>
+                    <a className="button button-quiet" href={api.payslipPdfUrl(row.id, { download: true })}>{t('PDF')}</a>
+                    <Link className="button button-quiet" to={`/hr/workers/${row.workerId}`}>{t('Profile')}</Link>
                   </td>
                 </tr>
               ))}
@@ -182,13 +184,13 @@ export function Payslips() {
       {!loading && workersWithoutSlip.length ? (
         <div className="section-card" style={{ marginTop: '1rem' }}>
           <div className="section-card-head">
-            <h3>Issue missing payslips</h3>
+            <h3>{t('Issue missing payslips')}</h3>
           </div>
           <p className="hint">Generate a PDF payslip for one employee. Use Finance → Own for the full payroll / WPS run.</p>
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Worker</th><th>Trade</th><th /></tr>
+                <tr><th>{t('Worker')}</th><th>{t('Trade')}</th><th /></tr>
               </thead>
               <tbody>
                 {workersWithoutSlip

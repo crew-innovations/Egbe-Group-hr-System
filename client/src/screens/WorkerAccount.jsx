@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { IconButton } from '../icons';
 import { PageSkeleton } from './Skeleton';
 
 export function WorkerAccount() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { t } = useT();
   const [worker, setWorker] = useState(null);
   const [createDraft, setCreateDraft] = useState({ email: '', password: '' });
   const [emailDraft, setEmailDraft] = useState('');
@@ -31,9 +33,9 @@ export function WorkerAccount() {
     return (
       <section className="page">
         <p className="eyebrow"><Link to={`/hr/workers/${worker.id}`}>{worker.name}</Link></p>
-        <h1>Account</h1>
+        <h1>{t('Account')}</h1>
         <p>Only an administrator or HR can manage this login.</p>
-        {worker.loginEmail ? <p>This worker signs in as <strong>{worker.loginEmail}</strong>.</p> : <p>No login yet.</p>}
+        {worker.loginEmail ? <p>{t('This worker signs in as')}<strong>{worker.loginEmail}</strong>.</p> : <p>No login yet.</p>}
       </section>
     );
   }
@@ -97,45 +99,45 @@ export function WorkerAccount() {
   return (
     <section className="page">
       <p className="eyebrow"><Link to={`/hr/workers/${worker.id}`}>{worker.name}</Link></p>
-      <h1>Account</h1>
+      <h1>{t('Account')}</h1>
       <p className="lede">Create, edit, reset, or remove the sign-in for this worker. The profile is not deleted when the login is removed.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
 
       {!worker.loginEmail ? (
         <form className="panel form-card" onSubmit={createLogin}>
-          <h2>Create login</h2>
+          <h2>{t('Create login')}</h2>
           <div className="field-stack">
-            <label>Email<input type="email" required value={createDraft.email} onChange={(event) => setCreateDraft({ ...createDraft, email: event.target.value })} /></label>
-            <label>Password<input type="password" required minLength={8} value={createDraft.password} onChange={(event) => setCreateDraft({ ...createDraft, password: event.target.value })} /></label>
+            <label>{t('Email')}<input type="email" required value={createDraft.email} onChange={(event) => setCreateDraft({ ...createDraft, email: event.target.value })} /></label>
+            <label>{t('Password')}<input type="password" required minLength={8} value={createDraft.password} onChange={(event) => setCreateDraft({ ...createDraft, password: event.target.value })} /></label>
           </div>
           <div className="form-actions">
-            <button className="button" type="submit">Create login</button>
+            <button className="button" type="submit">{t('Create login')}</button>
           </div>
         </form>
       ) : (
         <>
           <form className="panel form-card" onSubmit={saveEmail}>
-            <h2>Email</h2>
-            <p>Current sign-in: <strong>{worker.loginEmail}</strong></p>
+            <h2>{t('Email')}</h2>
+            <p>{t('Current sign-in:')}<strong>{worker.loginEmail}</strong></p>
             <div className="field-stack">
-              <label>New email<input type="email" required value={emailDraft} onChange={(event) => setEmailDraft(event.target.value)} /></label>
+              <label>{t('New email')}<input type="email" required value={emailDraft} onChange={(event) => setEmailDraft(event.target.value)} /></label>
             </div>
             <div className="form-actions">
-              <button className="button" type="submit">Save email</button>
+              <button className="button" type="submit">{t('Save email')}</button>
             </div>
           </form>
           <form className="panel form-card" onSubmit={resetPassword}>
-            <h2>Reset password</h2>
+            <h2>{t('Reset password')}</h2>
             <div className="field-stack">
-              <label>New password<input type="password" required minLength={8} value={passwordDraft} onChange={(event) => setPasswordDraft(event.target.value)} /></label>
+              <label>{t('New password')}<input type="password" required minLength={8} value={passwordDraft} onChange={(event) => setPasswordDraft(event.target.value)} /></label>
             </div>
             <div className="form-actions">
-              <button className="button" type="submit">Set password</button>
+              <button className="button" type="submit">{t('Set password')}</button>
             </div>
           </form>
           <div className="panel form-card">
-            <h2>Delete login</h2>
+            <h2>{t('Delete login')}</h2>
             <p className="lede">Removes sign-in only. Documents and the worker record stay.</p>
             <div className="form-actions">
               <IconButton name="trash" tone="danger" label="Delete login" onClick={removeLogin} />
@@ -155,13 +157,13 @@ export function WorkerAccount() {
           setError(err.message);
         }
       }}>
-        <h2>Clock PIN</h2>
+        <h2>{t('Clock PIN')}</h2>
         <p className="hint">{worker.hasClockPin ? 'A PIN is set.' : 'No PIN yet. Used as a phone clock fallback.'}</p>
         <div className="field-stack">
           <label>New PIN (4–8 digits)<input inputMode="numeric" pattern="\d{4,8}" required value={pinDraft} onChange={(event) => setPinDraft(event.target.value)} /></label>
         </div>
         <div className="form-actions">
-          <button className="button" type="submit">Set PIN</button>
+          <button className="button" type="submit">{t('Set PIN')}</button>
           {worker.hasClockPin ? (
             <button className="button button-quiet" type="button" onClick={async () => {
               setError('');
@@ -172,7 +174,7 @@ export function WorkerAccount() {
               } catch (err) {
                 setError(err.message);
               }
-            }}>Clear PIN</button>
+            }}>{t('Clear PIN')}</button>
           ) : null}
         </div>
       </form>

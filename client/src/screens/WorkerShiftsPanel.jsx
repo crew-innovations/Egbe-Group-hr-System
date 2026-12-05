@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useToast } from '../toast';
 
 export function WorkerShiftsPanel({ workerId }) {
+  const { t } = useT();
   const toast = useToast();
   const [shifts, setShifts] = useState([]);
   const [workers, setWorkers] = useState([]);
@@ -53,9 +55,9 @@ export function WorkerShiftsPanel({ workerId }) {
       {error ? <p className="banner banner-bad">{error}</p> : null}
       <p className="hint">
         Pending {pending.length} · Accepted {accepted.length} · Rejected {rejected.length}.{' '}
-        <Link to="/hr/shifts">Open shifts</Link>
+        <Link to="/hr/shifts">{t('Open shifts')}</Link>
         {' · '}
-        <Link to="/hr/board">Board</Link>
+        <Link to="/hr/board">{t('Board')}</Link>
         {' '}to assign a date range.
       </p>
       {!shifts.length ? <div className="empty-card">No shifts assigned to this worker yet.</div> : null}

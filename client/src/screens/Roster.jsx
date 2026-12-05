@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
 import { useToast } from '../toast';
@@ -45,6 +46,7 @@ function statusTone(status) {
 
 export function Roster() {
   const { user } = useAuth();
+  const { t } = useT();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const creating = params.get('new') === '1';
@@ -262,9 +264,9 @@ export function Roster() {
           : 'this week';
     return [
       { key: 'shifts', label: `Shifts ${periodLabel}`, value: shifts.length, tone: 'green', icon: 'R' },
-      { key: 'assigned', label: 'Assigned', value: assigned, tone: 'gold', icon: '✓' },
-      { key: 'pending', label: 'Awaiting accept', value: pending, tone: pending ? 'warn' : 'green', icon: 'P' },
-      { key: 'open', label: 'Open slots', value: open, tone: 'green', icon: 'O' },
+      { key: 'assigned', label: t('Assigned'), value: assigned, tone: 'gold', icon: '✓' },
+      { key: 'pending', label: t('Awaiting accept'), value: pending, tone: pending ? 'warn' : 'green', icon: 'P' },
+      { key: 'open', label: t('Open slots'), value: open, tone: 'green', icon: 'O' },
     ];
   }, [board]);
 
@@ -363,16 +365,38 @@ export function Roster() {
 
   return (
     <ListShell
-      eyebrow="Operations"
-      title="Board"
+      eyebrow={t('common.operations')}
+      title={t('board.title')}
       lede={selectedSite
-        ? `${selectedSite.clientName} · ${selectedSite.name} — workers on the left, dates across the top.`
-        : 'Workers on the left, dates across the top. Switch day / week / month / year and assign shifts.'}
-      primary={board.siteId ? <button className="button" type="button" onClick={() => setParam('new', '1')}>Add shift</button> : null}
+        ? t('board.ledeWithSite', { client: selectedSite.clientName, site: selectedSite.name })
+        : t('board.lede')}
+      primary={board.siteId ? <button className="button" type="button" onClick={() => setParam('new', '1')}>{t('board.addShift')}</button> : null}
       secondary={(
         <>
-          <Link className="button button-quiet" to="/hr/shifts">Worker shifts</Link>
-          {board.siteId ? <Link className="button button-quiet" to={`/hr/sites/${board.siteId}`}>Site details</Link> : null}
+          <Link className="button button-quiet" to="/hr/shifts">{t('board.workerShifts')}</Link>
+          {board.siteId ? <Link className="button button-quiet" to={`/hr/sites/${board.siteId}`}>{t('board.siteDetails')}</Link> : null}
+          {grain === 'day' && board.siteId ? (
+            <button
+              className="button button-quiet"
+              type="button"
+              onClick={async () => {
+                try {
+                  const data = await api.rosterNoShows({
+                    day: board.periodKey || board.anchor,
+                    site: board.siteId,
+                  });
+                  const list = data.noShows || [];
+                  toast.success(list.length
+                    ? `${list.length} no-show(s): ${list.map((row) => row.workerName).join(', ')}`
+                    : 'No no-shows for this day.');
+                } catch (err) {
+                  toast.error(err.message);
+                }
+              }}
+            >
+              No-shows
+            </button>
+          ) : null}
         </>
       )}
       stats={stats}
@@ -388,16 +412,16 @@ export function Roster() {
                 setParams(next, { replace: true });
               }}
             >
-              {!board.sites.length ? <option value="">No sites yet</option> : null}
+              {!board.sites.length ? <option value="">{t('No sites yet')}</option> : null}
               {board.sites.map((site) => <option key={site.id} value={site.id}>{site.clientName} · {site.name}</option>)}
             </select>
           </label>
           <div className="filter-tabs">
             {[
-              { id: 'day', label: 'Day' },
-              { id: 'week', label: 'Week' },
-              { id: 'month', label: 'Month' },
-              { id: 'year', label: 'Year' },
+              { id: 'day', label: t('Day') },
+              { id: 'week', label: t('Week') },
+              { id: 'month', label: t('Month') },
+              { id: 'year', label: t('Year') },
             ].map((item) => (
               <button
                 key={item.id}
@@ -405,14 +429,14 @@ export function Roster() {
                 className={`filter-tab${grain === item.id ? ' is-on' : ''}`}
                 onClick={() => setGrain(item.id)}
               >
-                {item.label}
+                {t(item.label)}
               </button>
             ))}
           </div>
           <div className="cal-toolbar att-month-nav">
-            <button className="button button-quiet" type="button" onClick={() => shiftPeriod(-1)}>Previous</button>
+            <button className="button button-quiet" type="button" onClick={() => shiftPeriod(-1)}>{t('Previous')}</button>
             <strong>{board.periodKey || board.week}</strong>
-            <button className="button button-quiet" type="button" onClick={() => shiftPeriod(1)}>Next</button>
+            <button className="button button-quiet" type="button" onClick={() => shiftPeriod(1)}>{t('Next')}</button>
           </div>
           {grain === 'day' ? (
             <label>Day
@@ -477,7 +501,7 @@ export function Roster() {
             </label>
           ) : null}
           <label>Find worker
-            <input value={search} placeholder="Worker name" onChange={(e) => setSearch(e.target.value)} />
+            <input value={search} placeholder={t('Worker name')} onChange={(e) => setSearch(e.target.value)} />
           </label>
         </>
       )}
@@ -490,11 +514,11 @@ export function Roster() {
         <>
           <div className="filter-tabs" style={{ marginTop: '0.75rem' }}>
             {[
-              { id: 'all', label: 'All' },
-              { id: 'pending', label: 'Pending' },
-              { id: 'accepted', label: 'Accepted' },
-              { id: 'open', label: 'Open' },
-              { id: 'rejected', label: 'Rejected' },
+              { id: 'all', label: t('All') },
+              { id: 'pending', label: t('Pending') },
+              { id: 'accepted', label: t('Accepted') },
+              { id: 'open', label: t('Open') },
+              { id: 'rejected', label: t('Rejected') },
             ].map((item) => (
               <button
                 key={item.id}
@@ -502,7 +526,7 @@ export function Roster() {
                 className={`filter-tab${statusFilter === item.id ? ' is-on' : ''}`}
                 onClick={() => setStatusFilter(item.id)}
               >
-                {item.label}
+                {t(item.label)}
               </button>
             ))}
           </div>
@@ -510,8 +534,8 @@ export function Roster() {
           {creating ? (
             <form className="section-card" style={{ marginTop: '1rem' }} onSubmit={addShift}>
               <div className="section-card-head">
-                <h3>Add shift</h3>
-                <button className="button button-quiet" type="button" onClick={() => setParam('new', '')}>Cancel</button>
+                <h3>{t('Add shift')}</h3>
+                <button className="button button-quiet" type="button" onClick={() => setParam('new', '')}>{t('Cancel')}</button>
               </div>
               <p className="hint">Assigning a worker keeps the shift pending until they accept.</p>
               <div className="grid">
@@ -525,11 +549,11 @@ export function Roster() {
                 <label>End date
                   <input type="date" required value={draft.endDate || draft.startDate} min={draft.startDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} />
                 </label>
-                <label>Start<input type="time" value={draft.startTime} onChange={(e) => setDraft({ ...draft, startTime: e.target.value })} /></label>
-                <label>End<input type="time" value={draft.endTime} onChange={(e) => setDraft({ ...draft, endTime: e.target.value })} /></label>
+                <label>{t('Start')}<input type="time" value={draft.startTime} onChange={(e) => setDraft({ ...draft, startTime: e.target.value })} /></label>
+                <label>{t('End')}<input type="time" value={draft.endTime} onChange={(e) => setDraft({ ...draft, endTime: e.target.value })} /></label>
                 <label>Worker
                   <select value={draft.workerId} onChange={(e) => setDraft({ ...draft, workerId: e.target.value })}>
-                    <option value="">Open shift</option>
+                    <option value="">{t('Open shift')}</option>
                     {(board.workers || []).map((worker) => (
                       <option key={worker.id} value={worker.id}>{worker.name}</option>
                     ))}
@@ -538,7 +562,7 @@ export function Roster() {
                 <label>Pay (AED / day)
                   <input type="number" min="0" step="0.01" value={draft.payAmount} onChange={(e) => setDraft({ ...draft, payAmount: e.target.value })} />
                 </label>
-                <label>Notes<input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} /></label>
+                <label>{t('Notes')}<input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} /></label>
               </div>
               <div className="form-actions">
                 <button className="button" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save shift(s)'}</button>
@@ -622,7 +646,7 @@ export function Roster() {
                   <table className="roster-neat-table">
                     <thead>
                       <tr>
-                        <th className="roster-neat-worker">Worker</th>
+                        <th className="roster-neat-worker">{t('Worker')}</th>
                         {columns.map((date) => (
                           <th key={date}>
                             <div className="roster-neat-day">
@@ -661,7 +685,7 @@ export function Roster() {
                                           next.set('site', String(board.siteId || ''));
                                           setParams(next, { replace: true });
                                         }}
-                                        title="Open this month"
+                                        title={t('Open this month')}
                                       >
                                         <strong>{cells.length}</strong>
                                         <span className="hint">{cells.length === 1 ? 'shift' : 'shifts'} · open month</span>
@@ -687,7 +711,7 @@ export function Roster() {
                                               <strong>{shift.startTime}–{shift.endTime}</strong>
                                               <span className={`pill ${statusTone(status)}`}>{status}</span>
                                               <div className="roster-neat-pay">
-                                                {pay ? <>AED {pay}</> : <span className="hint">No pay</span>}
+                                                {pay ? <>AED {pay}</> : <span className="hint">{t('No pay')}</span>}
                                               </div>
                                             </>
                                           )}
@@ -733,7 +757,7 @@ export function Roster() {
               <aside className="roster-panel section-card">
                 <div className="section-card-head roster-panel-head">
                   <div>
-                    <p className="eyebrow">Shift</p>
+                    <p className="eyebrow">{t('Shift')}</p>
                     <h3>{editing ? 'Edit shift' : selected.workerName || 'Open slot'}</h3>
                     <p className="hint">{selected.workDate} · {selected.startTime}–{selected.endTime}</p>
                   </div>
@@ -757,19 +781,19 @@ export function Roster() {
                     </div>
                     <div className="roster-detail-facts">
                       <article className="roster-detail-fact">
-                        <span>Worker</span>
+                        <span>{t('Worker')}</span>
                         <strong>{selected.workerName || 'Open slot'}</strong>
                       </article>
                       <article className="roster-detail-fact">
-                        <span>Date</span>
+                        <span>{t('Date')}</span>
                         <strong>{selected.workDate}</strong>
                       </article>
                       <article className="roster-detail-fact">
-                        <span>Time</span>
+                        <span>{t('Time')}</span>
                         <strong>{selected.startTime}–{selected.endTime}</strong>
                       </article>
                       <article className="roster-detail-fact">
-                        <span>Pay / day</span>
+                        <span>{t('Pay / day')}</span>
                         <strong>
                           {(selected.payAmount || selected.paidAmount)
                             ? `AED ${selected.payAmount || selected.paidAmount}`
@@ -779,7 +803,7 @@ export function Roster() {
                     </div>
                     {selected.notes ? (
                       <div className="roster-detail-note">
-                        <span>Notes</span>
+                        <span>{t('Notes')}</span>
                         <p>{selected.notes}</p>
                       </div>
                     ) : null}
@@ -793,7 +817,7 @@ export function Roster() {
                     {selected.rejectReason ? <p className="hint">Reject reason: {selected.rejectReason}</p> : null}
                     <label>Worker
                       <select value={panel.workerId} onChange={(e) => setPanel({ ...panel, workerId: e.target.value })}>
-                        <option value="">Open</option>
+                        <option value="">{t('Open')}</option>
                         {(board.workers || []).map((worker) => (
                           <option key={worker.id} value={worker.id}>{worker.name}</option>
                         ))}
@@ -837,10 +861,10 @@ export function Roster() {
                           }
                         }}
                       >
-                        Save
+                        {t('Save')}
                       </button>
                       <button className="button button-quiet" type="button" onClick={() => setEditing(false)}>
-                        Cancel
+                        {t('Cancel')}
                       </button>
                       <button
                         className="button button-quiet"
@@ -856,7 +880,7 @@ export function Roster() {
                           }
                         }}
                       >
-                        Delete
+                        {t('Delete')}
                       </button>
                     </div>
                   </>
