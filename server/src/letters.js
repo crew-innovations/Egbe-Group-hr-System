@@ -3,7 +3,7 @@ import { money, moneyText } from './settings.js';
 
 export const LETTER_TEMPLATE_VERSION = 'v1';
 
-const PREFIX = { salary: 'SAL', noc: 'NOC', experience: 'EXP' };
+const PREFIX = { salary: 'SAL', noc: 'NOC', experience: 'EXP', other: 'LTR' };
 
 const ONES = [
   '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
@@ -80,11 +80,17 @@ export function buildLetterPrefill(row, company, settings = {}) {
   const gross = basic + housing + transport + food + other;
   const existing = row.fields && typeof row.fields === 'object' ? row.fields : {};
 
+  const jobTitle = identity.trade || identity.designation || 'Staff';
+  const department = contract.division || identity.department || 'Operations';
+  const skills = String(identity.skills || row.skills || '').trim();
+  const defaultDuties = skills
+    || `Perform the assigned duties of ${jobTitle} as directed by the line manager and in accordance with company policies.`;
+
   return {
     employee_full_name: row.worker_name || '',
     employee_id: pay.wpsId || `W-${row.worker_id}`,
-    job_title: identity.trade || '',
-    department: contract.division || identity.department || '',
+    job_title: jobTitle,
+    department,
     joining_date: contract.contractStart || '',
     last_working_date: contract.contractEnd || contract.lastDay || '',
     employment_status: status,
@@ -92,13 +98,15 @@ export function buildLetterPrefill(row, company, settings = {}) {
     document_number: row.document_number || '',
     authorized_person_name: settings.defaultSignatoryName || company.defaultSignatoryName || '',
     authorized_person_designation: settings.defaultSignatoryTitle || company.defaultSignatoryTitle || 'Authorised Human Resources',
-    job_responsibilities: '',
+    job_responsibilities: defaultDuties,
     performance_remark: '',
     noc_purpose: '',
     recipient_organization: '',
-    request_details: '',
+    request_details: row.note || '',
     validity_period: '',
     conditions: '',
+    letter_subject: row.note || 'Employment confirmation',
+    letter_body: '',
     certificate_purpose: row.note || '',
     salary_effective_date: today.slice(0, 7),
     currency: 'AED',
@@ -128,14 +136,18 @@ export function validateLetterFields(type, fields = {}) {
 
   require('employee_full_name', 'Employee full name');
   require('job_title', 'Job title');
-  require('department', 'Department');
   require('joining_date', 'Joining date');
   require('issue_date', 'Issue date');
   require('authorized_person_name', 'Authorized signatory name');
   require('authorized_person_designation', 'Signatory designation');
+  if (!String(fields.department || '').trim()) {
+    fields.department = 'Operations';
+  }
 
   if (type === 'experience') {
-    require('job_responsibilities', 'Job responsibilities');
+    if (!String(fields.job_responsibilities || '').trim()) {
+      fields.job_responsibilities = `Perform the assigned duties of ${fields.job_title || 'the role'} as directed by the line manager.`;
+    }
     const status = employmentStatusOf({
       contractEnd: fields.last_working_date,
     }, fields.issue_date || new Date().toISOString().slice(0, 10));
@@ -149,6 +161,11 @@ export function validateLetterFields(type, fields = {}) {
 
   if (type === 'noc') {
     require('noc_purpose', 'NOC purpose');
+    require('employment_status', 'Employment status');
+  }
+
+  if (type === 'other') {
+    require('letter_subject', 'Letter subject');
     require('employment_status', 'Employment status');
   }
 

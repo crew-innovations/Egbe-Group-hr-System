@@ -2297,7 +2297,7 @@ export function registerMoneyRoutes(app, ctx) {
 
     await query(
       `UPDATE ledger_entries SET settled_amount = $2 WHERE id = $1`,
-      [entryId, moneyText(nextSettled)],
+      [row.id, moneyText(nextSettled)],
     );
 
     const ledger = partyType === 'worker'
@@ -2311,6 +2311,72 @@ export function registerMoneyRoutes(app, ctx) {
       ledger,
     });
   });
+
+  async function syncLinkedSettlements({
+    partyType,
+    partyId,
+    accrualId,
+    settledAmount,
+    period = '',
+    note = '',
+    createdBy = null,
+  }) {
+    const target = Math.max(0, money(settledAmount));
+    const linked = await query(
+      `SELECT id FROM ledger_entries
+       WHERE party_type = $1 AND party_id = $2
+         AND kind = 'ledger_settlement'
+         AND ref_type = 'ledger_entry_pay'
+         AND split_part(ref_id, '-', 1) = $3`,
+      [partyType, partyId, String(accrualId)],
+    );
+    for (const linkedRow of linked.rows) {
+      await query(`DELETE FROM ledger_entries WHERE id = $1`, [linkedRow.id]);
+    }
+    let wrotePayment = false;
+    if (period) {
+      const salaryPays = await query(
+        `SELECT id, amount FROM ledger_entries
+         WHERE party_type = $1 AND party_id = $2 AND kind = 'salary_payment' AND period = $3
+         ORDER BY id ASC`,
+        [partyType, partyId, period],
+      );
+      if (salaryPays.rowCount) {
+        // Keep one salary_payment row aligned to the edited paid total (or remove if cleared).
+        const keepId = salaryPays.rows[0].id;
+        for (const pay of salaryPays.rows.slice(1)) {
+          await query(`DELETE FROM ledger_entries WHERE id = $1`, [pay.id]);
+        }
+        if (target > 0.001) {
+          await query(
+            `UPDATE ledger_entries SET amount = $2, note = CASE WHEN $3 <> '' THEN $3 ELSE note END WHERE id = $1`,
+            [keepId, moneyText(target), note || ''],
+          );
+          wrotePayment = true;
+        } else {
+          await query(`DELETE FROM ledger_entries WHERE id = $1`, [keepId]);
+        }
+      }
+    }
+    if (!wrotePayment && target > 0.001) {
+      await postLedgerEntry({
+        partyType,
+        partyId,
+        kind: 'ledger_settlement',
+        direction: partyType === 'worker' ? 'debit' : 'credit',
+        amount: target,
+        refType: 'ledger_entry_pay',
+        refId: `${accrualId}-edit`,
+        period: period || '',
+        note: note || 'Adjusted payment',
+        createdBy,
+      });
+    }
+    await query(
+      `UPDATE ledger_entries SET settled_amount = $2 WHERE id = $1`,
+      [accrualId, moneyText(target)],
+    );
+  }
 
   function assertLedgerPartyAccess(req, partyType) {
     if (partyType === 'worker' && !req.user.caps.workerEditPay) {
@@ -2360,11 +2426,79 @@ export function registerMoneyRoutes(app, ctx) {
     const period = req.body.period !== undefined ? String(req.body.period || '').trim() : (row.period || '');
     const kind = req.body.kind !== undefined ? String(req.body.kind || '').trim() || row.kind : row.kind;
     let settled = money(row.settled_amount);
-    if (req.body.settledAmount !== undefined && req.body.settledAmount !== '') {
+    const settledChanged = req.body.settledAmount !== undefined && req.body.settledAmount !== '';
+    if (settledChanged) {
       settled = money(req.body.settledAmount);
     }
     settled = Math.min(amount, Math.max(0, settled));
     const entryDate = req.body.date ? String(req.body.date).trim() : null;
+    const amountChanged = req.body.amount !== undefined && Math.abs(amount - money(row.amount)) > 0.001;
+
+    // Editing a settlement / salary payment line: keep the parent accrual in sync.
+    if (
+      (row.kind === 'ledger_settlement' && row.ref_type === 'ledger_entry_pay' && row.ref_id)
+      || row.kind === 'salary_payment'
+    ) {
+      await query(
+        `UPDATE ledger_entries SET
+           kind = $2,
+           direction = $3,
+           amount = $4,
+           settled_amount = $5,
+           note = $6,
+           period = $7,
+           entry_date = COALESCE($8::timestamptz, entry_date)
+         WHERE id = $1`,
+        [
+          row.id,
+          kind,
+          direction,
+          moneyText(amount),
+          moneyText(0),
+          note,
+          period,
+          entryDate || null,
+        ],
+      );
+
+      let parentId = 0;
+      if (row.kind === 'ledger_settlement') {
+        parentId = Number(String(row.ref_id).split('-')[0]) || 0;
+      } else if (period) {
+        const parent = await query(
+          `SELECT id FROM ledger_entries
+           WHERE party_type = $1 AND party_id = $2 AND kind IN ('profile_accrual', 'payslip')
+             AND period = $3 AND direction = 'credit'
+           ORDER BY id DESC LIMIT 1`,
+          [partyType, partyId, period],
+        );
+        if (parent.rowCount) parentId = parent.rows[0].id;
+      }
+
+      if (parentId) {
+        const paid = await query(
+          `SELECT COALESCE(SUM(amount), 0) AS paid
+           FROM ledger_entries
+           WHERE party_type = $1 AND party_id = $2
+             AND (
+               (kind = 'ledger_settlement' AND ref_type = 'ledger_entry_pay' AND split_part(ref_id, '-', 1) = $3)
+               OR (kind = 'salary_payment' AND period = $4 AND $4 <> '')
+             )`,
+          [partyType, partyId, String(parentId), period || row.period || ''],
+        );
+        const parent = await query(`SELECT amount FROM ledger_entries WHERE id = $1`, [parentId]);
+        const parentAmount = parent.rowCount ? money(parent.rows[0].amount) : 0;
+        const nextSettled = Math.min(parentAmount, Math.max(0, money(paid.rows[0].paid)));
+        await query(
+          `UPDATE ledger_entries SET settled_amount = $2 WHERE id = $1`,
+          [parentId, moneyText(nextSettled)],
+        );
+      }
+
+      const ledger = await loadPartyLedger(partyType, partyId, period || row.period || '');
+      return res.json({ ok: true, ledger });
+    }
+
     await query(
       `UPDATE ledger_entries SET
          kind = $2,
@@ -2376,7 +2510,7 @@ export function registerMoneyRoutes(app, ctx) {
          entry_date = COALESCE($8::timestamptz, entry_date)
        WHERE id = $1`,
       [
-        entryId,
+        row.id,
         kind,
         direction,
         moneyText(amount),
@@ -2386,6 +2520,24 @@ export function registerMoneyRoutes(app, ctx) {
         entryDate || null,
       ],
     );
+
+    // Editing paid amount on a salary / payslip accrual: rewrite related payment lines.
+    if (
+      partyType === 'worker'
+      && (row.kind === 'profile_accrual' || row.kind === 'payslip')
+      && (settledChanged || amountChanged)
+    ) {
+      await syncLinkedSettlements({
+        partyType,
+        partyId,
+        accrualId: row.id,
+        settledAmount: settled,
+        period: period || row.period || '',
+        note: note || `Partial payment AED ${moneyText(settled)}`,
+        createdBy: req.user.id,
+      });
+    }
+
     const ledger = await loadPartyLedger(partyType, partyId, period || row.period || '');
     res.json({ ok: true, ledger });
   });

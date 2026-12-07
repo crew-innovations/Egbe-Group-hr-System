@@ -51,7 +51,7 @@ export function MeLetters() {
     <ListShell
       eyebrow={t('Letters')}
       title={t('Ask HR for a letter')}
-      lede="Salary certificate, NOC, or experience letter."
+      lede="Salary certificate, NOC, experience, or other letter."
       primary={<button className="button" type="button" onClick={() => setTab('request')}>{t('New request')}</button>}
       stats={[
         { key: 'all', label: t('All'), value: counts.all, tone: 'green', icon: 'L' },
@@ -76,6 +76,7 @@ export function MeLetters() {
                 <option value="salary">{t('Salary certificate')}</option>
                 <option value="noc">{t('No-objection certificate')}</option>
                 <option value="experience">{t('Experience letter')}</option>
+                <option value="other">{t('Other / general letter')}</option>
               </select>
             </label>
             <label style={{ gridColumn: '1 / -1' }}>Note

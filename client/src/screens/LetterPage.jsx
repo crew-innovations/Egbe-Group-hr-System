@@ -33,6 +33,9 @@ function certificateText(letter) {
   if (letter.type === 'noc') {
     return `EGBE Group records no objection for ${cert.name}${role}.${doc}`;
   }
+  if (letter.type === 'other') {
+    return `General employment letter for ${cert.name}${role}.${doc}`;
+  }
   const dates = cert.contractStart || cert.contractEnd
     ? ` Contract: ${cert.contractStart || '—'} to ${cert.contractEnd || '—'}.`
     : '';
@@ -298,6 +301,29 @@ export function LetterPage({ back }) {
                   rows={2}
                   value={fields.conditions || ''}
                   onChange={(e) => setField('conditions', e.target.value)}
+                />
+              </label>
+            </div>
+          ) : null}
+
+          {letter.type === 'other' ? (
+            <div className="grid" style={{ marginTop: '0.75rem' }}>
+              <label>Letter subject
+                <input
+                  value={fields.letter_subject || ''}
+                  onChange={(e) => setField('letter_subject', e.target.value)}
+                  placeholder={t('e.g. Employment confirmation')}
+                />
+              </label>
+              <label>Recipient organization
+                <input value={fields.recipient_organization || ''} onChange={(e) => setField('recipient_organization', e.target.value)} />
+              </label>
+              <label style={{ gridColumn: '1 / -1' }}>Letter body / details
+                <textarea
+                  rows={4}
+                  value={fields.letter_body || fields.request_details || ''}
+                  onChange={(e) => setField('letter_body', e.target.value)}
+                  placeholder={t('Extra wording for this letter')}
                 />
               </label>
             </div>

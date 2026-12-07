@@ -273,7 +273,10 @@ function LedgerEntryModal({
                   />
                 </label>
               </div>
-              <p className="hint">Saving recalculates the running balance for this account.</p>
+              <p className="hint">
+                Changing <strong>Already paid</strong> updates related payment lines and remaining
+                (e.g. salary 200,000 with paid 50,000 → partial, remaining 150,000).
+              </p>
               <div className="form-actions ledger-modal-actions">
                 <button
                   className="button"

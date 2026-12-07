@@ -9,6 +9,8 @@ import { startCandidatePoll, syncStoredVacancies } from './website.js';
 import { HttpError, registerRoutes } from './routes.js';
 
 const app = express();
+// Live reverse proxies (Hostinger / nginx) terminate TLS — trust X-Forwarded-* for secure cookies.
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '8mb' }));
 app.use(cookieParser());
 

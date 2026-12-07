@@ -44,6 +44,16 @@ function statusTone(status) {
   return '';
 }
 
+function shiftsHref(workerId, board) {
+  const params = new URLSearchParams();
+  if (workerId) params.set('worker', String(workerId));
+  const key = String(board?.periodKey || board?.anchor || board?.week || '');
+  const month = /^\d{4}-\d{2}/.test(key) ? key.slice(0, 7) : '';
+  if (month) params.set('month', month);
+  const qs = params.toString();
+  return qs ? `/hr/shifts?${qs}` : '/hr/shifts';
+}
+
 export function Roster() {
   const { user } = useAuth();
   const { t } = useT();
@@ -373,7 +383,12 @@ export function Roster() {
       primary={board.siteId ? <button className="button" type="button" onClick={() => setParam('new', '1')}>{t('board.addShift')}</button> : null}
       secondary={(
         <>
-          <Link className="button button-quiet" to="/hr/shifts">{t('board.workerShifts')}</Link>
+          <Link
+            className="button button-quiet"
+            to={shiftsHref(selected?.workerId || '', board)}
+          >
+            {t('board.workerShifts')}
+          </Link>
           {board.siteId ? <Link className="button button-quiet" to={`/hr/sites/${board.siteId}`}>{t('board.siteDetails')}</Link> : null}
           {grain === 'day' && board.siteId ? (
             <button
@@ -599,7 +614,13 @@ export function Roster() {
                     return (
                       <div key={row.key} className="stack" style={{ gap: '0.45rem' }}>
                         <div className="roster-neat-worker-cell" style={{ padding: '0 0.15rem' }}>
-                          <strong>{row.name}</strong>
+                          {row.workerId ? (
+                            <Link to={shiftsHref(row.workerId, board)} title={t('Open shifts')}>
+                              <strong>{row.name}</strong>
+                            </Link>
+                          ) : (
+                            <strong>{row.name}</strong>
+                          )}
                           {row.key === 'open' ? <span className="pill pill-warn">open</span> : null}
                         </div>
                         {cells.length ? cells.map((shift) => {
@@ -663,7 +684,13 @@ export function Roster() {
                         <tr key={row.key}>
                           <th className="roster-neat-worker">
                             <div className="roster-neat-worker-cell">
-                              <strong>{row.name}</strong>
+                              {row.workerId ? (
+                                <Link to={shiftsHref(row.workerId, board)} title={t('Open shifts')}>
+                                  <strong>{row.name}</strong>
+                                </Link>
+                              ) : (
+                                <strong>{row.name}</strong>
+                              )}
                               {row.key === 'open' ? <span className="pill pill-warn">open</span> : null}
                             </div>
                           </th>
@@ -782,7 +809,11 @@ export function Roster() {
                     <div className="roster-detail-facts">
                       <article className="roster-detail-fact">
                         <span>{t('Worker')}</span>
-                        <strong>{selected.workerName || 'Open slot'}</strong>
+                        <strong>
+                          {selected.workerId ? (
+                            <Link to={shiftsHref(selected.workerId, board)}>{selected.workerName}</Link>
+                          ) : (selected.workerName || 'Open slot')}
+                        </strong>
                       </article>
                       <article className="roster-detail-fact">
                         <span>{t('Date')}</span>

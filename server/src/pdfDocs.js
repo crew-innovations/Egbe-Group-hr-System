@@ -637,6 +637,7 @@ export async function buildLetterPdf(payload) {
     salary: 'SALARY CERTIFICATE',
     noc: 'NO OBJECTION CERTIFICATE',
     experience: 'EXPERIENCE LETTER',
+    other: 'EMPLOYMENT LETTER',
   };
   const title = titles[type] || 'EMPLOYMENT LETTER';
   const company = resolveCompany(payload.company);
@@ -646,10 +647,34 @@ export async function buildLetterPdf(payload) {
   const docNo = fields.document_number || payload.number || '';
   const name = fields.employee_full_name || worker.name || 'the employee';
   const empId = fields.employee_id || worker.employeeId || '';
-  const job = fields.job_title || worker.trade || '';
-  const dept = fields.department || worker.department || '';
+  const job = fields.job_title || worker.trade || 'Staff';
+  const dept = fields.department || worker.department || 'Operations';
   const joining = fields.joining_date || worker.joiningDate || '';
   const currency = fields.currency || 'AED';
+  const roleLine = job && dept
+    ? ` as ${job} in the ${dept} department`
+    : job
+      ? ` as ${job}`
+      : dept
+        ? ` in the ${dept} department`
+        : '';
+
+  function drawFactsTable(doc, rows, startY, size) {
+    let yPos = startY;
+    doc.rect(50, yPos, 495, 16).fill('#eef6ea');
+    doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.5)
+      .text('Particulars', 56, yPos + 4, { width: 180 })
+      .text('Details', 240, yPos + 4, { width: 295 });
+    yPos += 18;
+    for (const [label, value] of rows) {
+      if (value === '' || value == null) continue;
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(size - 0.5)
+        .text(label, 56, yPos, { width: 180 });
+      doc.font('Helvetica').text(String(value), 240, yPos, { width: 295 });
+      yPos += Math.max(14, doc.heightOfString(String(value), { width: 295 }) + 4);
+    }
+    return yPos + 4;
+  }
 
   async function render(fontSize, gaps) {
     const doc = new PDFDocument({ size: 'A4', margin: 36, bufferPages: true, autoFirstPage: true });
@@ -672,15 +697,25 @@ export async function buildLetterPdf(payload) {
       const end = fields.last_working_date || '';
       const former = Boolean(end);
       const verb = former ? 'was employed' : 'is employed';
-      const period = former ? `from ${joining} to ${end}` : `from ${joining} to present`;
+      const period = former
+        ? `from ${joining || '—'} to ${end}`
+        : `from ${joining || '—'} to present`;
       y = writePara(
         doc,
-        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} ${verb} with ${company.legal} as ${job} in the ${dept} department ${period}.`,
+        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} ${verb} with ${company.legal}${roleLine} ${period}.`,
         y,
         { size: fontSize, gap: gaps.body },
       );
-      y = writePara(doc, 'During this period, the employee\'s principal duties and responsibilities included:', y, { size: fontSize, gap: gaps.tight });
-      y = writePara(doc, fields.job_responsibilities, y, { size: fontSize, gap: gaps.body });
+      y = drawFactsTable(doc, [
+        ['Employee name', name],
+        ['Employee ID', empId || '—'],
+        ['Job title', job || '—'],
+        ['Department', dept || '—'],
+        ['Employment period', period],
+        ['Status', fields.employment_status || (former ? 'Former employee' : 'Currently employed')],
+      ], y, fontSize);
+      y = writePara(doc, 'Principal duties and responsibilities:', y, { bold: true, size: fontSize, gap: gaps.tight });
+      y = writePara(doc, fields.job_responsibilities || `Duties of ${job || 'the role'} as assigned.`, y, { size: fontSize, gap: gaps.body });
       y = writePara(
         doc,
         `During their employment, ${name} carried out the assigned responsibilities in accordance with the requirements of the position.${fields.performance_remark ? ` ${fields.performance_remark}` : ''}`,
@@ -702,7 +737,7 @@ export async function buildLetterPdf(payload) {
     } else if (type === 'noc') {
       y = writePara(
         doc,
-        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} is employed with ${company.legal} as ${job} in the ${dept} department. The employee has been associated with the organization since ${joining}. Their current employment status is ${fields.employment_status || worker.employmentStatus || 'Currently employed'}.`,
+        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} is employed with ${company.legal}${roleLine}. The employee has been associated with the organization since ${joining || '—'}. Their current employment status is ${fields.employment_status || worker.employmentStatus || 'Currently employed'}.`,
         y,
         { size: fontSize, gap: gaps.body },
       );
@@ -712,16 +747,13 @@ export async function buildLetterPdf(payload) {
         y,
         { size: fontSize, gap: gaps.tight },
       );
-      y = writePara(doc, `Purpose: ${fields.noc_purpose}`, y, { bold: true, size: fontSize, gap: gaps.tight });
-      if (fields.recipient_organization) {
-        y = writePara(doc, `Recipient Organization: ${fields.recipient_organization}`, y, { size: fontSize, gap: gaps.tight });
-      }
-      if (fields.request_details) {
-        y = writePara(doc, `Relevant Details: ${fields.request_details}`, y, { size: fontSize, gap: gaps.tight });
-      }
-      if (fields.validity_period) {
-        y = writePara(doc, `Validity: ${fields.validity_period}`, y, { size: fontSize, gap: gaps.tight });
-      }
+      y = drawFactsTable(doc, [
+        ['Purpose', fields.noc_purpose || '—'],
+        ['Recipient organization', fields.recipient_organization || '—'],
+        ['Relevant details', fields.request_details || '—'],
+        ['Validity', fields.validity_period || '—'],
+        ['Employment status', fields.employment_status || worker.employmentStatus || 'Currently employed'],
+      ], y, fontSize);
       if (fields.conditions) {
         y = writePara(doc, fields.conditions, y, { size: fontSize, gap: gaps.body });
       } else {
@@ -739,10 +771,37 @@ export async function buildLetterPdf(payload) {
         y,
         { size: fontSize, gap: gaps.sign },
       );
+    } else if (type === 'other') {
+      y = writePara(
+        doc,
+        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} is associated with ${company.legal}${roleLine}. The employee joined the organization on ${joining || '—'} and is currently recorded as ${fields.employment_status || 'Currently employed'}.`,
+        y,
+        { size: fontSize, gap: gaps.body },
+      );
+      y = drawFactsTable(doc, [
+        ['Subject', fields.letter_subject || 'Employment confirmation'],
+        ['Employee name', name],
+        ['Employee ID', empId || '—'],
+        ['Job title', job || '—'],
+        ['Department', dept || '—'],
+        ['Joining date', joining || '—'],
+        ['Employment status', fields.employment_status || 'Currently employed'],
+        ['Recipient', fields.recipient_organization || '—'],
+      ], y, fontSize);
+      if (fields.letter_body || fields.request_details) {
+        y = writePara(doc, fields.letter_body || fields.request_details, y, { size: fontSize, gap: gaps.body });
+      }
+      y = writePara(
+        doc,
+        'This letter is issued upon the employee\'s request for official purposes. The information stated above is based on the company\'s employment records as of the issue date.',
+        y,
+        { size: fontSize, gap: gaps.body },
+      );
+      y = writePara(doc, 'For verification, please contact the company using its official contact details.', y, { size: fontSize, gap: gaps.sign });
     } else {
       y = writePara(
         doc,
-        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} is currently employed with ${company.legal} as ${job} in the ${dept} department. The employee joined the organization on ${joining} and is currently recorded as ${fields.employment_status || 'Currently employed'}.`,
+        `This is to certify that ${name}${empId ? ` (Employee ID: ${empId})` : ''} is currently employed with ${company.legal}${roleLine}. The employee joined the organization on ${joining || '—'} and is currently recorded as ${fields.employment_status || 'Currently employed'}.`,
         y,
         { size: fontSize, gap: gaps.body },
       );

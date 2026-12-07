@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useT } from '../i18n';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
+import { AuthImage } from '../components/AuthImage';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { descriptorFromImage } from '../face';
 import { IconButton } from '../icons';
@@ -302,7 +303,9 @@ export function WorkerProfile({ creating = false }) {
       {message ? <p className="banner">{message}</p> : null}
       {section === 'identity' && worker.can.identity ? (
         <SectionCard title={t('Face photo for clock')} lede={worker.hasFacePhoto ? 'A face photo is on file.' : 'No face photo yet.'}>
-          {worker.hasFacePhoto ? <img className="thumb" src={`/api/workers/${worker.id}/face-photo`} alt="" /> : null}
+          {worker.hasFacePhoto
+            ? <AuthImage className="thumb" src={`/api/workers/${worker.id}/face-photo`} alt="" onErrorHide />
+            : null}
           <label>Upload face photo
             <input type="file" accept="image/*" onChange={async (event) => {
               const file = event.target.files?.[0];

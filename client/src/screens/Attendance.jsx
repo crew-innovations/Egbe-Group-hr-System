@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
+import { AuthImage } from '../components/AuthImage';
 import { ListShell } from '../components/ListShell';
 import { PageSkeleton } from './Skeleton';
 
@@ -398,7 +399,7 @@ export function Attendance() {
                   <tr key={row.id}>
                     <td>
                       {row.hasPhoto
-                        ? <img className="thumb" src={`/api/punches/${row.id}/photo`} alt="" />
+                        ? <AuthImage className="thumb" src={`/api/punches/${row.id}/photo`} alt="" />
                         : '—'}
                     </td>
                     <td><Link to={`/hr/workers/${row.workerId}`}>{row.workerName}</Link></td>

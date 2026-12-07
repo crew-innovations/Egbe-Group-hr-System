@@ -61,7 +61,11 @@ export function Shifts() {
       .then((data) => {
         const list = data.workers || [];
         setWorkers(list);
-        if (!workerId && list[0]) setParam('worker', String(list[0].id));
+        // Keep an explicit worker selection. Do not auto-pick worker[0] —
+        // that hid the correct worker's shifts after opening from the board.
+        if (workerId && !list.some((row) => String(row.id) === String(workerId))) {
+          setParam('worker', '');
+        }
       })
       .catch((err) => setError(err.message));
   }, [user.caps.roster]);
@@ -132,7 +136,7 @@ export function Shifts() {
         <>
           <label>Worker
             <select value={workerId} onChange={(e) => setParam('worker', e.target.value)}>
-              {!workers.length ? <option value="">{t('No workers')}</option> : null}
+              <option value="">{workers.length ? t('Choose a worker') : t('No workers')}</option>
               {workers.map((worker) => (
                 <option key={worker.id} value={worker.id}>{worker.name}</option>
               ))}

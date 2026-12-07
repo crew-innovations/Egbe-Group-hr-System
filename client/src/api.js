@@ -91,6 +91,26 @@ async function request(path, { method = 'GET', body, portal, cache = false } = {
   return data;
 }
 
+/** Fetch a protected binary/image URL with Bearer auth; returns an object URL. */
+export async function fetchAuthedBlobUrl(pathOrUrl, portal) {
+  let apiPath = String(pathOrUrl || '');
+  if (apiPath.startsWith('/api/')) apiPath = apiPath.slice(4);
+  else if (apiPath.startsWith('api/')) apiPath = `/${apiPath.slice(4)}`;
+  if (!apiPath.startsWith('/')) apiPath = `/${apiPath}`;
+  const headers = authHeaders(portal);
+  const response = await fetch(`${base}${apiPath}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers,
+  });
+  if (!response.ok) {
+    if (response.status === 401) clearTabToken(headers['X-EGBE-Portal']);
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.message || 'Could not load file.');
+  }
+  return URL.createObjectURL(await response.blob());
+}
+
 export const api = {
   register: async (body) => {
     const session = await request('/auth/register', { method: 'POST', body, portal: 'hr' });

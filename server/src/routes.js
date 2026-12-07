@@ -305,7 +305,14 @@ function tokenFromRequest(req, portalHint = '') {
 
 function setSessionCookie(res, portal, token) {
   const name = sessionCookieName(portal);
-  res.cookie(name, token, { httpOnly: true, sameSite: 'lax', path: '/' });
+  const secure = String(process.env.COOKIE_SECURE || '').trim() === '1'
+    || String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+  res.cookie(name, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    secure,
+  });
   // Drop legacy shared cookie so one portal login cannot overwrite another.
   res.clearCookie('egbe_session', { path: '/' });
 }
@@ -909,6 +916,7 @@ const letterTypes = {
   salary: 'Salary certificate',
   noc: 'No-objection certificate',
   experience: 'Experience letter',
+  other: 'Other / general letter',
 };
 
 function requireWorker(user) {
@@ -5011,6 +5019,10 @@ export function registerRoutes(app) {
     if (!own && !req.user.caps.attendance) throw new HttpError(403, 'You cannot open this photo.');
     const file = path.resolve(uploadDir, path.basename(found.rows[0].photo_path));
     if (!fs.existsSync(file)) throw new HttpError(404, 'No photo.');
+    const ext = path.extname(file).toLowerCase();
+    const type = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.type(type);
     res.sendFile(file);
   });
 

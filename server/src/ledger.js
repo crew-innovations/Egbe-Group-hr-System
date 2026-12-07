@@ -182,17 +182,28 @@ export async function readPartyLedger(partyType, partyId) {
     [partyType, partyId],
   );
 
-  const paidPeriods = new Set(
-    result.rows
-      .filter((row) => row.kind === 'salary_payment' && row.period)
-      .map((row) => String(row.period)),
-  );
-  // Shift payment amounts by roster shift id (supports partial — use paid amount, not "any payment = full").
+  // Shift / salary payment amounts (supports partial — use paid amount, never "any payment = full").
   const shiftPaidByRef = new Map();
+  const salaryPaidByPeriod = new Map();
+  const settlementPaidByAccrual = new Map();
   for (const row of result.rows) {
-    if (row.kind !== 'shift_payment' || !row.ref_id) continue;
-    const key = String(row.ref_id);
-    shiftPaidByRef.set(key, Math.max(shiftPaidByRef.get(key) || 0, money(row.amount)));
+    if (row.kind === 'shift_payment' && row.ref_id) {
+      const key = String(row.ref_id);
+      shiftPaidByRef.set(key, (shiftPaidByRef.get(key) || 0) + money(row.amount));
+    }
+    if (row.kind === 'salary_payment' && row.period) {
+      const key = String(row.period);
+      salaryPaidByPeriod.set(key, (salaryPaidByPeriod.get(key) || 0) + money(row.amount));
+    }
+    if (row.kind === 'ledger_settlement' && row.ref_type === 'ledger_entry_pay' && row.ref_id) {
+      const parentId = String(row.ref_id).split('-')[0];
+      if (parentId) {
+        settlementPaidByAccrual.set(
+          parentId,
+          (settlementPaidByAccrual.get(parentId) || 0) + money(row.amount),
+        );
+      }
+    }
   }
 
   // Recompute running balance chronologically for display accuracy
@@ -209,9 +220,10 @@ export async function readPartyLedger(partyType, partyId) {
     if (row.kind === 'shift_pay' && row.ref_id) {
       const paidOnShift = shiftPaidByRef.get(String(row.ref_id)) || 0;
       settled = Math.max(settled, Math.min(amt, paidOnShift));
-    } else if (period && paidPeriods.has(String(period)) && row.kind === 'profile_accrual') {
-      // Full salary payment for the period settles the whole accrual.
-      settled = Math.max(settled, amt);
+    } else if (row.kind === 'profile_accrual' || row.kind === 'payslip') {
+      const fromSettlements = settlementPaidByAccrual.get(String(row.id)) || 0;
+      const fromSalary = period ? (salaryPaidByPeriod.get(String(period)) || 0) : 0;
+      settled = Math.max(settled, Math.min(amt, fromSettlements), Math.min(amt, fromSalary));
     }
     settled = Math.min(amt, Math.max(0, settled));
     const remaining = Math.max(0, amt - settled);

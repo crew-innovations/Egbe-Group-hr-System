@@ -106,7 +106,7 @@ export function Letters() {
     <section className="page">
       <p className="eyebrow">{t('Workers')}</p>
       <h1>{t('letters.title')}</h1>
-      <p className="lede">Workers ask for a salary certificate, NOC, or experience letter. Upload the finished document, then mark it ready — the file is saved on the worker profile too.</p>
+      <p className="lede">Workers ask for a salary certificate, NOC, experience, or other letter. Generate or upload the finished document, then mark it ready — the file is saved on the worker profile too.</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
       <ListTabs

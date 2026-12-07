@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../i18n';
 import { api } from '../api';
+import { AuthImage } from '../components/AuthImage';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { descriptorFromImage } from '../face';
@@ -120,7 +121,7 @@ export function MeProfile() {
 
       {tab === 'face' ? (
         <SectionCard title={t('Face photo for clock')} lede="Used only for attendance matching on the clock page.">
-          <img className="thumb" src="/api/me/face-photo" alt="" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+          <AuthImage className="thumb" src="/api/me/face-photo" alt="" onErrorHide />
           <label>Upload face photo
             <input type="file" accept="image/*" onChange={async (event) => {
               const file = event.target.files?.[0];
