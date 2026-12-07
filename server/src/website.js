@@ -47,6 +47,9 @@ function cleanMessage(data, { context = 'vacancy' } = {}) {
   const raw = data?.message || 'The website did not accept this request.';
   const text = String(raw).replace(/<[^>]+>/g, '');
   if (/no route was found/i.test(text) || data?.code === 'rest_no_route') {
+    if (context === 'requests') {
+      return 'Client-request bridge missing. Update/activate the “EGBE HR Candidate Bridge” plugin (folder egbe-candidate-rest) so GET /wp-json/egbe/v1/requests is registered, then Settings → Permalinks → Save. Match WEBSITE_SYNC_KEY to the plugin sync key.';
+    }
     return 'Candidate bridge missing. Install/activate the “EGBE HR Candidate Bridge” plugin (folder egbe-candidate-rest), then Settings → Permalinks → Save. Sync uses /wp-json/egbe/v1/candidates (not the wp-admin list URL). Match WEBSITE_SYNC_KEY to the plugin sync key.';
   }
   if (
@@ -60,6 +63,11 @@ function cleanMessage(data, { context = 'vacancy' } = {}) {
     return `${text} — Hostinger often blocks Application Password auth. Deploy the updated EGBE theme (rest-bridge), set the same key in WP EGBE → Settings → HR sync key and HR WEBSITE_SYNC_KEY, then re-save the vacancy.`;
   }
   return text;
+}
+
+function fieldsValue(fields, keys) {
+  if (!fields || typeof fields !== 'object') return '';
+  return profileValue(fields, keys);
 }
 
 function mapCandidateStatus(value) {
@@ -333,7 +341,7 @@ export async function pullWebsiteCandidates() {
         page = 1;
         continue;
       }
-      errors.push(cleanMessage(data));
+      errors.push(cleanMessage(data, { context: 'candidates' }));
       break;
     }
     if (!Array.isArray(data) || !data.length) break;
@@ -401,7 +409,11 @@ function metaOf(post, keys) {
 async function upsertWebsiteClientRequest(post) {
   const wpId = Number(post.id);
   if (!wpId) return { action: 'skipped' };
-  const reference = metaOf(post, ['_egbe_reference', 'egbe_reference', 'reference'])
+  const meta = post?.meta || post?.acf || {};
+  const fields = (meta._egbe_fields && typeof meta._egbe_fields === 'object')
+    ? meta._egbe_fields
+    : {};
+  const reference = metaOf(post, ['_egbe_ref', '_egbe_reference', 'egbe_reference', 'reference'])
     || `EG-${wpId}`;
   const company = metaOf(post, ['_egbe_company', 'company', 'organisation']) || String(post.title?.rendered || post.title || '').replace(/<[^>]+>/g, '').trim();
   const contactName = metaOf(post, ['_egbe_contact', '_egbe_name', 'contact_name', 'name']);
@@ -410,10 +422,17 @@ async function upsertWebsiteClientRequest(post) {
   const division = metaOf(post, ['_egbe_division', 'division']);
   const source = metaOf(post, ['_egbe_source', 'source']) || 'website';
   const status = mapRequestStatus(metaOf(post, ['_egbe_status', 'status']));
-  const headcount = Number(metaOf(post, ['_egbe_headcount', 'headcount']) || 0) || 0;
-  const category = metaOf(post, ['_egbe_category', 'category', 'trade']);
-  const location = metaOf(post, ['_egbe_location', 'location']);
-  const duration = metaOf(post, ['_egbe_duration', 'duration']);
+  const headcount = Number(
+    metaOf(post, ['_egbe_headcount', 'headcount'])
+    || fieldsValue(fields, ['Headcount', 'Number of workers', 'Workers needed', 'Quantity', 'headcount'])
+    || 0,
+  ) || 0;
+  const category = metaOf(post, ['_egbe_category', 'category', 'trade'])
+    || fieldsValue(fields, ['Category', 'Trade', 'Job category', 'Service', 'Services selected']);
+  const location = metaOf(post, ['_egbe_location', 'location'])
+    || fieldsValue(fields, ['Location', 'Site', 'Work location']);
+  const duration = metaOf(post, ['_egbe_duration', 'duration'])
+    || fieldsValue(fields, ['Duration', 'Contract duration', 'Preferred date', 'Time slot']);
   const message = String(post.content?.rendered || post.content || metaOf(post, ['_egbe_message', 'message']) || '')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
@@ -458,24 +477,17 @@ export async function pullWebsiteClientRequests() {
   let imported = 0;
   let updated = 0;
   let page = 1;
+  // egbe_request CPT is not show_in_rest — only the bridge /requests route works.
   const endpoints = [
     (p) => `${site()}/wp-json/egbe/v1/requests?per_page=50&page=${p}`,
-    (p) => `${site()}/wp-json/wp/v2/egbe_request?per_page=50&page=${p}&status=any&context=edit`,
   ];
   let useIndex = 0;
   while (page <= 20) {
-    const headers = useIndex === 0
-      ? (syncKey() ? { 'X-EGBE-Sync-Key': syncKey() } : candidateListHeaders())
-      : candidateListHeaders();
+    const headers = syncKey() ? { 'X-EGBE-Sync-Key': syncKey() } : candidateListHeaders();
     const response = await fetch(endpoints[useIndex](page), { headers });
     const data = await response.json().catch(() => ([]));
     if (!response.ok) {
-      if (useIndex === 0 && (data?.code === 'rest_no_route' || /no route was found/i.test(String(data?.message || '')))) {
-        useIndex = 1;
-        page = 1;
-        continue;
-      }
-      errors.push(cleanMessage(data));
+      errors.push(cleanMessage(data, { context: 'requests' }));
       break;
     }
     if (!Array.isArray(data) || !data.length) break;
