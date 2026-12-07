@@ -210,7 +210,9 @@ export function Roster() {
     if (!board) return [];
     const activeGrain = board.grain || grain;
     const map = new Map();
-    const emptyCols = Object.fromEntries(columns.map((col) => [col, []]));
+    // Fresh arrays per row — a shared emptyCols object would leak one worker's
+    // shifts into every other worker cell (shallow copy of array refs).
+    const emptyCols = () => Object.fromEntries(columns.map((col) => [col, []]));
 
     for (const worker of board.workers || []) {
       if (q && !worker.name.toLowerCase().includes(q)) continue;
@@ -218,7 +220,7 @@ export function Roster() {
         key: String(worker.id),
         workerId: worker.id,
         name: worker.name,
-        shiftsByDate: { ...emptyCols },
+        shiftsByDate: emptyCols(),
       });
     }
 
@@ -226,7 +228,7 @@ export function Roster() {
       key: 'open',
       workerId: null,
       name: 'Open slots',
-      shiftsByDate: { ...emptyCols },
+      shiftsByDate: emptyCols(),
     });
 
     for (const shift of board.shifts || []) {
@@ -239,7 +241,7 @@ export function Roster() {
           key,
           workerId: shift.workerId || null,
           name: shift.workerName || 'Unknown worker',
-          shiftsByDate: { ...emptyCols },
+          shiftsByDate: emptyCols(),
         });
       }
       const row = map.get(key);
