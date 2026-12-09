@@ -7,7 +7,9 @@ import { SectionCard } from '../components/DetailShell';
 import { useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
-const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+function getWeekdays(t) {
+  return [t('Mon'), t('Tue'), t('Wed'), t('Thu'), t('Fri'), t('Sat'), t('Sun')];
+}
 
 function shiftMonth(month, delta) {
   const [year, mon] = month.split('-').map(Number);
@@ -75,7 +77,7 @@ export function MeAttendance() {
     setBusy(true);
     try {
       await api.requestLeave(draft);
-      toast.success('Leave sent to HR.');
+      toast.success(t('Leave sent to HR.'));
       setDraft({ kind: 'paid', startDate: '', endDate: '', note: '' });
       window.dispatchEvent(new Event('egbe-queues'));
       loadLeave();
@@ -95,7 +97,7 @@ export function MeAttendance() {
     <ListShell
       eyebrow={t('Operations')}
       title={t('Attendance')}
-      lede="Present, absent, and approved leave — same calendar marks HR uses. Shifts live on My shifts."
+      lede={t('Present, absent, and approved leave — same calendar marks HR uses. Shifts live on My shifts.')}
       stats={[
         { key: 'p', label: t('Present days'), value: present, tone: 'green', icon: 'P' },
         { key: 'a', label: t('Absent days'), value: absent, tone: 'bad', icon: 'A' },
@@ -120,12 +122,12 @@ export function MeAttendance() {
 
       <SectionCard title={t('Calendar')}>
         <div className="cal-legend">
-          <span className="cal-legend-item cal-legend-p"><i /> Present</span>
-          <span className="cal-legend-item cal-legend-a"><i /> Absent</span>
-          <span className="cal-legend-item cal-legend-l"><i /> Leave</span>
+          <span className="cal-legend-item cal-legend-p"><i /> {t('Present')}</span>
+          <span className="cal-legend-item cal-legend-a"><i /> {t('Absent')}</span>
+          <span className="cal-legend-item cal-legend-l"><i /> {t('Leave')}</span>
         </div>
         <div className="cal-grid">
-          {weekdays.map((day) => <div key={day} className="cal-head">{day}</div>)}
+          {getWeekdays(t).map((day) => <div key={day} className="cal-head">{day}</div>)}
           {cells.map((day, index) => (
             <div
               key={day?.date || `pad-${index}`}
@@ -141,17 +143,17 @@ export function MeAttendance() {
           ))}
         </div>
         <p className="hint" style={{ marginTop: '0.75rem' }}>
-          P = present · A = absent after a rostered day with no attendance · L = approved leave · future days stay blank
+          {t('P = present · A = absent after a rostered day with no attendance · L = approved leave · future days stay blank')}
         </p>
         <p className="hint">
           Manage assigned shifts on <Link to="/me/shifts">{t('My shifts')}</Link>.
         </p>
       </SectionCard>
 
-      <SectionCard title={t('Request leave')} lede="Leave requests go to HR. Once approved, those days show yellow on the calendar.">
+      <SectionCard title={t('Request leave')} lede={t('Leave requests go to HR. Once approved, those days show yellow on the calendar.')}>
         <form onSubmit={requestLeave}>
           <div className="grid">
-            <label>Type
+            <label>{t('Type')}
               <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
                 <option value="paid">{t('Paid')}</option>
                 <option value="unpaid">{t('Unpaid')}</option>
@@ -162,7 +164,7 @@ export function MeAttendance() {
             <label>{t('Note')}<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
           </div>
           <div className="form-actions">
-            <button className="button" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send to HR'}</button>
+            <button className="button" type="submit" disabled={busy}>{busy ? t('Sending…') : t('Send to HR')}</button>
             <Link className="button button-quiet" to="/me/pay">{t('Pay balances')}</Link>
           </div>
         </form>
@@ -185,7 +187,7 @@ export function MeAttendance() {
               </tbody>
             </table>
           </div>
-        ) : <div className="empty-card">No leave recorded yet.</div>}
+        ) : <div className="empty-card">{t('No leave recorded yet.')}</div>}
       </SectionCard>
     </ListShell>
   );

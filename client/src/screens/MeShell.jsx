@@ -87,7 +87,7 @@ export function MeShell() {
             return (
               <NavLink key={item.to} to={item.to} end={item.end} title={label} className="side-link">
                 <Icon name={item.icon} />
-                <span className="nav-label">{label}</span>
+                {collapsed ? null : <span className="nav-label">{label}</span>}
                 {count > 0 ? <span className="nav-badge">{count}</span> : null}
               </NavLink>
             );

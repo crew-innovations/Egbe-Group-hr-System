@@ -62,7 +62,7 @@ export function MePay() {
     <ListShell
       eyebrow={t('Pay')}
       title={t('Pay & ledger')}
-      lede="Same ledger view HR uses for you: earnings credit (+), payments and advances debit (−). Request advances, expenses, and allowances under Requests."
+      lede={t('Same ledger view HR uses for you: earnings credit (+), payments and advances debit (−). Request advances, expenses, and allowances under Requests.')}
       stats={[
         { key: 'balance', label: t('Ledger balance'), value: ledger?.summary?.balance || '—', tone: 'green', icon: 'B' },
         {
@@ -108,16 +108,16 @@ export function MePay() {
         <div className="finance-layout me-finance-layout">
           <SectionCard
             title={t('Pay profile')}
-            lede="Basic accrues on your ledger. Allowance caps are claimable — they appear on the ledger only after you claim and HR approves."
+            lede={t('Basic accrues on your ledger. Allowance caps are claimable — they appear on the ledger only after you claim and HR approves.')}
           >
             <div className="pay-profile-summary">
               <div className="pay-profile-summary-row">
                 <span>{t('Pay basis')}</span>
-                <strong>{data.pay?.payBasis || 'monthly'}</strong>
+                <strong>{data.pay?.payBasis || t('monthly')}</strong>
               </div>
               <div className="pay-profile-summary-row">
                 <span>{t('Basic')}</span>
-                <strong>{Number(data.pay?.basic || 0) > 0 ? `AED ${data.pay.basic}` : 'Not set'}</strong>
+                <strong>{Number(data.pay?.basic || 0) > 0 ? `${t('AED')} ${data.pay.basic}` : t('Not set')}</strong>
               </div>
               <div className="pay-profile-summary-block">
                 <span className="pay-profile-summary-label">{t('Claimable allowances')}</span>
@@ -125,16 +125,16 @@ export function MePay() {
                   {(allowanceMeta.enabled || []).length ? allowanceMeta.enabled.map((item) => (
                     <li key={item.kind}>
                       <span>{t(item.label)}</span>
-                      <strong>{item.cap && Number(item.cap) > 0 ? `Cap AED ${item.cap}` : 'No cap'}</strong>
+                      <strong>{item.cap && Number(item.cap) > 0 ? `${t('Cap')} ${t('AED')} ${item.cap}` : t('No cap')}</strong>
                     </li>
                   )) : (
-                    <li className="hint">None enabled by HR yet.</li>
+                    <li className="hint">{t('None enabled by HR yet.')}</li>
                   )}
                 </ul>
               </div>
             </div>
             <p className="hint" style={{ marginTop: '0.75rem' }}>
-              Claim under Requests · Leave on <Link to="/me/attendance">{t('Attendance')}</Link>.
+              {t('Claim under Requests · Leave on')} <Link to="/me/attendance">{t('Attendance')}</Link>.
             </p>
           </SectionCard>
 
@@ -142,7 +142,7 @@ export function MePay() {
             {ledger ? (
               <SectionCard
                 title={t('Your ledger')}
-                lede="Credits (+ ) are amounts owed to you. Debits (−) are payments or advances. Advances open is cash still to recover."
+                lede={t('Credits (+ ) are amounts owed to you. Debits (−) are payments or advances. Advances open is cash still to recover.')}
               >
                 <LedgerSummary
                   summary={ledger.summary}
@@ -150,18 +150,18 @@ export function MePay() {
                     key: 'adv',
                     label: t('Advances open'),
                     value: ledger.summary.pending || '0.00',
-                    hint: 'Outstanding advances/loans still to recover',
+                    hint: t('Outstanding advances/loans still to recover'),
                   }]}
                 />
                 <LedgerTable
                   entries={ledger.entries}
                   summary={ledger.summary}
-                  empty="No ledger lines yet."
+                  empty={t('No ledger lines yet.')}
                 />
               </SectionCard>
             ) : (
               <SectionCard title={t('Your ledger')}>
-                <div className="empty-card">Ledger is not available yet.</div>
+                <div className="empty-card">{t('Ledger is not available yet.')}</div>
               </SectionCard>
             )}
           </div>
@@ -169,17 +169,17 @@ export function MePay() {
       ) : null}
 
       {tab === 'payslip' ? (
-        <SectionCard title={slip ? `Pay receipt · ${slip.period}` : 'Payslip'} actions={slip ? (
+        <SectionCard title={slip ? `${t('Pay receipt')} · ${slip.period}` : t('Payslip')} actions={slip ? (
           <>
             <button className="button button-quiet" type="button" onClick={() => setPdfPreview({
-              title: `Payslip · ${slip.period}`,
+              title: `${t('Payslip')} · ${slip.period}`,
               src: api.payslipPdfUrl(slip.id),
               downloadHref: api.payslipPdfUrl(slip.id, { download: true }),
             })}>{t('Preview PDF')}</button>
             <a className="button" href={api.payslipPdfUrl(slip.id, { download: true })}>{t('Download')}</a>
           </>
         ) : null}>
-          {!slip ? <div className="empty-card">Receipt not issued yet for this month.</div> : (
+          {!slip ? <div className="empty-card">{t('Receipt not issued yet for this month.')}</div> : (
             <div className="table-wrap">
               <table>
                 <thead><tr><th>{t('Line')}</th><th>{t('Amount')}</th></tr></thead>
@@ -205,7 +205,7 @@ export function MePay() {
                         <td>{row.net} {row.currency}</td>
                         <td className="row-actions">
                           <button className="button button-quiet" type="button" onClick={() => setPdfPreview({
-                            title: `Payslip · ${row.period}`,
+                            title: `${t('Payslip')} · ${row.period}`,
                             src: api.payslipPdfUrl(row.id),
                             downloadHref: api.payslipPdfUrl(row.id, { download: true }),
                           })}>{t('Preview')}</button>
@@ -223,12 +223,12 @@ export function MePay() {
 
       {tab === 'requests' ? (
         <>
-          <SectionCard title={t('Request advance / loan')} lede="Advances are capped at 50% of your wage / approved earnings.">
+          <SectionCard title={t('Request advance / loan')} lede={t('Advances are capped at 50% of your wage / approved earnings.')}>
             <form onSubmit={async (event) => {
               event.preventDefault();
               try {
                 await api.requestAdvance(advance);
-                toast.success(`${advance.kind === 'loan' ? 'Loan' : 'Advance'} requested.`);
+                toast.success(`${advance.kind === 'loan' ? t('Loan') : t('Advance')} ${t('requested.')}`);
                 setAdvance({ kind: 'advance', amount: '', note: '' });
                 load();
                 window.dispatchEvent(new Event('egbe-queues'));
@@ -259,12 +259,12 @@ export function MePay() {
             ) : null}
           </SectionCard>
 
-          <SectionCard title={t('Claim expense')} lede="Optional receipt helps HR pay faster.">
+          <SectionCard title={t('Claim expense')} lede={t('Optional receipt helps HR pay faster.')}>
             <form onSubmit={async (event) => {
               event.preventDefault();
               try {
                 await api.requestExpense(expense);
-                toast.success('Expense claimed.');
+                toast.success(t('Expense claimed.'));
                 setExpense({ amount: '', note: '', fileName: '', fileData: '' });
                 load();
                 window.dispatchEvent(new Event('egbe-queues'));
@@ -276,7 +276,7 @@ export function MePay() {
               <div className="grid">
                 <label>{t('Amount')}<input required value={expense.amount} onChange={(e) => setExpense({ ...expense, amount: e.target.value })} /></label>
                 <label>{t('Note')}<input value={expense.note} onChange={(e) => setExpense({ ...expense, note: e.target.value })} /></label>
-                <label>Receipt / proof
+                <label>{t('Receipt / proof')}
                   <input
                     type="file"
                     accept="image/*,.pdf"
@@ -295,7 +295,7 @@ export function MePay() {
                     }}
                   />
                 </label>
-                {expense.fileName ? <p className="hint">Attached: {expense.fileName}</p> : null}
+                {expense.fileName ? <p className="hint">{t('Attached:')} {expense.fileName}</p> : null}
               </div>
               <div className="form-actions"><button className="button" type="submit">{t('Send claim')}</button></div>
             </form>
@@ -319,19 +319,19 @@ export function MePay() {
 
           <SectionCard
             title={t('Claim allowance')}
-            lede="Claim against HR-enabled caps. Approved claims credit your ledger; refused ones do not."
+            lede={t('Claim against HR-enabled caps. Approved claims credit your ledger; refused ones do not.')}
           >
             {!allowanceMeta.enabled?.length ? (
-              <p className="hint">No claimable allowances are enabled for you yet. Ask HR to turn them on in your pay profile.</p>
+              <p className="hint">{t('No claimable allowances are enabled for you yet. Ask HR to turn them on in your pay profile.')}</p>
             ) : (
               <form onSubmit={async (event) => {
                 event.preventDefault();
                 if (!allowance.kind) {
-                  toast.error('Choose an allowance type.');
+                  toast.error(t('Choose an allowance type.'));
                   return;
                 }
                 if (!allowance.fileData) {
-                  toast.error('Upload proof for this allowance claim.');
+                  toast.error(t('Upload proof for this allowance claim.'));
                   return;
                 }
                 try {
@@ -339,7 +339,7 @@ export function MePay() {
                     ...allowance,
                     period: month || allowanceMeta.period,
                   });
-                  toast.success('Allowance claim sent with proof.');
+                  toast.success(t('Allowance claim sent with proof.'));
                   setAllowance({ kind: '', amount: '', note: '', fileName: '', fileData: '' });
                   load(month);
                   window.dispatchEvent(new Event('egbe-queues'));
@@ -349,7 +349,7 @@ export function MePay() {
                 }
               }}>
                 <div className="grid">
-                  <label>Allowance
+                  <label>{t('Allowance')}
                     <select required value={allowance.kind} onChange={(e) => {
                       const kind = e.target.value;
                       const meta = allowanceMeta.enabled.find((item) => item.kind === kind);
@@ -360,17 +360,17 @@ export function MePay() {
                       });
                     }}
                     >
-                      <option value="">Choose…</option>
+                      <option value="">{t('Choose…')}</option>
                       {allowanceMeta.enabled.map((item) => (
                         <option key={item.kind} value={item.kind}>
-                          {t(item.label)}{item.cap && Number(item.cap) > 0 ? ` (cap ${item.cap})` : ''}
+                          {t(item.label)}{item.cap && Number(item.cap) > 0 ? ` (${t('cap')} ${item.cap})` : ''}
                         </option>
                       ))}
                     </select>
                   </label>
                   <label>{t('Amount')}<input required value={allowance.amount} onChange={(e) => setAllowance({ ...allowance, amount: e.target.value })} /></label>
                   <label>{t('Note')}<input value={allowance.note} onChange={(e) => setAllowance({ ...allowance, note: e.target.value })} /></label>
-                  <label>Proof (required)
+                  <label>{t('Proof (required)')}
                     <input
                       type="file"
                       accept="image/*,.pdf"
@@ -390,7 +390,7 @@ export function MePay() {
                       }}
                     />
                   </label>
-                  {allowance.fileName ? <p className="hint">Attached: {allowance.fileName}</p> : null}
+                  {allowance.fileName ? <p className="hint">{t('Attached:')} {allowance.fileName}</p> : null}
                 </div>
                 <div className="form-actions"><button className="button" type="submit">{t('Send allowance claim')}</button></div>
               </form>

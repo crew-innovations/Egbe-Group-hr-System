@@ -20,7 +20,7 @@ export function MeShifts() {
     <ListShell
       eyebrow={t('Operations')}
       title={t('My shifts')}
-      lede="Week and month calendars — same assign/accept flow as HR. Pending shifts need your accept."
+      lede={t('Week and month calendars — same assign/accept flow as HR. Pending shifts need your accept.')}
       tabs={[
         { value: 'month', label: t('Month') },
         { value: 'week', label: t('Week') },
@@ -29,8 +29,8 @@ export function MeShifts() {
       onTab={setView}
     >
       <SectionCard
-        title={view === 'week' ? 'Week calendar' : 'Month calendar'}
-        lede="Tap a shift for site map, pay, and accept or reject."
+        title={view === 'week' ? t('Week calendar') : t('Month calendar')}
+        lede={t('Tap a shift for site map, pay, and accept or reject.')}
       >
         <MyShiftsWeek view={view} calendar />
       </SectionCard>

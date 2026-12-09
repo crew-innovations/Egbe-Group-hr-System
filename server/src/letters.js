@@ -45,8 +45,7 @@ export async function nextLetterDocumentNumber(type) {
   const prefix = PREFIX[type] || 'LTR';
   const year = new Date().getFullYear();
   await query(
-    `INSERT INTO letter_doc_counters (prefix, year, last_seq) VALUES ($1, $2, 0)
-     ON CONFLICT (prefix, year) DO NOTHING`,
+    `INSERT IGNORE INTO letter_doc_counters (prefix, year, last_seq) VALUES ($1, $2, 0)`,
     [prefix, year],
   );
   const updated = await query(

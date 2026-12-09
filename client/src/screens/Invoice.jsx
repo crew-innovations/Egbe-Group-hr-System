@@ -38,7 +38,7 @@ export function Invoice() {
         <article className="fact"><span>{t('Total')}</span><strong>{invoice.total}</strong></article>
         <article className="fact"><span>{t('Balance')}</span><strong>{invoice.balance}</strong></article>
       </div>
-      <p className="hint">{t('Invoice PDF uses your company address and bank details from')}<Link to="/hr/settings">{t('Settings')}</Link>.</p>
+      <p className="hint">{t('Invoice PDF uses your company address, TRN, VAT number, and bank details from')}<Link to="/hr/settings">{t('Settings')}</Link>.</p>
       <div className="actions">
         <button
           className="button button-quiet"
@@ -59,6 +59,19 @@ export function Invoice() {
               toast.success('Invoice finalised.');
               load();
             } catch (err) {
+              const late = /14 days/i.test(err.message || '');
+              if (late && window.confirm(`${err.message}\n\nFinalise anyway as a late issue?`)) {
+                try {
+                  await api.finaliseInvoice(invoice.id, { confirmLateIssue: true });
+                  toast.success('Invoice finalised (late issue confirmed).');
+                  load();
+                  return;
+                } catch (retryErr) {
+                  setError(retryErr.message);
+                  toast.error(retryErr.message);
+                  return;
+                }
+              }
               setError(err.message);
               toast.error(err.message);
             }

@@ -19,11 +19,12 @@ const DEFAULTS = {
   maxContractYears: 3,
   maxProbationMonths: 6,
   wpsOnTimePercent: 85,
-  companyLegalName: 'EGBE Group LLC',
-  companyTradeName: 'EGBE Group',
+  companyLegalName: 'EGBE TECHNICAL SERVICES',
+  companyTradeName: 'EGBE GROUP',
   companyTagline: 'Workforce · Payroll · Client billing',
-  companyAddress: 'United Arab Emirates',
-  companyTrn: '',
+  companyAddress: 'Biz business Entrance 01- office # 101 Salah Al dinst -Deria Dubai\n- UAE Seven solaire building M11, office 04 Al mamzar Dubai UAE.',
+  companyTrn: '104119354900003',
+  companyVat: '104119354900003',
   companyPhone: '',
   companyEmail: '',
   companyWebsite: '',
@@ -34,6 +35,7 @@ const DEFAULTS = {
   bankIban: '',
   bankAccountNumber: '',
   bankSwift: '',
+  invoiceWorkingDays: 26,
   publicHolidays: [],
   restWeekday: 5,
   nightOtStartHour: 21,
@@ -51,7 +53,9 @@ export function companyFromSettings(settings = {}) {
     legal: data.companyLegalName || DEFAULTS.companyLegalName,
     tagline: data.companyTagline || DEFAULTS.companyTagline,
     address: data.companyAddress || DEFAULTS.companyAddress,
-    trn: data.companyTrn || '',
+    trn: data.companyTrn || DEFAULTS.companyTrn,
+    // Same source as TRN/address — Settings companyVat; fall back to TRN when blank.
+    vat: data.companyVat || data.companyTrn || DEFAULTS.companyVat || DEFAULTS.companyTrn,
     phone: data.companyPhone || '',
     email: data.companyEmail || '',
     website: data.companyWebsite || '',
@@ -70,8 +74,7 @@ export async function getSettings() {
   const found = await query(`SELECT data FROM hr_settings WHERE id = 1`);
   if (!found.rowCount) {
     await query(
-      `INSERT INTO hr_settings (id, data) VALUES (1, $1::jsonb)
-       ON CONFLICT (id) DO NOTHING`,
+      `INSERT IGNORE INTO hr_settings (id, data) VALUES (1, $1::jsonb)`,
       [JSON.stringify(DEFAULTS)],
     );
     return { ...DEFAULTS };
@@ -84,7 +87,7 @@ export async function saveSettings(patch) {
   const next = { ...current, ...patch };
   await query(
     `INSERT INTO hr_settings (id, data) VALUES (1, $1::jsonb)
-     ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
+     ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = now()`,
     [JSON.stringify(next)],
   );
   return next;

@@ -14,6 +14,12 @@ import {
 } from './settings.js';
 import { addDays, readinessOf as readinessOfFn, readyAllowed } from './rules.js';
 
+/** `$a,$b,...` placeholder list for IN (...) clauses; yields NULL for an empty list. */
+function inPlaceholders(count, start = 1) {
+  if (!count) return 'NULL';
+  return Array.from({ length: count }, (_, i) => `$${start + i}`).join(',');
+}
+
 const ALLOWANCE_KINDS = {
   housing: { amountKey: 'allowHousing', enabledKey: 'allowHousingEnabled', label: 'Housing allowance' },
   transport: { amountKey: 'allowTransport', enabledKey: 'allowTransportEnabled', label: 'Transport allowance' },
@@ -189,6 +195,7 @@ export function registerMoneyRoutes(app, ctx) {
       paidTotal: row.paid_total,
       balance: moneyText(money(row.total) - money(row.paid_total)),
       notes: row.notes || '',
+      period: row.period || '',
       issuedAt: row.issued_at,
       createdAt: row.created_at,
     };
@@ -523,19 +530,19 @@ export function registerMoneyRoutes(app, ctx) {
              COALESCE(SUM(CASE WHEN direction = 'credit' THEN CAST(amount AS numeric) ELSE 0 END), 0)::float AS credits,
              COALESCE(SUM(CASE WHEN direction = 'debit' THEN CAST(amount AS numeric) ELSE 0 END), 0)::float AS debits
            FROM ledger_entries
-           WHERE party_type = 'worker' AND party_id = ANY($1::int[])
+           WHERE party_type = 'worker' AND party_id IN (${inPlaceholders(ids.length)})
            GROUP BY party_id`,
-          [ids],
+          [...ids],
         ),
         query(
           `SELECT worker_id,
              COALESCE(SUM(CAST(amount AS numeric)), 0)::float AS total,
              COUNT(*)::int AS count
            FROM advances
-           WHERE worker_id = ANY($1::int[])
+           WHERE worker_id IN (${inPlaceholders(ids.length)})
              AND status IN ('requested','supervisor_ok','hr_ok','recovering','finance_paid')
            GROUP BY worker_id`,
-          [ids],
+          [...ids],
         ),
       ])
       : [{ rows: [] }, { rows: [] }];
@@ -662,7 +669,7 @@ export function registerMoneyRoutes(app, ctx) {
     let patch = body;
     if (!req.user.caps.staffManage) {
       const allowedKeys = [
-        'companyLegalName', 'companyTradeName', 'companyTagline', 'companyAddress', 'companyTrn',
+        'companyLegalName', 'companyTradeName', 'companyTagline', 'companyAddress', 'companyTrn', 'companyVat',
         'companyPhone', 'companyEmail', 'bankName', 'bankAccountName', 'bankIban', 'bankAccountNumber', 'bankSwift',
         'signInByTime', 'signInRuleFrom', 'signInRuleTo',
       ];
@@ -1571,9 +1578,9 @@ export function registerMoneyRoutes(app, ctx) {
            worker_id, period, currency, basic, allow_housing, allow_transport, allow_food, allow_other,
            overtime_pay, unpaid_deduction, advance_recovery, other_deductions, gross, net, lines, status, issued_by, issued_at
          ) VALUES ($1,$2,'AED',$3,'0','0','0','0','0','0','0','0',$3,$3,$4::jsonb,'issued',$5,now())
-         ON CONFLICT (worker_id, period) DO UPDATE SET
-           basic = EXCLUDED.basic, gross = EXCLUDED.gross, net = EXCLUDED.net, lines = EXCLUDED.lines,
-           status = 'issued', issued_by = EXCLUDED.issued_by, issued_at = now()
+         ON DUPLICATE KEY UPDATE
+           basic = VALUES(basic), gross = VALUES(gross), net = VALUES(net), lines = VALUES(lines),
+           status = 'issued', issued_by = VALUES(issued_by), issued_at = now()
          RETURNING id`,
         [
           line.workerId,
@@ -1590,13 +1597,13 @@ export function registerMoneyRoutes(app, ctx) {
         `INSERT INTO supplied_pay_lines
            (batch_id, worker_id, amount, shift_ids, shift_count, hours, suggested_amount, payslip_id)
          VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8)
-         ON CONFLICT (batch_id, worker_id) DO UPDATE SET
-           amount = EXCLUDED.amount,
-           shift_ids = EXCLUDED.shift_ids,
-           shift_count = EXCLUDED.shift_count,
-           hours = EXCLUDED.hours,
-           suggested_amount = EXCLUDED.suggested_amount,
-           payslip_id = EXCLUDED.payslip_id`,
+         ON DUPLICATE KEY UPDATE
+           amount = VALUES(amount),
+           shift_ids = VALUES(shift_ids),
+           shift_count = VALUES(shift_count),
+           hours = VALUES(hours),
+           suggested_amount = VALUES(suggested_amount),
+           payslip_id = VALUES(payslip_id)`,
         [
           batchId, line.workerId, moneyText(amount), JSON.stringify(line.shiftIds),
           line.shiftCount, line.hours, line.suggestedAmount, slip.rows[0].id,
@@ -1656,8 +1663,8 @@ export function registerMoneyRoutes(app, ctx) {
     const created = await query(
       `INSERT INTO payroll_runs (period, run_type, status, preparer_id, notes)
        VALUES ($1,$2,'draft',$3,$4)
-       ON CONFLICT (period, run_type) DO UPDATE SET
-         status = 'draft', preparer_id = EXCLUDED.preparer_id, notes = EXCLUDED.notes,
+       ON DUPLICATE KEY UPDATE
+         status = 'draft', preparer_id = VALUES(preparer_id), notes = VALUES(notes),
          hr_by = NULL, finance_by = NULL, director_by = NULL, locked_by = NULL, paid_at = NULL
        RETURNING *`,
       [month, runType, req.user.id, String(req.body.notes || '').trim()],
@@ -1810,12 +1817,12 @@ export function registerMoneyRoutes(app, ctx) {
              worker_id, period, basic, allow_housing, allow_transport, allow_food, allow_other,
              overtime_pay, unpaid_deduction, advance_recovery, other_deductions, gross, net, lines, status, issued_by, issued_at, run_id
            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,'issued',$15,now(),$16)
-           ON CONFLICT (worker_id, period) DO UPDATE SET
-             basic = EXCLUDED.basic, allow_housing = EXCLUDED.allow_housing, allow_transport = EXCLUDED.allow_transport,
-             allow_food = EXCLUDED.allow_food, allow_other = EXCLUDED.allow_other, overtime_pay = EXCLUDED.overtime_pay,
-             unpaid_deduction = EXCLUDED.unpaid_deduction, advance_recovery = EXCLUDED.advance_recovery,
-             other_deductions = EXCLUDED.other_deductions, gross = EXCLUDED.gross, net = EXCLUDED.net,
-             lines = EXCLUDED.lines, status = 'issued', issued_by = EXCLUDED.issued_by, issued_at = now(), run_id = EXCLUDED.run_id`,
+           ON DUPLICATE KEY UPDATE
+             basic = VALUES(basic), allow_housing = VALUES(allow_housing), allow_transport = VALUES(allow_transport),
+             allow_food = VALUES(allow_food), allow_other = VALUES(allow_other), overtime_pay = VALUES(overtime_pay),
+             unpaid_deduction = VALUES(unpaid_deduction), advance_recovery = VALUES(advance_recovery),
+             other_deductions = VALUES(other_deductions), gross = VALUES(gross), net = VALUES(net),
+             lines = VALUES(lines), status = 'issued', issued_by = VALUES(issued_by), issued_at = now(), run_id = VALUES(run_id)`,
           [
             line.worker_id, run.period, line.basic, line.allow_housing, line.allow_transport, line.allow_food,
             line.allow_other, line.overtime_pay, line.unpaid_deduction, line.advance_recovery, line.other_deductions,
@@ -2010,12 +2017,12 @@ export function registerMoneyRoutes(app, ctx) {
          worker_id, period, basic, allow_housing, allow_transport, allow_food, allow_other,
          overtime_pay, unpaid_deduction, advance_recovery, other_deductions, gross, net, lines, status, issued_by, issued_at
        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,now())
-       ON CONFLICT (worker_id, period) DO UPDATE SET
-         basic = EXCLUDED.basic, allow_housing = EXCLUDED.allow_housing, allow_transport = EXCLUDED.allow_transport,
-         allow_food = EXCLUDED.allow_food, allow_other = EXCLUDED.allow_other, overtime_pay = EXCLUDED.overtime_pay,
-         unpaid_deduction = EXCLUDED.unpaid_deduction, advance_recovery = EXCLUDED.advance_recovery,
-         other_deductions = EXCLUDED.other_deductions, gross = EXCLUDED.gross, net = EXCLUDED.net,
-         lines = EXCLUDED.lines, status = EXCLUDED.status, issued_by = EXCLUDED.issued_by, issued_at = now()
+       ON DUPLICATE KEY UPDATE
+         basic = VALUES(basic), allow_housing = VALUES(allow_housing), allow_transport = VALUES(allow_transport),
+         allow_food = VALUES(allow_food), allow_other = VALUES(allow_other), overtime_pay = VALUES(overtime_pay),
+         unpaid_deduction = VALUES(unpaid_deduction), advance_recovery = VALUES(advance_recovery),
+         other_deductions = VALUES(other_deductions), gross = VALUES(gross), net = VALUES(net),
+         lines = VALUES(lines), status = VALUES(status), issued_by = VALUES(issued_by), issued_at = now()
        RETURNING *`,
       [
         workerId, period, line.basic, line.allowHousing, line.allowTransport, line.allowFood, line.allowOther,
@@ -2639,8 +2646,8 @@ export function registerMoneyRoutes(app, ctx) {
        LEFT JOIN timesheet_lines t ON t.id = il.timesheet_line_id
        LEFT JOIN sites s ON s.id = t.site_id
        WHERE i.status IN ('draft','final')
-         AND COALESCE(i.issued_at, i.created_at) >= $1::date
-         AND COALESCE(i.issued_at, i.created_at) < ($2::date + INTERVAL '1 day')
+         AND COALESCE(i.issued_at, i.created_at) >= $1
+         AND COALESCE(i.issued_at, i.created_at) < DATE_ADD($2, INTERVAL 1 DAY)
        GROUP BY c.id, c.legal_name, t.site_id, s.name, t.contract_id
        ORDER BY c.legal_name`,
       [from, to],
@@ -2683,6 +2690,7 @@ export function registerMoneyRoutes(app, ctx) {
        FROM timesheet_lines t
        JOIN workers w ON w.id = t.worker_id
        WHERE t.client_id = $1 AND t.status = 'locked' AND t.work_date >= $2 AND t.work_date <= $3
+         AND t.billed_invoice_id IS NULL
          AND NOT EXISTS (SELECT 1 FROM invoice_lines il WHERE il.timesheet_line_id = t.id)`,
       [clientId, from, to],
     );
@@ -2744,10 +2752,11 @@ export function registerMoneyRoutes(app, ctx) {
     const total = subtotal + vat;
     const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
     const number = `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
+    const periodMonth = monthBounds(req.body.period).month;
     const created = await query(
-      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, created_by)
-       VALUES ($1,$2,'draft',$3,$4,$5,'0',$6,$7) RETURNING *`,
-      [clientId, number, moneyText(subtotal), moneyText(vat), moneyText(total), String(req.body.notes || '').trim(), req.user.id],
+      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, period, created_by)
+       VALUES ($1,$2,'draft',$3,$4,$5,'0',$6,$7,$8) RETURNING *`,
+      [clientId, number, moneyText(subtotal), moneyText(vat), moneyText(total), String(req.body.notes || '').trim(), periodMonth, req.user.id],
     );
     for (const line of invoiceLines) {
       await query(
@@ -2783,7 +2792,7 @@ export function registerMoneyRoutes(app, ctx) {
            AND r.work_date >= $1 AND r.work_date <= $2
            AND (
              r.job_order_id = $3
-             OR (r.job_order_id IS NULL AND r.notes ILIKE $4 AND r.site_id = $5)
+             OR (r.job_order_id IS NULL AND r.notes LIKE $4 AND r.site_id = $5)
            )
          ORDER BY r.work_date, w.name, r.id`,
         [from, to, order.id, `%Job order #${order.id}%`, order.site_id || 0],
@@ -2803,6 +2812,7 @@ export function registerMoneyRoutes(app, ctx) {
         const ts = await query(
           `SELECT * FROM timesheet_lines
            WHERE worker_id = $1 AND site_id = $2 AND work_date = $3 AND status = 'locked'
+             AND billed_invoice_id IS NULL
              AND NOT EXISTS (SELECT 1 FROM invoice_lines il WHERE il.timesheet_line_id = timesheet_lines.id)
            LIMIT 1`,
           [shift.worker_id, shift.site_id, shift.work_date],
@@ -2862,12 +2872,22 @@ export function registerMoneyRoutes(app, ctx) {
        FROM timesheet_lines t
        JOIN workers w ON w.id = t.worker_id
        WHERE t.client_id = $1 AND t.status = 'locked' AND t.work_date >= $2 AND t.work_date <= $3
+         AND t.billed_invoice_id IS NULL
          AND NOT EXISTS (SELECT 1 FROM invoice_lines il WHERE il.timesheet_line_id = t.id)`,
       [clientId, from, to],
     );
     const invoiceLines = [];
+    const skippedNoRate = [];
     for (const row of lines.rows) {
-      if (!row.bill_rate) continue;
+      if (!row.bill_rate || money(row.bill_rate) <= 0) {
+        skippedNoRate.push({
+          timesheetLineId: row.id,
+          workerName: row.worker_name,
+          workDate: row.work_date,
+          reason: 'No bill rate on the locked timesheet line.',
+        });
+        continue;
+      }
       const hours = Number(row.normal_hours || 0) + Number(row.ot_hours || 0);
       const amount = hours * money(row.bill_rate);
       invoiceLines.push({
@@ -2881,7 +2901,7 @@ export function registerMoneyRoutes(app, ctx) {
         payCost: moneyText(hours * money(row.pay_rate)),
       });
     }
-    return invoiceLines;
+    return { lines: invoiceLines, skippedNoRate };
   }
 
   async function handleInvoicePrefill(req, res) {
@@ -2895,8 +2915,18 @@ export function registerMoneyRoutes(app, ctx) {
     if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
     const { from, to, month } = monthBounds(req.query.period || req.body?.period);
     const jo = await buildJobOrderInvoiceLines(clientId, from, to);
-    const invoiceLines = jo.usedJo ? jo.lines : await buildHoursFallbackLines(clientId, from, to);
+    const hoursFallback = jo.usedJo ? { lines: [], skippedNoRate: [] } : await buildHoursFallbackLines(clientId, from, to);
+    const invoiceLines = jo.usedJo ? jo.lines : hoursFallback.lines;
     const subtotal = invoiceLines.reduce((sum, line) => sum + money(line.amount), 0);
+    const warnings = [];
+    if (hoursFallback.skippedNoRate.length) {
+      warnings.push(
+        `${hoursFallback.skippedNoRate.length} locked timesheet line(s) were skipped — no bill rate. Fix the rate card / timesheet before billing.`,
+      );
+    }
+    if (!invoiceLines.length) {
+      warnings.push('No unbilled billable lines for this client period.');
+    }
     res.json({
       clientId,
       clientName: client.rows[0].legal_name,
@@ -2907,6 +2937,8 @@ export function registerMoneyRoutes(app, ctx) {
       billingMode: jo.usedJo ? 'job_orders' : 'hours',
       jobOrders: jo.jobOrderSummaries,
       lines: invoiceLines,
+      skippedNoRate: hoursFallback.skippedNoRate,
+      warnings,
       subtotal: moneyText(subtotal),
       vat: '0.00',
       total: moneyText(subtotal),
@@ -2931,7 +2963,11 @@ export function registerMoneyRoutes(app, ctx) {
     let invoiceLines = Array.isArray(req.body.lines) ? req.body.lines : [];
     if (!invoiceLines.length) {
       const jo = await buildJobOrderInvoiceLines(clientId, from, to);
-      invoiceLines = jo.usedJo ? jo.lines : await buildHoursFallbackLines(clientId, from, to);
+      if (jo.usedJo) invoiceLines = jo.lines;
+      else {
+        const hoursFallback = await buildHoursFallbackLines(clientId, from, to);
+        invoiceLines = hoursFallback.lines;
+      }
     }
 
     invoiceLines = invoiceLines
@@ -2951,6 +2987,27 @@ export function registerMoneyRoutes(app, ctx) {
 
     if (!invoiceLines.length) throw new HttpError(400, 'Add at least one invoice line.');
 
+    // Refuse already-billed timesheet lines (requirements: billed once).
+    const timesheetIds = invoiceLines.map((line) => Number(line.timesheetLineId)).filter(Boolean);
+    if (timesheetIds.length) {
+      const billed = await query(
+        `SELECT id, billed_invoice_id FROM timesheet_lines
+         WHERE id IN (${inPlaceholders(timesheetIds.length)}) AND billed_invoice_id IS NOT NULL`,
+        [...timesheetIds],
+      );
+      if (billed.rowCount) {
+        throw new HttpError(400, 'One or more timesheet lines are already billed on another invoice.');
+      }
+      const reserved = await query(
+        `SELECT timesheet_line_id FROM invoice_lines
+         WHERE timesheet_line_id IN (${inPlaceholders(timesheetIds.length)})`,
+        [...timesheetIds],
+      );
+      if (reserved.rowCount) {
+        throw new HttpError(400, 'One or more timesheet lines are already on another draft invoice.');
+      }
+    }
+
     const subtotal = invoiceLines.reduce((sum, line) => sum + money(line.amount), 0);
     // VAT is never auto-applied — only when explicitly entered.
     const vat = req.body.vat !== undefined && req.body.vat !== '' ? money(req.body.vat) : 0;
@@ -2961,11 +3018,11 @@ export function registerMoneyRoutes(app, ctx) {
       || `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
 
     const created = await query(
-      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, created_by)
-       VALUES ($1,$2,'draft',$3,$4,$5,'0',$6,$7) RETURNING *`,
+      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, period, created_by)
+       VALUES ($1,$2,'draft',$3,$4,$5,'0',$6,$7,$8) RETURNING *`,
       [
         clientId, number, moneyText(subtotal), moneyText(vat), moneyText(total),
-        String(req.body.notes || '').trim(), req.user.id,
+        String(req.body.notes || '').trim(), month, req.user.id,
       ],
     );
 
@@ -3065,9 +3122,47 @@ export function registerMoneyRoutes(app, ctx) {
     if (client.rowCount && client.rows[0].status === 'credit_stop') {
       throw new HttpError(400, 'Client is on credit stop — cannot finalise.');
     }
+
+    // UAE rule: tax invoice within 14 days of supply (§1 / §9).
+    const supplyDates = await query(
+      `SELECT COALESCE(t.work_date, NULLIF(substring(il.description from '(\\d{4}-\\d{2}-\\d{2})'), '')) AS work_date
+       FROM invoice_lines il
+       LEFT JOIN timesheet_lines t ON t.id = il.timesheet_line_id
+       WHERE il.invoice_id = $1`,
+      [req.params.id],
+    );
+    const workDates = supplyDates.rows
+      .map((row) => String(row.work_date || '').slice(0, 10))
+      .filter((value) => /^\d{4}-\d{2}(-\d{2})?$/.test(value))
+      .map((value) => (value.length === 7 ? `${value}-28` : value))
+      .sort();
+    if (workDates.length) {
+      const latestWorkDate = workDates[workDates.length - 1];
+      const daysSinceWork = Math.floor(
+        (Date.now() - new Date(`${latestWorkDate}T12:00:00`).getTime()) / 86400000,
+      );
+      const allowLate = Boolean(req.body?.confirmLateIssue) || req.user.role === 'administrator';
+      if (daysSinceWork > 14 && !allowLate) {
+        throw new HttpError(
+          400,
+          `Latest supply date is ${latestWorkDate} (${daysSinceWork} days ago). UAE tax invoices should be issued within 14 days. Confirm late issue to continue, or ask an administrator.`,
+        );
+      }
+    }
+
     await query(
       `UPDATE invoices SET status='final', issued_at=now(), finalized_by=$2 WHERE id=$1`,
       [req.params.id, req.user.id],
+    );
+    // Mark timesheet lines billed once (requirements Module K).
+    await query(
+      `UPDATE timesheet_lines
+       SET billed_invoice_id = $1
+       WHERE id IN (
+         SELECT timesheet_line_id FROM invoice_lines
+         WHERE invoice_id = $1 AND timesheet_line_id IS NOT NULL
+       )`,
+      [req.params.id],
     );
     const full = await query(
       `SELECT i.*, c.legal_name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1`,
@@ -3080,6 +3175,30 @@ export function registerMoneyRoutes(app, ctx) {
       note: `Invoice ${inv.number}`, createdBy: req.user.id, upsert: true,
     });
     res.json(publicInvoice(inv));
+  });
+
+  app.delete('/api/invoices/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && req.user.role !== 'administrator') {
+      throw new HttpError(403, 'You cannot delete invoices.');
+    }
+    const found = await query(`SELECT * FROM invoices WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+    if (found.rows[0].status === 'final' && req.user.role !== 'administrator') {
+      throw new HttpError(400, 'Final invoices cannot be deleted. Ask an administrator.');
+    }
+    await query(`UPDATE timesheet_lines SET billed_invoice_id = NULL WHERE billed_invoice_id = $1`, [req.params.id]);
+    await query(`DELETE FROM invoice_payments WHERE invoice_id = $1`, [req.params.id]);
+    await query(`DELETE FROM invoice_lines WHERE invoice_id = $1`, [req.params.id]);
+    await query(`DELETE FROM invoices WHERE id = $1`, [req.params.id]);
+    await writeAudit({
+      actorId: req.user.id,
+      action: 'invoice.delete',
+      entityType: 'invoice',
+      entityId: req.params.id,
+      before: { number: found.rows[0].number, status: found.rows[0].status },
+    });
+    res.json({ ok: true });
   });
 
   app.post('/api/invoices/:id/payments', async (req, res) => {
@@ -3307,12 +3426,12 @@ export function registerMoneyRoutes(app, ctx) {
          worker_id, period, basic, allow_housing, allow_transport, allow_food, allow_other,
          overtime_pay, unpaid_deduction, advance_recovery, other_deductions, gross, net, lines, status, issued_by, issued_at
        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,now())
-       ON CONFLICT (worker_id, period) DO UPDATE SET
-         basic = EXCLUDED.basic, allow_housing = EXCLUDED.allow_housing, allow_transport = EXCLUDED.allow_transport,
-         allow_food = EXCLUDED.allow_food, allow_other = EXCLUDED.allow_other, overtime_pay = EXCLUDED.overtime_pay,
-         unpaid_deduction = EXCLUDED.unpaid_deduction, advance_recovery = EXCLUDED.advance_recovery,
-         other_deductions = EXCLUDED.other_deductions, gross = EXCLUDED.gross, net = EXCLUDED.net,
-         lines = EXCLUDED.lines, status = EXCLUDED.status, issued_by = EXCLUDED.issued_by, issued_at = now()
+       ON DUPLICATE KEY UPDATE
+         basic = VALUES(basic), allow_housing = VALUES(allow_housing), allow_transport = VALUES(allow_transport),
+         allow_food = VALUES(allow_food), allow_other = VALUES(allow_other), overtime_pay = VALUES(overtime_pay),
+         unpaid_deduction = VALUES(unpaid_deduction), advance_recovery = VALUES(advance_recovery),
+         other_deductions = VALUES(other_deductions), gross = VALUES(gross), net = VALUES(net),
+         lines = VALUES(lines), status = VALUES(status), issued_by = VALUES(issued_by), issued_at = now()
        RETURNING *`,
       [
         workerId, period,
@@ -3386,7 +3505,7 @@ export function registerMoneyRoutes(app, ctx) {
     const { invoice, lines } = await loadInvoiceForPdf(req.params.id, req.user);
     const settings = await getSettings();
     const buffer = await buildInvoicePdf({
-      invoice,
+      invoice: { ...invoice, period: invoice.period || '' },
       client: {
         legalName: invoice.client_name,
         trn: invoice.trn,
@@ -3395,6 +3514,7 @@ export function registerMoneyRoutes(app, ctx) {
       },
       company: companyFromSettings(settings),
       lines,
+      settings,
     });
     const download = String(req.query.download || '') === '1' || String(req.query.disposition || '') === 'attachment';
     sendPdf(res, buffer, { filename: `${invoice.number || `invoice-${invoice.id}`}.pdf`, download });
@@ -3440,25 +3560,28 @@ export function registerMoneyRoutes(app, ctx) {
     const payOutTotal = workers.rows.reduce((sum, row) => sum + Number(row.paid_net || 0), 0);
 
     const seriesResult = await query(
-      `WITH months AS (
-         SELECT to_char(date_trunc('month', CURRENT_DATE) - (n || ' months')::interval, 'YYYY-MM') AS period
-         FROM generate_series(11, 0, -1) AS n
+      `WITH RECURSIVE months AS (
+         SELECT DATE_FORMAT(CURRENT_DATE, '%Y-%m-01') AS month_start, 0 AS n
+         UNION ALL
+         SELECT DATE_SUB(month_start, INTERVAL 1 MONTH), n + 1
+         FROM months
+         WHERE n < 11
        )
-       SELECT m.period,
+       SELECT DATE_FORMAT(m.month_start, '%Y-%m') AS period,
          COALESCE((
-           SELECT SUM(i.total::numeric) FROM invoices i
-           WHERE i.status = 'final' AND to_char(i.created_at, 'YYYY-MM') = m.period
-         ), 0)::float AS billed,
+           SELECT SUM(CAST(i.total AS DECIMAL(20,4))) FROM invoices i
+           WHERE i.status = 'final' AND DATE_FORMAT(i.created_at, '%Y-%m') = DATE_FORMAT(m.month_start, '%Y-%m')
+         ), 0) AS billed,
          COALESCE((
-           SELECT SUM(i.paid_total::numeric) FROM invoices i
-           WHERE i.status = 'final' AND to_char(i.created_at, 'YYYY-MM') = m.period
-         ), 0)::float AS received,
+           SELECT SUM(CAST(i.paid_total AS DECIMAL(20,4))) FROM invoices i
+           WHERE i.status = 'final' AND DATE_FORMAT(i.created_at, '%Y-%m') = DATE_FORMAT(m.month_start, '%Y-%m')
+         ), 0) AS received,
          COALESCE((
-           SELECT SUM(p.net::numeric) FROM payslips p
-           WHERE p.period = m.period
-         ), 0)::float AS pay_cost
+           SELECT SUM(CAST(p.net AS DECIMAL(20,4))) FROM payslips p
+           WHERE p.period = DATE_FORMAT(m.month_start, '%Y-%m')
+         ), 0) AS pay_cost
        FROM months m
-       ORDER BY m.period`,
+       ORDER BY m.month_start`,
     );
 
     const pendingMoney = await query(
@@ -3679,11 +3802,16 @@ export function registerMoneyRoutes(app, ctx) {
     const order = found.rows[0];
     const crew = order.site_id
       ? await query(
-        `SELECT DISTINCT ON (w.id) w.id, w.name, w.identity, p.status AS placement_status
-         FROM placements p
-         JOIN workers w ON w.id = p.worker_id
-         WHERE p.site_id = $1 AND p.status IN ('current', 'planned')
-         ORDER BY w.id, p.id DESC`,
+        `SELECT ranked.id, ranked.name, ranked.identity, ranked.placement_status
+         FROM (
+           SELECT w.id, w.name, w.identity, p.status AS placement_status,
+                  ROW_NUMBER() OVER (PARTITION BY w.id ORDER BY p.id DESC) AS rn
+           FROM placements p
+           JOIN workers w ON w.id = p.worker_id
+           WHERE p.site_id = $1 AND p.status IN ('current', 'planned')
+         ) ranked
+         WHERE ranked.rn = 1
+         ORDER BY ranked.id`,
         [order.site_id],
       )
       : { rows: [] };
@@ -3697,7 +3825,7 @@ export function registerMoneyRoutes(app, ctx) {
          LEFT JOIN workers w ON w.id = rs.worker_id
          WHERE rs.job_order_id = $1
             OR (rs.job_order_id IS NULL AND rs.site_id = $2 AND rs.work_date >= $3 AND rs.work_date <= $4
-                AND rs.notes ILIKE $5)
+                AND rs.notes LIKE $5)
          ORDER BY rs.work_date, rs.start_time, rs.id`,
         [order.id, order.site_id, order.start_date, endDate || order.start_date, `%Job order #${order.id}%`],
       )
@@ -4031,8 +4159,8 @@ export function registerMoneyRoutes(app, ctx) {
       : [];
     const orders = ids.length
       ? await query(
-        `SELECT * FROM job_orders WHERE client_id = $1 AND id = ANY($2::int[]) ORDER BY id`,
-        [clientId, ids],
+        `SELECT * FROM job_orders WHERE client_id = $1 AND id IN (${inPlaceholders(ids.length, 2)}) ORDER BY id`,
+        [clientId, ...ids],
       )
       : await query(
         `SELECT * FROM job_orders
@@ -4074,12 +4202,13 @@ export function registerMoneyRoutes(app, ctx) {
     const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
     const number = String(req.body.number || '').trim()
       || `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
+    const joPeriod = monthBounds(req.body.period).month;
     const created = await query(
-      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, created_by, issued_at, finalized_by)
-       VALUES ($1,$2,'final',$3,'0',$3,'0',$4,$5,now(),$5) RETURNING *`,
+      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, period, created_by, issued_at, finalized_by)
+       VALUES ($1,$2,'final',$3,'0',$3,'0',$4,$5,$6,now(),$6) RETURNING *`,
       [
         clientId, number, moneyText(subtotal),
-        String(req.body.notes || 'Job order billing').trim(), req.user.id,
+        String(req.body.notes || 'Job order billing').trim(), joPeriod, req.user.id,
       ],
     );
     for (const line of lines) {
@@ -4202,7 +4331,7 @@ export function registerMoneyRoutes(app, ctx) {
     const to = String(req.query.to || '').trim();
     if (action) {
       params.push(`%${action}%`);
-      clauses.push(`a.action ILIKE $${params.length}`);
+      clauses.push(`a.action LIKE $${params.length}`);
     }
     if (entityType) {
       params.push(entityType);
@@ -4210,7 +4339,7 @@ export function registerMoneyRoutes(app, ctx) {
     }
     if (actor) {
       params.push(`%${actor}%`);
-      clauses.push(`COALESCE(u.name, '') ILIKE $${params.length}`);
+      clauses.push(`COALESCE(u.name, '') LIKE $${params.length}`);
     }
     if (from) {
       params.push(from);

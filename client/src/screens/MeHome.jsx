@@ -22,16 +22,16 @@ function weekdayLabel(date) {
   }
 }
 
-function greeting() {
+function greeting(t) {
   const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
+  if (hour < 12) return t('Good morning');
+  if (hour < 17) return t('Good afternoon');
+  return t('Good evening');
 }
 
-function bandText(band) {
-  if (band === 'expired') return 'Expired';
-  if (band) return `Due within ${band} days`;
+function bandText(t, band) {
+  if (band === 'expired') return t('Expired');
+  if (band) return t('Due within {band} days', { band });
   return '';
 }
 
@@ -87,8 +87,8 @@ export function MeHome() {
   const dayDone = Boolean(clock?.signedInOnceToday) && !openIn;
   const site = clock?.sites?.[0];
   const shiftLabel = site?.startTime
-    ? `${site.clientName || 'Site'} ${site.startTime} – ${site.endTime}`
-    : (home.assignment || 'No shift listed');
+    ? `${site.clientName || t('Site')} ${site.startTime} – ${site.endTime}`
+    : (home.assignment || t('No shift listed'));
 
   async function signOutPunch() {
     setError('');
@@ -96,7 +96,7 @@ export function MeHome() {
     setBusy(true);
     try {
       await quickSignOut(api, clock);
-      setMessage('Signed out. Sign-in is closed until tomorrow.');
+      setMessage(t('Signed out · closed until tomorrow'));
       load();
     } catch (err) {
       setError(err.message);
@@ -111,14 +111,14 @@ export function MeHome() {
       {message ? <p className="banner">{message}</p> : null}
 
       <div className="clock-dash">
-        <p className="clock-greet">{greeting()}</p>
+        <p className="clock-greet">{greeting(t)}</p>
         <h1 className="clock-name">{home.name}</h1>
         <LiveClock shiftLabel={shiftLabel} />
 
         <div className="clock-actions">
           {busy ? (
             <div className="signed-chip">
-              <span>Signing out…</span>
+              <span>{t('Signing out…')}</span>
             </div>
           ) : openIn ? (
             <>
@@ -153,7 +153,7 @@ export function MeHome() {
         <div className="section-card-head">
           <div>
             <h3>{t('Offer & contract')}</h3>
-            <p className="hint">Confirm you accept your offer and employment contract (e-sign).</p>
+            <p className="hint">{t('Confirm you accept your offer and employment contract (e-sign).')}</p>
           </div>
         </div>
         <div className="actions">
@@ -172,7 +172,7 @@ export function MeHome() {
                 }
               }}
             >
-              Accept offer
+              {t('Accept offer')}
             </button>
           )}
           {home.contractAcceptedAt ? (
@@ -190,10 +190,10 @@ export function MeHome() {
                 }
               }}
             >
-              Accept contract
+              {t('Accept contract')}
             </button>
           )}
-          {home.probationEnd ? <span className="hint">Probation ends {home.probationEnd}</span> : null}
+          {home.probationEnd ? <span className="hint">{t('Probation ends')} {home.probationEnd}</span> : null}
         </div>
       </div>
 
@@ -201,7 +201,7 @@ export function MeHome() {
         <div className="section-card-head">
           <div>
             <h3>{t('This week’s shifts')}</h3>
-            <p className="hint">Pending and assigned shifts. Tap for details — same accept flow as My shifts.</p>
+            <p className="hint">{t('Pending and assigned shifts. Tap for details — same accept flow as My shifts.')}</p>
           </div>
           <Link className="button button-quiet" to="/me/shifts">{t('Open shifts')}</Link>
         </div>
@@ -212,7 +212,7 @@ export function MeHome() {
         <div className="section-card-head">
           <div>
             <h3>{t('Upcoming events')}</h3>
-            <p className="hint">Accepted shifts from today onward. Tap for details.</p>
+            <p className="hint">{t('Accepted shifts from today onward. Tap for details.')}</p>
           </div>
           <Link className="button button-quiet" to="/me/shifts">{t('All shifts')}</Link>
         </div>
@@ -226,19 +226,19 @@ export function MeHome() {
                     <span className="hint">{shift.startTime}–{shift.endTime}</span>
                   </div>
                   <div>
-                    <strong>{shift.clientName || 'Client'}</strong>
-                    <span className="hint">{shift.siteName || 'Site'}</span>
+                    <strong>{shift.clientName || t('Client')}</strong>
+                    <span className="hint">{shift.siteName || t('Site')}</span>
                   </div>
                   <div className="upcoming-shift-meta">
-                    {shift.payAmount ? <span>AED {shift.payAmount}</span> : null}
-                    <span className="pill">accepted</span>
+                    {shift.payAmount ? <span>{t('AED')} {shift.payAmount}</span> : null}
+                    <span className="pill">{t('accepted')}</span>
                   </div>
                 </button>
               </li>
             ))}
           </ul>
         ) : (
-          <div className="empty-card">No accepted upcoming shifts yet. Accept a pending assignment to see it here.</div>
+          <div className="empty-card">{t('No accepted upcoming shifts yet. Accept a pending assignment to see it here.')}</div>
         )}
       </div>
 
@@ -280,7 +280,7 @@ export function MeHome() {
             <span className="stat-icon stat-icon-gold" aria-hidden="true">S</span>
             <span className="stat-label">{t('Assignment')}</span>
           </div>
-          <strong className="stat-value me-stat-text">{home.assignment || 'No site'}</strong>
+          <strong className="stat-value me-stat-text">{home.assignment || t('No site')}</strong>
         </article>
         <article className="stat-card">
           <div className="stat-card-top">
@@ -292,7 +292,7 @@ export function MeHome() {
               ? `${home.leave.paidTaken}/${home.leave.paidAllowed}`
               : '—'}
           </strong>
-          <small className="stat-hint">Unpaid {home.leave?.unpaidTaken ?? '—'} · <Link to="/me/pay">{t('Pay')}</Link></small>
+          <small className="stat-hint">{t('Unpaid')} {home.leave?.unpaidTaken ?? '—'} · <Link to="/me/pay">{t('Pay')}</Link></small>
         </article>
         <article className="stat-card">
           <div className="stat-card-top">
@@ -301,8 +301,8 @@ export function MeHome() {
           </div>
           <strong className="stat-value me-stat-text">
             {home.payslip
-              ? `Net ${home.payslip.net}`
-              : (home.pay?.basic ? `Basic ${home.pay.basic}` : 'No slip')}
+              ? `${t('Net')} ${home.payslip.net}`
+              : (home.pay?.basic ? `${t('Basic')} ${home.pay.basic}` : t('No slip'))}
           </strong>
           <small className="stat-hint"><Link to="/me/pay">{t('Open pay')}</Link></small>
         </article>
@@ -313,8 +313,8 @@ export function MeHome() {
           </div>
           <strong className="stat-value me-stat-text">
             {home.nextExpiry
-              ? `${home.nextExpiry.label} · ${home.nextExpiry.date}${bandText(home.nextExpiry.band) ? ` · ${bandText(home.nextExpiry.band)}` : ''}`
-              : 'No dates'}
+              ? `${home.nextExpiry.label} · ${home.nextExpiry.date}${bandText(t, home.nextExpiry.band) ? ` · ${bandText(t, home.nextExpiry.band)}` : ''}`
+              : t('No dates')}
           </strong>
           <small className="stat-hint"><Link to="/me/documents">{t('Documents')}</Link></small>
         </article>

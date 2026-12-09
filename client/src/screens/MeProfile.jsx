@@ -7,13 +7,15 @@ import { SectionCard } from '../components/DetailShell';
 import { descriptorFromImage } from '../face';
 import { PageSkeleton } from './Skeleton';
 
-const labels = {
-  phone: 'Phone',
-  address: 'Address',
-  emergencyName: 'Emergency contact',
-  emergencyPhone: 'Emergency phone',
-  skills: 'Skills',
-};
+function getLabels(t) {
+  return {
+    phone: t('Phone'),
+    address: t('Address'),
+    emergencyName: t('Emergency contact'),
+    emergencyPhone: t('Emergency phone'),
+    skills: t('Skills'),
+  };
+}
 
 export function MeProfile() {
   const { t } = useT();
@@ -44,13 +46,14 @@ export function MeProfile() {
     setError('');
     setMessage('');
     try {
+      const labels = getLabels(t);
       const body = {};
       for (const key of Object.keys(labels)) {
         if (String(draft[key] || '') !== String(profile[key] || '')) body[key] = draft[key];
       }
       const pending = await api.requestProfileChange(body);
       setProfile({ ...profile, pending });
-      setMessage('Sent to HR. Your profile stays as it is until they approve it.');
+      setMessage(t('Sent to HR. Your profile stays as it is until they approve it.'));
       setTab('overview');
     } catch (err) {
       setError(err.message);
@@ -58,22 +61,22 @@ export function MeProfile() {
   }
 
   const pay = [
-    ['Basic salary', profile.pay.basic],
-    ['Housing', profile.pay.allowHousing],
-    ['Transport', profile.pay.allowTransport],
-    ['Food', profile.pay.allowFood],
-    ['Other allowance', profile.pay.allowOther],
+    [t('Basic salary'), profile.pay.basic],
+    [t('Housing'), profile.pay.allowHousing],
+    [t('Transport'), profile.pay.allowTransport],
+    [t('Food'), profile.pay.allowFood],
+    [t('Other allowance'), profile.pay.allowOther],
   ];
 
   return (
     <ListShell
       eyebrow={t('Your record')}
       title={profile.name}
-      lede={profile.nameAr || 'Contact details and face photo for clock.'}
+      lede={profile.nameAr || t('Contact details and face photo for clock.')}
       stats={[
         { key: 'trade', label: t('Trade'), value: profile.trade || '—', tone: 'green', icon: 'T' },
-        { key: 'site', label: t('Assignment'), value: profile.assignment ? 'Placed' : 'None', tone: 'gold', icon: 'S' },
-        { key: 'pending', label: t('HR review'), value: profile.pending ? 'Waiting' : 'Clear', tone: profile.pending ? 'gold' : 'green', icon: 'H' },
+        { key: 'site', label: t('Assignment'), value: profile.assignment ? t('Placed') : t('None'), tone: 'gold', icon: 'S' },
+        { key: 'pending', label: t('HR review'), value: profile.pending ? t('Waiting') : t('Clear'), tone: profile.pending ? 'gold' : 'green', icon: 'H' },
       ]}
       tabs={[
         { value: 'overview', label: t('Overview') },
@@ -90,15 +93,15 @@ export function MeProfile() {
         <SectionCard title={t('Profile facts')}>
           <div className="stat-grid">
             {[
-              ['Phone', profile.phone],
-              ['Nationality', profile.nationality],
-              ['Trade', profile.trade],
-              ['Skills', profile.skills],
-              ['Address', profile.address],
-              ['Emergency', [profile.emergencyName, profile.emergencyPhone].filter(Boolean).join(' ')],
-              ['Contract', `${profile.contractStart || '—'} to ${profile.contractEnd || '—'}`],
-              ['Assignment', profile.assignment || 'No current site'],
-              ...pay.map(([label, value]) => [label, value === '' || value === null ? '—' : `AED ${value}`]),
+              [t('Phone'), profile.phone],
+              [t('Nationality'), profile.nationality],
+              [t('Trade'), profile.trade],
+              [t('Skills'), profile.skills],
+              [t('Address'), profile.address],
+              [t('Emergency'), [profile.emergencyName, profile.emergencyPhone].filter(Boolean).join(' ')],
+              [t('Contract'), `${profile.contractStart || '—'} ${t('to')} ${profile.contractEnd || '—'}`],
+              [t('Assignment'), profile.assignment || t('No current site')],
+              ...pay.map(([label, value]) => [label, value === '' || value === null ? '—' : `${t('AED')} ${value}`]),
             ].map(([label, value]) => (
               <article className="stat-card" key={label}>
                 <div className="stat-card-top"><span className="stat-label">{label}</span></div>
@@ -108,11 +111,12 @@ export function MeProfile() {
           </div>
           {profile.pending ? (
             <div className="banner" style={{ marginTop: '0.75rem' }}>
-              Waiting for HR:
+              {t('Waiting for HR:')}
               <ul className="plain">
-                {Object.entries(profile.pending.fields).map(([key, value]) => (
-                  <li key={key}><strong>{labels[key] || key}</strong> · {value || '—'}</li>
-                ))}
+                {Object.entries(profile.pending.fields).map(([key, value]) => {
+                  const labels = getLabels(t);
+                  return <li key={key}><strong>{labels[key] || key}</strong> · {value || '—'}</li>;
+                })}
               </ul>
             </div>
           ) : null}
@@ -120,9 +124,9 @@ export function MeProfile() {
       ) : null}
 
       {tab === 'face' ? (
-        <SectionCard title={t('Face photo for clock')} lede="Used only for attendance matching on the clock page.">
+        <SectionCard title={t('Face photo for clock')} lede={t('Used only for attendance matching on the clock page.')}>
           <AuthImage className="thumb" src="/api/me/face-photo" alt="" onErrorHide />
-          <label>Upload face photo
+          <label>{t('Upload face photo')}
             <input type="file" accept="image/*" onChange={async (event) => {
               const file = event.target.files?.[0];
               if (!file) return;
@@ -135,9 +139,9 @@ export function MeProfile() {
                 canvas.height = bitmap.height;
                 canvas.getContext('2d').drawImage(bitmap, 0, 0);
                 const descriptor = await descriptorFromImage(canvas);
-                if (!descriptor) throw new Error('No face found in that photo. Try again in better light.');
+                if (!descriptor) throw new Error(t('No face found in that photo. Try again in better light.'));
                 await api.uploadMyFace({ photo: canvas.toDataURL('image/jpeg', 0.85), descriptor });
-                setMessage('Face photo saved for clock.');
+                setMessage(t('Face photo saved for clock.'));
               } catch (err) {
                 setError(err.message);
               } finally {
@@ -151,10 +155,10 @@ export function MeProfile() {
       {tab === 'change' ? (
         <SectionCard title={t('Ask HR to change a detail')}>
           {profile.pending ? (
-            <p className="hint">A change is already waiting for HR. You cannot send another until they decide.</p>
+            <p className="hint">{t('A change is already waiting for HR. You cannot send another until they decide.')}</p>
           ) : (
             <form className="grid" onSubmit={send}>
-              {Object.entries(labels).map(([key, label]) => (
+              {Object.entries(getLabels(t)).map(([key, label]) => (
                 <label key={key}>{label}
                   <input value={draft[key]} onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))} />
                 </label>

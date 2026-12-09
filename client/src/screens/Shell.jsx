@@ -109,13 +109,13 @@ function pathMatches(pathname, to, end) {
   return pathname === to || pathname.startsWith(`${to}/`);
 }
 
-function NavItem({ item, counts, t }) {
+function NavItem({ item, counts, t, iconOnly = false }) {
   const waiting = waitingCount(item, counts);
   const label = t(item.labelKey);
   return (
     <NavLink to={item.to} end={item.end} title={label} className="side-link">
       <Icon name={item.icon} />
-      <span className="nav-label">{label}</span>
+      {iconOnly ? null : <span className="nav-label">{label}</span>}
       {waiting > 0 ? <span className="nav-badge">{waiting}</span> : null}
     </NavLink>
   );
@@ -126,7 +126,7 @@ function AccountBlock({ user, t, signOut, className = '' }) {
     <div className={`side-account ${className}`.trim()}>
       <div className="side-account-who">
         <strong>{user.name}</strong>
-        <small>{user.roleLabel} · {t('app.hrSuffix')}</small>
+        <small>{t(user.roleLabel || user.role || 'Staff')} · {t('app.hrSuffix')}</small>
       </div>
       <div className="side-account-actions">
         <LangToggle />
@@ -272,7 +272,13 @@ export function Shell() {
           {visibleGroups.map((group) => {
             if (group.standalone) {
               return group.items.map((item) => (
-                <NavItem key={item.to} item={item} counts={counts} t={t} />
+                <NavItem
+                  key={item.to}
+                  item={item}
+                  counts={counts}
+                  t={t}
+                  iconOnly={railCollapsed && !mobileNavOpen}
+                />
               ));
             }
 
@@ -372,7 +378,7 @@ export function Shell() {
             </button>
             <div className="top-who-copy">
               <strong>{user.name}</strong>
-              <small>{user.roleLabel} · {t('app.hrSuffix')}</small>
+              <small>{t(user.roleLabel || user.role || 'Staff')} · {t('app.hrSuffix')}</small>
             </div>
           </div>
           <div className="top-actions top-actions-desktop">

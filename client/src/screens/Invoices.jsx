@@ -53,6 +53,7 @@ export function Invoices() {
     total: '0.00',
   });
   const [error, setError] = useState('');
+  const [prefillWarnings, setPrefillWarnings] = useState([]);
   const [jobOrderSummaries, setJobOrderSummaries] = useState([]);
   const [billingMode, setBillingMode] = useState('');
   const [pdfPreview, setPdfPreview] = useState(null);
@@ -95,6 +96,8 @@ export function Invoices() {
       const data = await api.invoicePrefill({ clientId: draft.clientId, period: draft.period });
       setBillingMode(data.billingMode || '');
       setJobOrderSummaries(data.jobOrders || []);
+      const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      setPrefillWarnings(warnings);
       setDraft(applyTotals({
         ...draft,
         clientId: String(data.clientId),
@@ -114,9 +117,12 @@ export function Invoices() {
         vat: draft.vat || '',
         notes: draft.notes,
       }));
-      toast.success(data.lines.length
-        ? `Prefillied ${data.lines.length} line(s) (${data.billingMode === 'job_orders' ? 'job orders' : 'hours'}).`
-        : 'No billable lines — add manually.');
+      if (warnings.length) toast.error(warnings[0]);
+      else {
+        toast.success(data.lines.length
+          ? `Prefillied ${data.lines.length} line(s) (${data.billingMode === 'job_orders' ? 'job orders' : 'hours'}).`
+          : 'No billable lines — add manually.');
+      }
     } catch (err) {
       setError(err.message);
       toast.error(err.message);
@@ -188,6 +194,11 @@ export function Invoices() {
         </div>
       </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
+      {prefillWarnings.length ? (
+        <div className="banner banner-bad">
+          {prefillWarnings.map((warning) => <p key={warning}>{warning}</p>)}
+        </div>
+      ) : null}
       {billingMode ? <p className="hint">{t('Last prefill mode:')}<strong>{billingMode === 'job_orders' ? 'Job orders' : 'Hours'}</strong></p> : null}
       {jobOrderSummaries.length ? (
         <div className="facts">

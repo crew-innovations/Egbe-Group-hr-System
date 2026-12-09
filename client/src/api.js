@@ -98,6 +98,7 @@ export async function fetchAuthedBlobUrl(pathOrUrl, portal) {
   else if (apiPath.startsWith('api/')) apiPath = `/${apiPath.slice(4)}`;
   if (!apiPath.startsWith('/')) apiPath = `/${apiPath}`;
   const headers = authHeaders(portal);
+  headers.Accept = 'image/*,application/octet-stream;q=0.8,*/*;q=0.5';
   const response = await fetch(`${base}${apiPath}`, {
     method: 'GET',
     credentials: 'include',
@@ -108,7 +109,12 @@ export async function fetchAuthedBlobUrl(pathOrUrl, portal) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.message || 'Could not load file.');
   }
-  return URL.createObjectURL(await response.blob());
+  const blob = await response.blob();
+  const type = String(blob.type || response.headers.get('content-type') || '');
+  if (type && !type.startsWith('image/') && !type.includes('octet-stream')) {
+    throw new Error('Could not load image.');
+  }
+  return URL.createObjectURL(blob);
 }
 
 export const api = {
@@ -331,7 +337,8 @@ export const api = {
   invoice: (id) => request(`/invoices/${id}`),
   invoicePrefill: (body) => request('/invoices/prefill', { method: 'POST', body }),
   generateInvoice: (body) => request('/invoices/generate', { method: 'POST', body }),
-  finaliseInvoice: (id) => request(`/invoices/${id}/finalise`, { method: 'POST', body: {} }),
+  finaliseInvoice: (id, body = {}) => request(`/invoices/${id}/finalise`, { method: 'POST', body }),
+  deleteInvoice: (id) => request(`/invoices/${id}`, { method: 'DELETE' }),
   payInvoice: (id, body) => request(`/invoices/${id}/payments`, { method: 'POST', body }),
   invoicesAged: () => request('/invoices/aged'),
   marginReport: (period) => request(

@@ -3,7 +3,8 @@ import { fetchAuthedBlobUrl } from '../api';
 
 /**
  * Loads protected /api image routes with the same Bearer + cookie auth as JSON calls.
- * Plain <img src="/api/..."> breaks on live when the session is Bearer-only.
+ * Plain <img src="/api/..."> breaks on live when the session is Bearer-only
+ * (and when privacy browsers strip Referer so portal cookies are not selected).
  */
 export function AuthImage({
   src,

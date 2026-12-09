@@ -3,6 +3,35 @@ import { useT } from '../i18n';
 
 const defaultCenter = [25.2697, 55.3095];
 
+/** Public raster basemaps — OSM.org is often blocked; Esri + OSM.fr are more reliable. */
+const TILE_LAYERS = [
+  {
+    id: 'esri',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    options: {
+      attribution: 'Tiles &copy; Esri',
+      maxZoom: 19,
+    },
+  },
+  {
+    id: 'osm-fr',
+    url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+    options: {
+      attribution: '&copy; OpenStreetMap contributors, Tiles &copy; HOT',
+      maxZoom: 19,
+      subdomains: 'abc',
+    },
+  },
+  {
+    id: 'osm',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    options: {
+      attribution: '&copy; OpenStreetMap',
+      maxZoom: 19,
+    },
+  },
+];
+
 function refreshMap(map) {
   if (!map) return;
   map.invalidateSize({ animate: false });
@@ -23,6 +52,9 @@ export function SiteMapPicker({
   const circleRef = useRef(null);
   const leafletRef = useRef(null);
   const pinIconRef = useRef(null);
+  const tileLayerRef = useRef(null);
+  const tileIndexRef = useRef(0);
+  const tileErrorsRef = useRef(0);
   const onChangeRef = useRef(onChange);
   const [tileError, setTileError] = useState('');
   const [ready, setReady] = useState(false);
@@ -60,15 +92,36 @@ export function SiteMapPicker({
         zoom: Number.isFinite(Number(lat)) ? 16 : 12,
         scrollWheelZoom: true,
       });
-      const tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap',
-        maxZoom: 19,
-      });
-      tiles.on('tileerror', () => {
-        setTileError('Map tiles failed to load. Check network access to OpenStreetMap, then refresh.');
-      });
-      tiles.on('load', () => setTileError(''));
-      tiles.addTo(map);
+
+      function addTiles(index) {
+        const spec = TILE_LAYERS[index] || TILE_LAYERS[0];
+        tileIndexRef.current = index;
+        tileErrorsRef.current = 0;
+        if (tileLayerRef.current) {
+          map.removeLayer(tileLayerRef.current);
+          tileLayerRef.current = null;
+        }
+        const tiles = L.tileLayer(spec.url, {
+          ...spec.options,
+          crossOrigin: true,
+        });
+        tiles.on('tileerror', () => {
+          tileErrorsRef.current += 1;
+          if (tileErrorsRef.current < 4) return;
+          const next = tileIndexRef.current + 1;
+          if (next < TILE_LAYERS.length) {
+            setTileError(`Map source unavailable — trying backup tiles…`);
+            addTiles(next);
+            return;
+          }
+          setTileError('Map tiles failed to load. Check network access, then refresh.');
+        });
+        tiles.on('load', () => setTileError(''));
+        tiles.addTo(map);
+        tileLayerRef.current = tiles;
+      }
+
+      addTiles(0);
       mapObj.current = map;
       setReady(true);
 
@@ -129,6 +182,7 @@ export function SiteMapPicker({
       mapObj.current = null;
       markerRef.current = null;
       circleRef.current = null;
+      tileLayerRef.current = null;
       setReady(false);
     };
     // Mount once; lat/lng sync happens in the effect below.

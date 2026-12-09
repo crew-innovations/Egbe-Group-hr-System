@@ -14,11 +14,12 @@ const MUTED = '#5c6b60';
 const LINE = '#d7e4d4';
 
 const DEFAULT_COMPANY = {
-  name: 'EGBE Group',
-  legal: 'EGBE Group LLC',
+  name: 'EGBE GROUP',
+  legal: 'EGBE TECHNICAL SERVICES',
   tagline: 'Workforce · Payroll · Client billing',
-  address: 'United Arab Emirates',
-  trn: '',
+  address: 'Biz business Entrance 01- office # 101 Salah Al dinst -Deria Dubai\n- UAE Seven solaire building M11, office 04 Al mamzar Dubai UAE.',
+  trn: '104119354900003',
+  vat: '104119354900003',
   phone: '',
   email: '',
   bankName: '',
@@ -27,6 +28,134 @@ const DEFAULT_COMPANY = {
   bankAccountNumber: '',
   bankSwift: '',
 };
+
+const INVOICE_GREEN = '#71913d';
+const INVOICE_GOLD = '#c9ba2f';
+const INVOICE_HEADER_FILL = '#d9dfef';
+const INVOICE_INK = '#000000';
+const INVOICE_MUTED = '#202020';
+
+function invoiceAsset(...names) {
+  for (const name of names) {
+    const candidates = [
+      path.resolve(__dirname, '../assets', name),
+      path.resolve(__dirname, '../../client/public', name),
+      path.resolve(__dirname, '../../client/dist', name),
+      path.resolve(__dirname, '../uploads', name),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+function formatInvoiceDate(value) {
+  const date = value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) {
+    const now = new Date();
+    return `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+  }
+  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
+}
+
+function monthNameFromPeriod(period, fallbackDate) {
+  const raw = String(period || '').trim();
+  if (/^\d{4}-\d{2}$/.test(raw)) {
+    const [year, mon] = raw.split('-').map(Number);
+    return new Intl.DateTimeFormat('en-GB', { month: 'long' }).format(new Date(year, mon - 1, 1));
+  }
+  if (raw) return raw;
+  const date = fallbackDate ? new Date(fallbackDate) : new Date();
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', { month: 'long' }).format(date);
+}
+
+function parseInvoiceLineWorker(line) {
+  const desc = String(line.description || line.workerName || line.worker_name || '').trim();
+  const parts = desc.split('·').map((part) => part.trim()).filter(Boolean);
+  let name = desc || '—';
+  let date = '';
+  if (parts.length >= 3 && /^JO#?\d+/i.test(parts[0])) {
+    name = parts[1] || name;
+    date = parts[2] || '';
+  } else if (parts.length >= 2) {
+    name = parts[0] || name;
+    date = parts[1] || '';
+  }
+  return {
+    name: String(name).replace(/\s+/g, ' ').trim() || '—',
+    date: String(date).slice(0, 10),
+    hours: Number(line.hours || 0),
+    billRate: money(line.billRate || line.bill_rate),
+    amount: money(line.amount),
+  };
+}
+
+/** Collapse stored invoice lines into the official employee-row template shape. */
+function buildOfficialInvoiceRows(lines, settings = {}) {
+  const dayHours = Number(settings.standardDayHours || 8) || 8;
+  const workingDays = Number(settings.invoiceWorkingDays || 26) || 26;
+  const byWorker = new Map();
+
+  for (const line of lines || []) {
+    const parsed = parseInvoiceLineWorker(line);
+    const key = parsed.name.toLowerCase();
+    if (!byWorker.has(key)) {
+      byWorker.set(key, {
+        name: parsed.name,
+        dates: new Set(),
+        hours: 0,
+        amount: 0,
+        rateSamples: [],
+      });
+    }
+    const row = byWorker.get(key);
+    if (parsed.date) row.dates.add(parsed.date);
+    row.hours += parsed.hours;
+    row.amount += parsed.amount;
+    if (parsed.billRate > 0) row.rateSamples.push(parsed.billRate);
+  }
+
+  const rows = [...byWorker.values()].map((row) => {
+    const dutyFromDates = row.dates.size;
+    const dutyFromHours = row.hours > 0 ? Math.round((row.hours / dayHours) * 100) / 100 : 0;
+    const dutyDays = dutyFromDates || dutyFromHours || (row.amount > 0 ? 1 : 0);
+    const avgHourly = row.rateSamples.length
+      ? row.rateSamples.reduce((sum, value) => sum + value, 0) / row.rateSamples.length
+      : 0;
+    let dailyRate = 0;
+    if (dutyDays > 0 && row.amount > 0) dailyRate = row.amount / dutyDays;
+    else if (avgHourly > 0) dailyRate = avgHourly * dayHours;
+    const monthlySalary = dailyRate > 0 ? dailyRate * workingDays : 0;
+    return {
+      name: row.name,
+      monthlySalary,
+      dutyDays,
+      dailyRate,
+      netSalary: row.amount,
+    };
+  });
+
+  return { rows, workingDays };
+}
+
+function drawInvoiceBrandBar(doc, y, width = 552) {
+  const bar = invoiceAsset('invoice-bar.png');
+  if (bar) {
+    try {
+      doc.image(bar, 22, y, { width, height: 14 });
+      return y + 18;
+    } catch {
+      /* fall through */
+    }
+  }
+  doc.save();
+  doc.rect(22, y, width, 11).fill(INVOICE_GREEN);
+  doc.rect(22, y + 11, width, 2.5).fill(INVOICE_GOLD);
+  doc.restore();
+  return y + 18;
+}
 
 function resolveCompany(company) {
   return { ...DEFAULT_COMPANY, ...(company || {}) };
@@ -306,151 +435,264 @@ export function buildPayslipPdf(payload) {
 }
 
 export function buildInvoicePdf(payload) {
-  const doc = new PDFDocument({ size: 'A4', margin: 40 });
+  const doc = new PDFDocument({
+    size: [597, 843],
+    margin: 22,
+  });
   const buffers = [];
   doc.on('data', (chunk) => buffers.push(chunk));
 
   const invoice = payload.invoice || {};
   const client = payload.client || {};
   const company = resolveCompany(payload.company);
+  const settings = payload.settings || {};
   const lines = Array.isArray(payload.lines) ? payload.lines : [];
-  const balance = money(invoice.total) - money(invoice.paidTotal || invoice.paid_total);
-  const issued = invoice.issuedAt || invoice.issued_at
-    ? new Date(invoice.issuedAt || invoice.issued_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-    : '';
-  const period = invoice.period || '';
-  const due = invoice.dueDate || invoice.due_date || '';
+  const { rows: employeeRows, workingDays } = buildOfficialInvoiceRows(lines, settings);
 
-  const logo = findLogo();
-  const top = 36;
+  const issuedAt = invoice.issuedAt || invoice.issued_at || invoice.createdAt || invoice.created_at || new Date();
+  const invoiceDate = formatInvoiceDate(issuedAt);
+  const periodMonth = monthNameFromPeriod(invoice.period, issuedAt);
+  const dutyMonthLabel = periodMonth || 'Month';
+  const invoiceNo = invoice.number || `INV-${invoice.id || ''}`;
+  const clientName = client.legalName || client.legal_name || invoice.clientName || invoice.client_name || 'Client';
+  const clientAddress = String(client.address || '').trim();
+  const companyTrn = String(company.trn || DEFAULT_COMPANY.trn).trim();
+  // Invoice "VAT;…" line comes from Settings (companyVat), same as address / TRN.
+  const companyVat = String(company.vat || company.trn || DEFAULT_COMPANY.vat || DEFAULT_COMPANY.trn).trim();
+  const companyAddress = String(company.address || DEFAULT_COMPANY.address).trim();
+
+  const pageWidth = doc.page.width;
+  const contentLeft = 22;
+  const contentRight = pageWidth - 22;
+  const contentWidth = contentRight - contentLeft;
+
+  // --- Header: logo + company address ---
+  const logo = invoiceAsset('invoice-logo.png', 'egbe-logo.png') || findLogo();
   if (logo) {
-    try { doc.image(logo, 48, top, { fit: [44, 44] }); }
-    catch { drawBrandMark(doc, 48, top, 44); }
-  } else {
-    drawBrandMark(doc, 48, top, 44);
-  }
-
-  doc.fillColor(GREEN_DEEP).font('Helvetica-Bold').fontSize(15).text(company.name || company.legal, 104, top + 2);
-  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5)
-    .text([company.legal, company.address, company.trn ? `TRN ${company.trn}` : null].filter(Boolean).join('\n'), 104, top + 20, { width: 250 });
-
-  doc.fillColor(GREEN_DEEP).font('Helvetica-Bold').fontSize(18)
-    .text('TAX INVOICE', 320, top + 2, { width: 228, align: 'right' });
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(11)
-    .text(invoice.number || `INV-${invoice.id || ''}`, 320, top + 26, { width: 228, align: 'right' });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5)
-    .text([
-      issued ? `Issued ${issued}` : null,
-      period ? `Period ${period}` : null,
-      due ? `Due ${due}` : null,
-      invoice.status ? `Status ${String(invoice.status).replace(/_/g, ' ')}` : null,
-    ].filter(Boolean).join('\n'), 320, top + 42, { width: 228, align: 'right' });
-
-  doc.rect(48, 100, 500, 3).fill(GREEN);
-  doc.rect(48, 103, 110, 2).fill(GOLD);
-
-  let y = 118;
-  doc.rect(48, y, 240, 108).fill('#f4faf3');
-  doc.rect(308, y, 240, 108).fill('#eef6ea');
-  doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.5).text('BILL TO', 60, y + 12);
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(12)
-    .text(client.legalName || client.legal_name || invoice.clientName || 'Client', 60, y + 28, { width: 216 });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(9)
-    .text([
-      client.trn ? `TRN ${client.trn}` : null,
-      client.address || null,
-      client.paymentTerms || client.payment_terms ? `Terms: ${client.paymentTerms || client.payment_terms}` : null,
-    ].filter(Boolean).join('\n') || '—', 60, y + 50, { width: 216 });
-
-  doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.5).text('FROM', 320, y + 12);
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(11).text(company.legal, 320, y + 28, { width: 216 });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(9)
-    .text([
-      company.address || null,
-      company.trn ? `TRN ${company.trn}` : null,
-      company.phone ? `Tel ${company.phone}` : null,
-      company.email || null,
-    ].filter(Boolean).join('\n'), 320, y + 50, { width: 216 });
-
-  y = 246;
-  const columns = [
-    { label: '#', width: 28 },
-    { label: 'Description', width: 210 },
-    { label: 'Hours', width: 58, align: 'right' },
-    { label: 'Rate (AED)', width: 90, align: 'right' },
-    { label: 'Amount (AED)', width: 106, align: 'right' },
-  ];
-  y = tableHeader(doc, y, columns);
-
-  if (!lines.length) {
-    doc.fillColor(MUTED).font('Helvetica').fontSize(9).text('No line items on this invoice.', 52, y + 4);
-    y += 24;
-  }
-
-  lines.forEach((line, index) => {
-    if (y > 640) {
-      drawFooter(doc, `${company.legal} tax invoice. Amounts are in AED.`);
-      doc.addPage();
-      y = drawHeader(doc, { title: 'Tax Invoice (cont.)', number: invoice.number || '', company });
-      y = tableHeader(doc, y, columns);
+    try {
+      doc.image(logo, contentLeft + 4, 18, { fit: [78, 78] });
+    } catch {
+      drawBrandMark(doc, contentLeft + 8, 28, 58);
     }
-    const rowH = Math.max(20, Math.ceil(String(line.description || '').length / 42) * 12 + 8);
-    if (index % 2 === 0) doc.rect(48, y - 2, 500, rowH).fill('#f8fbf7');
-    doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(String(index + 1), 52, y + 2, { width: 24 });
-    doc.fillColor(INK).font('Helvetica').fontSize(9)
-      .text(String(line.description || '—'), 80, y + 2, { width: 204 });
-    doc.text(line.hours != null && line.hours !== '' ? String(line.hours) : '—', 284, y + 2, { width: 58, align: 'right' });
-    doc.text(moneyCell(line.billRate || line.bill_rate), 342, y + 2, { width: 90, align: 'right' });
-    doc.font('Helvetica-Bold').text(moneyCell(line.amount), 432, y + 2, { width: 106, align: 'right' });
-    y += rowH;
-  });
+  } else {
+    drawBrandMark(doc, contentLeft + 8, 28, 58);
+  }
 
+  doc.fillColor(INVOICE_INK).font('Times-Roman').fontSize(11)
+    .text(companyAddress, 250, 34, {
+      width: contentRight - 250,
+      align: 'left',
+      lineGap: 2,
+    });
+
+  let y = drawInvoiceBrandBar(doc, 100, contentWidth);
+
+  // --- Title / date / invoice meta ---
+  y += 18;
+  doc.fillColor(INVOICE_INK).font('Times-Roman').fontSize(18)
+    .text('TAX INVOICE', contentLeft, y, { width: contentWidth, align: 'center' });
+  y += 24;
+  doc.font('Times-Roman').fontSize(16)
+    .text(invoiceDate, contentLeft, y, { width: contentWidth, align: 'right' });
+
+  y += 28;
+  doc.font('Helvetica-Bold').fontSize(11.5)
+    .text(`Invoice No: ${invoiceNo}`, contentLeft, y, { width: 280 });
+  if (companyTrn) {
+    doc.font('Helvetica-Bold').fontSize(11.5)
+      .text(`TRN NO: ${companyTrn}`, contentLeft, y, { width: contentWidth, align: 'right' });
+  }
+
+  y += 24;
+  doc.font('Helvetica').fontSize(10).fillColor(INVOICE_INK)
+    .text(clientName, contentLeft, y, { width: 360 });
   y += 14;
-  const summaryTop = y;
-  doc.rect(48, summaryTop, 268, 118).strokeColor(LINE).stroke();
-  doc.fillColor(GREEN_DEEP).font('Helvetica-Bold').fontSize(9).text('PAYMENT DETAILS', 60, summaryTop + 12);
-  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5)
-    .text(`Payment terms: ${client.paymentTerms || client.payment_terms || 'As agreed'}`, 60, summaryTop + 30, { width: 244 });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5)
-    .text(`Amount in words: ${amountInWords(invoice.total, 'AED')}`, 60, summaryTop + 48, { width: 244 });
-  if (invoice.notes) {
-    doc.text(`Notes: ${invoice.notes}`, 60, summaryTop + 72, { width: 244 });
+  if (clientAddress) {
+    const addressHeight = doc.heightOfString(clientAddress, { width: 360 });
+    doc.text(clientAddress, contentLeft, y, { width: 360 });
+    y += Math.max(14, addressHeight + 2);
   }
-  const bankLines = [
-    company.bankName ? `Bank: ${company.bankName}` : null,
-    company.bankAccountName ? `Account: ${company.bankAccountName}` : null,
-    company.bankIban ? `IBAN: ${company.bankIban}` : null,
-    company.bankAccountNumber ? `A/C: ${company.bankAccountNumber}` : null,
-    company.bankSwift ? `SWIFT: ${company.bankSwift}` : null,
-  ].filter(Boolean);
-  if (bankLines.length) {
-    doc.fillColor(GREEN_DEEP).font('Helvetica-Bold').fontSize(8).text('Bank', 60, summaryTop + 92);
-    doc.fillColor(MUTED).font('Helvetica').fontSize(8).text(bankLines.join(' · '), 90, summaryTop + 92, { width: 214 });
+  doc.text('DUBAI | UNITED ARAB EMIRATES', contentLeft, y, { width: 360 });
+  y += 16;
+  // Reference template: "VAT;{number}" under client block — number from Settings companyVat.
+  if (companyVat) {
+    doc.fillColor(INVOICE_MUTED).font('Helvetica').fontSize(10)
+      .text(`VAT;${companyVat}`, contentLeft, y, { width: 360 });
+    y += 18;
   }
 
-  doc.rect(328, summaryTop, 220, 118).fill(GREEN_DEEP);
-  const rows = [
-    ['Subtotal', moneyText(invoice.subtotal)],
-    ['VAT', moneyText(invoice.vat)],
-    ['Total', moneyText(invoice.total)],
-    ['Paid', moneyText(invoice.paidTotal || invoice.paid_total)],
-    ['Balance due', moneyText(balance)],
+  y += 8;
+  doc.fillColor(INVOICE_INK).font('Helvetica-Bold').fontSize(16)
+    .text(
+      periodMonth ? `Invoice for the month of ${periodMonth}` : 'TAX INVOICE',
+      contentLeft,
+      y,
+      { width: contentWidth, align: 'center' },
+    );
+  y += 28;
+
+  // --- Employee table ---
+  const cols = [
+    { key: 'no', x: contentLeft, width: 24 },
+    { key: 'name', x: contentLeft + 24, width: 118 },
+    { key: 'monthly', x: contentLeft + 142, width: 105 },
+    { key: 'days', x: contentLeft + 247, width: 85 },
+    { key: 'daily', x: contentLeft + 332, width: 114 },
+    { key: 'net', x: contentLeft + 446, width: contentWidth - 446 },
   ];
-  rows.forEach(([label, value], index) => {
-    const rowY = summaryTop + 12 + index * 18;
-    const emphasize = label === 'Total' || label === 'Balance due';
-    doc.fillColor(emphasize ? GOLD : '#ffffff')
-      .font(emphasize ? 'Helvetica-Bold' : 'Helvetica')
-      .fontSize(10)
-      .text(label, 340, rowY, { width: 90 })
-      .text(`${value} AED`, 420, rowY, { width: 116, align: 'right' });
+  const headerHeight = 28;
+  const rowHeight = 16;
+
+  function drawTableGrid(topY, bottomY) {
+    doc.save();
+    doc.lineWidth(0.6).strokeColor('#808080');
+    doc.rect(contentLeft, topY, contentWidth, bottomY - topY).stroke();
+    for (const col of cols.slice(1)) {
+      doc.moveTo(col.x, topY).lineTo(col.x, bottomY).stroke();
+    }
+    doc.restore();
+  }
+
+  function drawHeaderRow(topY) {
+    doc.save();
+    doc.rect(contentLeft, topY, contentWidth, headerHeight).fill(INVOICE_HEADER_FILL);
+    doc.restore();
+    drawTableGrid(topY, topY + headerHeight);
+    doc.fillColor(INVOICE_INK).font('Helvetica-Bold').fontSize(11);
+    doc.text('No.', cols[0].x + 4, topY + 8, { width: cols[0].width - 6, align: 'center' });
+    doc.text('Employee Name', cols[1].x + 4, topY + 8, { width: cols[1].width - 8 });
+    doc.text('Monthly Salary\n(AED)', cols[2].x + 4, topY + 3, { width: cols[2].width - 8, align: 'center', lineGap: 0 });
+    doc.text(`Duty days\n(${dutyMonthLabel})`, cols[3].x + 4, topY + 3, { width: cols[3].width - 8, align: 'center', lineGap: 0 });
+    doc.text('Daily rate', cols[4].x + 4, topY + 8, { width: cols[4].width - 8, align: 'center' });
+    doc.text('Net Salary (AED)', cols[5].x + 4, topY + 8, { width: cols[5].width - 8, align: 'center' });
+    return topY + headerHeight;
+  }
+
+  function ensureTableSpace(needed) {
+    if (y + needed <= doc.page.height - 120) return;
+    drawInvoiceBrandBar(doc, doc.page.height - 34, contentWidth);
+    doc.addPage({ size: [597, 843], margin: 22 });
+    y = drawInvoiceBrandBar(doc, 24, contentWidth) + 12;
+    y = drawHeaderRow(y);
+  }
+
+  y = drawHeaderRow(y);
+
+  let totalMonthly = 0;
+  let totalDays = 0;
+  let totalNet = 0;
+  let sampleMonthly = 0;
+  let sampleDaily = 0;
+
+  if (!employeeRows.length) {
+    ensureTableSpace(rowHeight);
+    const top = y;
+    y += rowHeight;
+    drawTableGrid(top, y);
+    doc.fillColor(INVOICE_MUTED).font('Helvetica').fontSize(10)
+      .text('No employee lines on this invoice.', cols[1].x + 4, top + 3, { width: 300 });
+  }
+
+  employeeRows.forEach((row, index) => {
+    ensureTableSpace(rowHeight);
+    const top = y;
+    y += rowHeight;
+    drawTableGrid(top, y);
+    doc.fillColor(INVOICE_INK).font('Helvetica').fontSize(11);
+    doc.text(String(index + 1), cols[0].x + 2, top + 2, { width: cols[0].width - 4, align: 'center' });
+    doc.text(row.name, cols[1].x + 4, top + 2, { width: cols[1].width - 8 });
+    doc.text(moneyText(row.monthlySalary), cols[2].x + 4, top + 2, { width: cols[2].width - 8, align: 'right' });
+    doc.text(String(row.dutyDays), cols[3].x + 4, top + 2, { width: cols[3].width - 8, align: 'center' });
+    doc.text(moneyText(row.dailyRate), cols[4].x + 4, top + 2, { width: cols[4].width - 8, align: 'right' });
+    doc.text(moneyText(row.netSalary), cols[5].x + 4, top + 2, { width: cols[5].width - 8, align: 'right' });
+    totalMonthly += Number(row.monthlySalary || 0);
+    totalDays += Number(row.dutyDays || 0);
+    totalNet += Number(row.netSalary || 0);
+    if (!sampleMonthly && row.monthlySalary) sampleMonthly = row.monthlySalary;
+    if (!sampleDaily && row.dailyRate) sampleDaily = row.dailyRate;
   });
 
-  y = summaryTop + 136;
-  doc.fillColor(MUTED).font('Helvetica').fontSize(8)
-    .text('This is a computer-generated tax invoice from EGBE Group. Amounts are in AED.', 48, y, { width: 500 });
+  ensureTableSpace(rowHeight);
+  {
+    const top = y;
+    y += rowHeight;
+    drawTableGrid(top, y);
+    doc.fillColor(INVOICE_INK).font('Helvetica-Bold').fontSize(11);
+    doc.text('TOTAL', cols[1].x + 4, top + 2, { width: cols[1].width - 8 });
+    doc.text(moneyText(totalMonthly), cols[2].x + 4, top + 2, { width: cols[2].width - 8, align: 'right' });
+    doc.text(String(totalDays), cols[3].x + 4, top + 2, { width: cols[3].width - 8, align: 'center' });
+    doc.text(moneyText(totalNet), cols[5].x + 4, top + 2, { width: cols[5].width - 8, align: 'right' });
+  }
 
-  drawFooter(doc, `${company.legal} tax invoice · Amounts in AED.`);
+  // --- Summary block (official template) ---
+  y += 28;
+  const vatAmount = money(invoice.vat);
+  const payable = money(invoice.total) || (totalNet + vatAmount);
+  const monthlyPerEmployee = sampleMonthly || (sampleDaily ? sampleDaily * workingDays : 0);
+  const dailyProRata = sampleDaily || (monthlyPerEmployee ? monthlyPerEmployee / workingDays : 0);
+  const summaryRows = [
+    ['Monthly salary per employee', moneyText(monthlyPerEmployee)],
+    [`Daily pro-rata rate (AED ${moneyText(monthlyPerEmployee)} ÷ ${workingDays})`, moneyText(dailyProRata)],
+    ['Total duty days', String(totalDays)],
+    ['Vat', moneyText(vatAmount)],
+    ['Total amount payable', moneyText(payable)],
+  ];
+
+  const summaryWidth = 320;
+  const summaryLeft = contentLeft + 8;
+  const summaryValueWidth = 100;
+  const summaryLabelWidth = summaryWidth - summaryValueWidth;
+  const summaryPadX = 6;
+  const summaryPadY = 3;
+  const summaryFontSize = 11;
+  let summaryY = y;
+  summaryRows.forEach((pair) => {
+    doc.font('Helvetica').fontSize(summaryFontSize);
+    const labelHeight = Math.max(
+      12,
+      doc.heightOfString(pair[0], { width: summaryLabelWidth - summaryPadX * 2 }),
+    );
+    const valueHeight = Math.max(
+      12,
+      doc.heightOfString(pair[1], { width: summaryValueWidth - summaryPadX * 2 }),
+    );
+    const rowHeight = Math.max(16, Math.ceil(Math.max(labelHeight, valueHeight) + summaryPadY * 2));
+    doc.save();
+    doc.lineWidth(0.6).strokeColor('#808080');
+    doc.rect(summaryLeft, summaryY, summaryLabelWidth, rowHeight).stroke();
+    doc.rect(summaryLeft + summaryLabelWidth, summaryY, summaryValueWidth, rowHeight).stroke();
+    doc.restore();
+    doc.fillColor(INVOICE_INK).font('Helvetica').fontSize(summaryFontSize)
+      .text(pair[0], summaryLeft + summaryPadX, summaryY + summaryPadY, {
+        width: summaryLabelWidth - summaryPadX * 2,
+      })
+      .text(pair[1], summaryLeft + summaryLabelWidth + summaryPadX, summaryY + summaryPadY, {
+        width: summaryValueWidth - summaryPadX * 2,
+        align: 'right',
+      });
+    summaryY += rowHeight;
+  });
+  y = summaryY + 22;
+
+  const words = amountInWords(payable, 'AED').replace(/^AED\s+/i, '').replace(/\s+Only$/i, ' Only');
+  doc.fillColor(INVOICE_INK).font('Helvetica').fontSize(11)
+    .text('Total in Dirham:   ', contentLeft, y, { continued: true })
+    .font('Helvetica-Bold').fontSize(13.5)
+    .text(words, { continued: true })
+    .font('Helvetica').fontSize(11)
+    .text('   .');
+
+  // Stamp / seal
+  const stamp = invoiceAsset('invoice-stamp.png');
+  if (stamp) {
+    try {
+      doc.image(stamp, contentLeft + 8, doc.page.height - 150, { fit: [120, 110] });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  drawInvoiceBrandBar(doc, doc.page.height - 34, contentWidth);
   doc.end();
 
   return new Promise((resolve, reject) => {

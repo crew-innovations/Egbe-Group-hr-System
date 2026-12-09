@@ -57,7 +57,7 @@ export function MeTimesheets() {
     <ListShell
       eyebrow={t('Operations')}
       title={t('Timesheets')}
-      lede="Recorded hours for the selected period — the same lines HR reviews on Timesheets."
+      lede={t('Recorded hours for the selected period — the same lines HR reviews on Timesheets.')}
       secondary={<Link className="button button-quiet" to="/me/shifts">{t('My shifts')}</Link>}
       stats={[
         { key: 'hours', label: t('Total hours'), value: hours.hours, tone: 'green', icon: 'H' },
@@ -88,7 +88,7 @@ export function MeTimesheets() {
             ))}
           </div>
           {range === 'month' ? (
-            <label>Month
+            <label>{t('Month')}
               <input
                 type="month"
                 value={anchor.slice(0, 7)}
@@ -99,7 +99,7 @@ export function MeTimesheets() {
               />
             </label>
           ) : (
-            <label>{range === 'day' ? 'Date' : 'Week starting'}
+            <label>{range === 'day' ? t('Date') : t('Week starting')}
               <input
                 type="date"
                 value={anchor}
@@ -116,18 +116,18 @@ export function MeTimesheets() {
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
       {tab === 'roster' ? (
-        <SectionCard title={t('Week shifts')} lede="Tap a shift for details, map, and accept/reject. Full month board is on My shifts.">
+        <SectionCard title={t('Week shifts')} lede={t('Tap a shift for details, map, and accept/reject. Full month board is on My shifts.')}>
           {range === 'week' ? (
             <MyShiftsWeek initialWeek={anchor} showToolbar onChanged={() => load(range, anchor)} />
           ) : (
             <p className="hint">
-              Choose Week above, or open <Link to="/me/shifts">{t('My shifts')}</Link> for the month board.
+              {t('Choose Week above, or open')} <Link to="/me/shifts">{t('My shifts')}</Link> {t('for the month board.')}.
             </p>
           )}
         </SectionCard>
       ) : (
-        <SectionCard title={t('Hours')} lede={`Total: ${hours.hours} hours`}>
-          {hours.timesheets.length === 0 ? <div className="empty-card">No hours recorded in this {range} yet.</div> : (
+        <SectionCard title={t('Hours')} lede={`${t('Total')}: ${hours.hours} ${t('hours')}`}>
+          {hours.timesheets.length === 0 ? <div className="empty-card">{t('No hours recorded in this')} {range} {t('yet.')}.</div> : (
             <div className="table-wrap">
               <table>
                 <thead>

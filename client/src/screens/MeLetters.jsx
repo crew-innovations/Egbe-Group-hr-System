@@ -5,10 +5,10 @@ import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 
-function statusText(status) {
-  if (status === 'approved') return 'Ready';
-  if (status === 'refused') return 'Refused';
-  return 'Pending';
+function statusText(t, status) {
+  if (status === 'approved') return t('Ready');
+  if (status === 'refused') return t('Refused');
+  return t('Pending');
 }
 
 export function MeLetters() {
@@ -36,12 +36,12 @@ export function MeLetters() {
     event.preventDefault();
     setError('');
     setMessage('');
-    try {
-      await api.requestLetter({ type, note });
-      setNote('');
-      setMessage('Request sent. HR will mark it ready or refused.');
-      setTab('list');
-      load();
+      try {
+        await api.requestLetter({ type, note });
+        setNote('');
+        setMessage(t('Request sent. HR will mark it ready or refused.'));
+        setTab('list');
+        load();
     } catch (err) {
       setError(err.message);
     }
@@ -51,7 +51,7 @@ export function MeLetters() {
     <ListShell
       eyebrow={t('Letters')}
       title={t('Ask HR for a letter')}
-      lede="Salary certificate, NOC, experience, or other letter."
+      lede={t('Salary certificate, NOC, experience, or other letter.')}
       primary={<button className="button" type="button" onClick={() => setTab('request')}>{t('New request')}</button>}
       stats={[
         { key: 'all', label: t('All'), value: counts.all, tone: 'green', icon: 'L' },
@@ -71,7 +71,7 @@ export function MeLetters() {
       {tab === 'request' ? (
         <SectionCard title={t('New letter request')}>
           <form className="grid" onSubmit={send}>
-            <label>Letter
+            <label>{t('Letter')}
               <select value={type} onChange={(event) => setType(event.target.value)}>
                 <option value="salary">{t('Salary certificate')}</option>
                 <option value="noc">{t('No-objection certificate')}</option>
@@ -79,7 +79,7 @@ export function MeLetters() {
                 <option value="other">{t('Other / general letter')}</option>
               </select>
             </label>
-            <label style={{ gridColumn: '1 / -1' }}>Note
+            <label style={{ gridColumn: '1 / -1' }}>{t('Note')}
               <textarea value={note} onChange={(event) => setNote(event.target.value)} />
             </label>
             <div className="form-actions">
@@ -90,7 +90,7 @@ export function MeLetters() {
         </SectionCard>
       ) : (
         <SectionCard title={t('Your letters')}>
-          {letters.length === 0 ? <div className="empty-card">No letters yet.</div> : (
+          {letters.length === 0 ? <div className="empty-card">{t('No letters yet.')}</div> : (
             <div className="table-wrap">
               <table>
                 <thead>
@@ -100,7 +100,7 @@ export function MeLetters() {
                   {letters.map((letter) => (
                     <tr key={letter.id}>
                       <td><Link to={`/me/letters/${letter.id}`}><strong>{letter.typeLabel}</strong></Link></td>
-                      <td><span className={letter.status === 'refused' ? 'pill pill-bad' : letter.status === 'approved' ? 'pill' : 'pill pill-warn'}>{statusText(letter.status)}</span></td>
+                      <td><span className={letter.status === 'refused' ? 'pill pill-bad' : letter.status === 'approved' ? 'pill' : 'pill pill-warn'}>{statusText(t, letter.status)}</span></td>
                       <td>
                         {letter.status === 'approved' && letter.hasFile
                           ? <Link to={`/me/letters/${letter.id}`}>{t('Preview / download')}</Link>

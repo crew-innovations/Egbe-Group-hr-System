@@ -13,9 +13,9 @@ function bandClass(band) {
   return '';
 }
 
-function bandText(band) {
-  if (band === 'expired') return 'Expired';
-  if (band) return `Within ${band} days`;
+function bandText(t, band) {
+  if (band === 'expired') return t('Expired');
+  if (band) return `${t('Within')} ${band} ${t('days')}`;
   return '';
 }
 
@@ -57,7 +57,7 @@ export function MeDocuments() {
       const result = await api.saveMyDocument(draft);
       apply(result);
       setDraft(emptyDraft);
-      setMessage(draft.docId ? 'Document updated.' : 'Document uploaded.');
+      setMessage(draft.docId ? t('Document updated.') : t('Document uploaded.'));
       setTab('list');
     } catch (err) {
       setError(err.message);
@@ -68,7 +68,7 @@ export function MeDocuments() {
     <ListShell
       eyebrow={t('Vault')}
       title={t('Documents')}
-      lede="Upload and update your files. Expiry within 90 days is flagged."
+      lede={t('Upload and update your files. Expiry within 90 days is flagged.')}
       primary={<button className="button" type="button" onClick={() => { setDraft(emptyDraft); setTab('upload'); }}>{t('Upload')}</button>}
       stats={[
         { key: 'all', label: t('Documents'), value: documents.length, tone: 'green', icon: 'D' },
@@ -77,7 +77,7 @@ export function MeDocuments() {
       ]}
       tabs={[
         { value: 'list', label: t('All'), count: documents.length },
-        { value: 'upload', label: draft.docId ? 'Edit' : 'Upload' },
+        { value: 'upload', label: draft.docId ? t('Edit') : t('Upload') },
       ]}
       tab={tab}
       onTab={setTab}
@@ -86,18 +86,18 @@ export function MeDocuments() {
       {message ? <p className="banner">{message}</p> : null}
 
       {tab === 'upload' ? (
-        <SectionCard title={draft.docId ? 'Edit document' : 'Upload document'}>
+        <SectionCard title={draft.docId ? t('Edit document') : t('Upload document')}>
           <form className="grid" onSubmit={save}>
-            <label>Type
+            <label>{t('Type')}
               <input required value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })} placeholder={t('Passport, visa, certificate…')} />
             </label>
-            <label>Number
+            <label>{t('Number')}
               <input value={draft.number} onChange={(e) => setDraft({ ...draft, number: e.target.value })} />
             </label>
-            <label>Expiry
+            <label>{t('Expiry')}
               <input type="date" value={draft.expiry} onChange={(e) => setDraft({ ...draft, expiry: e.target.value })} />
             </label>
-            <label>File
+            <label>{t('File')}
               <input
                 type="file"
                 accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
@@ -115,14 +115,14 @@ export function MeDocuments() {
               />
             </label>
             <div className="form-actions">
-              <button className="button" type="submit">{draft.docId ? 'Save' : 'Upload'}</button>
+              <button className="button" type="submit">{draft.docId ? t('Save') : t('Upload')}</button>
               <button className="button button-quiet" type="button" onClick={() => { setDraft(emptyDraft); setTab('list'); }}>{t('Cancel')}</button>
             </div>
           </form>
         </SectionCard>
       ) : (
         <SectionCard title={t('Your documents')}>
-          {documents.length === 0 ? <div className="empty-card">No documents yet.</div> : (
+          {documents.length === 0 ? <div className="empty-card">{t('No documents yet.')}</div> : (
             <div className="table-wrap">
               <table>
                 <thead>
@@ -134,10 +134,10 @@ export function MeDocuments() {
                       <td><strong>{doc.type}</strong></td>
                       <td>{doc.number || '—'}</td>
                       <td>{doc.expiry || '—'}</td>
-                      <td>{doc.band ? <span className={bandClass(doc.band)}>{bandText(doc.band)}</span> : '—'}</td>
+                      <td>{doc.band ? <span className={bandClass(doc.band)}>{bandText(t, doc.band)}</span> : '—'}</td>
                       <td>
                         <div className="row-actions">
-                          <IconButton name="edit" label={`Edit ${doc.type}`} onClick={() => {
+                          <IconButton name="edit" label={`${t('Edit')} ${doc.type}`} onClick={() => {
                             setDraft({
                               docId: doc.id,
                               type: doc.type,
@@ -148,11 +148,11 @@ export function MeDocuments() {
                             });
                             setTab('upload');
                           }} />
-                          <IconButton name="trash" tone="danger" label={`Delete ${doc.type}`} onClick={async () => {
-                            if (!window.confirm('Delete this document?')) return;
+                          <IconButton name="trash" tone="danger" label={`${t('Delete')} ${doc.type}`} onClick={async () => {
+                            if (!window.confirm(t('Delete this document?'))) return;
                             try {
                               apply(await api.deleteMyDocument(doc.id));
-                              setMessage('Document deleted.');
+                              setMessage(t('Document deleted.'));
                             } catch (err) {
                               setError(err.message);
                             }

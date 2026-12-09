@@ -29,7 +29,7 @@ export function MeClock() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
-  const [guidance, setGuidance] = useState('Starting camera…');
+  const [guidance, setGuidance] = useState('');
   const [scanTone, setScanTone] = useState('wait');
   const [location, setLocation] = useState(null);
   const [locationError, setLocationError] = useState('');
@@ -96,11 +96,11 @@ export function MeClock() {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
           setCameraReady(true);
-          setGuidance('Look straight at the camera');
+          setGuidance(t('Look straight at the camera'));
           setScanTone('wait');
         }
       } catch {
-        setError('Camera access is needed for face clock. You can still use a PIN if HR set one.');
+        setError(t('Camera access is needed for face clock. You can still use a PIN if HR set one.'));
       }
     }
     start();
@@ -139,16 +139,16 @@ export function MeClock() {
         ...coords,
       });
       setMessage(punch.exception
-        ? 'Punch saved as an exception. A supervisor will review it.'
-        : 'Signed in for today.');
+        ? t('Punch saved as an exception. A supervisor will review it.')
+        : t('Signed in for today.'));
       setPin('');
       goodFramesRef.current = 0;
       await load();
     } catch (err) {
       setError(err.message);
       setGuidance(err.message.includes('Face') || err.message.includes('match')
-        ? 'Face did not match your enrolled photo. Remove glasses/cap and try again.'
-        : 'Try again — face the camera clearly');
+        ? t('Face did not match your enrolled photo. Remove glasses/cap and try again.')
+        : t('Try again — face the camera clearly'));
       setScanTone('bad');
       goodFramesRef.current = 0;
       refreshLocation();
@@ -169,7 +169,7 @@ export function MeClock() {
       try {
         const frame = await analyzeVideoFrame(videoRef.current);
         if (cancelled) return;
-        const quality = frame.quality || { ok: false, guidance: 'Show your face', issues: ['no_face'] };
+        const quality = frame.quality || { ok: false, guidance: t('Show your face'), issues: ['no_face'] };
         setGuidance(quality.guidance);
         if (quality.issues?.includes('glasses') || quality.issues?.includes('cap')) {
           setScanTone('bad');
@@ -181,13 +181,13 @@ export function MeClock() {
           goodFramesRef.current += 1;
           setScanTone(goodFramesRef.current >= GOOD_FRAMES_NEEDED ? 'good' : 'ready');
           if (goodFramesRef.current >= GOOD_FRAMES_NEEDED && frame.descriptor) {
-            setGuidance('Face matched pose — signing in…');
+            setGuidance(t('Face matched pose — signing in…'));
             await punchIn({ photo: frame.photo, descriptor: frame.descriptor });
             return;
           }
         }
       } catch {
-        setGuidance('Hold still while we scan your face');
+        setGuidance(t('Hold still while we scan your face'));
         setScanTone('wait');
         goodFramesRef.current = 0;
       }
@@ -228,8 +228,8 @@ export function MeClock() {
       const next = await api.myClock();
       setData(next);
       setMessage(punch.exception
-        ? 'Sign-out needs review.'
-        : 'Signed out. Sign-in opens again tomorrow.');
+        ? t('Sign-out needs review.')
+        : t('Sign-in opens again tomorrow.'));
     } catch (err) {
       setError(err.message);
       refreshLocation();
@@ -239,22 +239,23 @@ export function MeClock() {
   }
 
   const locationHint = locating
-    ? 'Getting your location…'
+    ? t('Getting your location…')
     : location
-      ? `Location ready (±${Math.round(location.accuracyM || 0)}m)`
-      : (locationError || 'Waiting for location');
+      ? t('Location ready') + ` (±${Math.round(location.accuracyM || 0)}m)`
+      : (locationError || t('Waiting for location'));
 
   if (!data.privacyAccepted) {
     return (
-      <ListShell eyebrow={t('Clock')} title={t('Attendance privacy')} lede="Face and location are used only to confirm attendance at EGBE sites.">
+      <ListShell eyebrow={t('Clock')} title={t('Attendance privacy')} lede={t('Face and location are used only to confirm attendance at EGBE sites.')}>
         {error ? <p className="banner banner-bad">{error}</p> : null}
         <SectionCard title={t('Before you continue')}>
           <p>
-            Sign-in is rejected if your face or location does not match the site.
-            No caps or glasses — your face must match the photo HR enrolled.
+            {t('Sign-in is rejected if your face or location does not match the site.')}
+            {' '}
+            {t('No caps or glasses — your face must match the photo HR enrolled.')}
           </p>
           <div className="form-actions">
-            <button className="button" type="button" onClick={acceptPrivacy}>I understand — continue</button>
+            <button className="button" type="button" onClick={acceptPrivacy}>{t('I understand — continue')}</button>
           </div>
         </SectionCard>
       </ListShell>
@@ -263,15 +264,15 @@ export function MeClock() {
 
   if (pendingIn) {
     return (
-      <ListShell eyebrow={t('Clock')} title={t('Waiting for review')} lede="Your punch needs HR approval before the day continues.">
+      <ListShell eyebrow={t('Clock')} title={t('Waiting for review')} lede={t('Your punch needs HR approval before the day continues.')}>
         {error ? <p className="banner banner-bad">{error}</p> : null}
         {message ? <p className="banner">{message}</p> : null}
         <SectionCard title={t('Pending sign-in')}>
           <p>
-            Your sign-in at <strong>{formatClockTime(pendingIn.punchedAt)}</strong> needs HR approval
+            {t('Your sign-in at')} <strong>{formatClockTime(pendingIn.punchedAt)}</strong> {t('needs HR approval')}
             {pendingIn.exceptionReason ? ` (${pendingIn.exceptionReason})` : ''}.
           </p>
-          <p className="hint">Sign-in is once per day. Sign out unlocks after an accepted sign-in.</p>
+          <p className="hint">{t('Sign-in is once per day. Sign out unlocks after an accepted sign-in.')}</p>
           <p className="hint"><Link to="/me">{t('Back to home')}</Link> · <Link to="/me/attendance">{t('Attendance calendar')}</Link></p>
         </SectionCard>
       </ListShell>
@@ -298,7 +299,7 @@ export function MeClock() {
             <Icon name="signout" />
             {t('Sign out')}
           </button>
-          <p className="hint" style={{ color: 'rgba(247,244,239,0.75)' }}>Only sign out is available now. Sign-in stays closed until tomorrow.</p>
+          <p className="hint" style={{ color: 'rgba(247,244,239,0.75)' }}>{t('Only sign out is available now. Sign-in stays closed until tomorrow.')}</p>
         </div>
       </ListShell>
     );
@@ -307,12 +308,12 @@ export function MeClock() {
   if (dayDone) {
     const autoOut = (data.punches || []).find((row) => row.kind === 'out' && row.source === 'auto');
     return (
-      <ListShell eyebrow={t('Clock')} title={t('Done for today')} lede="Sign-in opens again tomorrow.">
+      <ListShell eyebrow={t('Clock')} title={t('Done for today')} lede={t('Sign-in opens again tomorrow.')}>
         {message ? <p className="banner">{message}</p> : null}
         <SectionCard title={t('Attendance complete')}>
-          <p>You already completed attendance for today.</p>
+          <p>{t('You already completed attendance for today.')}</p>
           {autoOut ? (
-            <p className="hint">You were automatically signed out after 12 hours ({formatClockTime(autoOut.punchedAt)}).</p>
+            <p className="hint">{t('You were automatically signed out after 12 hours')} ({formatClockTime(autoOut.punchedAt)}).</p>
           ) : null}
           <p className="hint"><Link to="/me">{t('Back to home')}</Link> · <Link to="/me/attendance">{t('Attendance calendar')}</Link></p>
         </SectionCard>
@@ -324,31 +325,31 @@ export function MeClock() {
     <ListShell
       eyebrow={t('Clock')}
       title={t('Sign in')}
-      lede="Face scans automatically. No caps or glasses. Must match your enrolled photo."
+      lede={t('Face scans automatically. No caps or glasses. Must match your enrolled photo.')}
       stats={[
         { key: 'sites', label: t('Sites today'), value: data.sites.length, tone: 'green', icon: 'S' },
-        { key: 'loc', label: t('Location'), value: location ? 'Ready' : 'Needed', tone: location ? 'green' : 'gold', icon: 'GPS' },
-        { key: 'face', label: t('Face'), value: data.hasFacePhoto ? 'On file' : 'Missing', tone: data.hasFacePhoto ? 'green' : 'gold', icon: 'F' },
+        { key: 'loc', label: t('Location'), value: location ? t('Ready') : t('Needed'), tone: location ? 'green' : 'gold', icon: 'GPS' },
+        { key: 'face', label: t('Face'), value: data.hasFacePhoto ? t('On file') : t('Missing'), tone: data.hasFacePhoto ? 'green' : 'gold', icon: 'F' },
       ]}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
       {data.signInByTime ? (
         <p className="banner">
-          Sign in by <strong>{data.signInByTime}</strong> Dubai time
+          {t('Sign in by')} <strong>{data.signInByTime}</strong> {t('Dubai time')}
           {data.signInRuleFrom || data.signInRuleTo
             ? ` (${data.signInRuleFrom || '…'} → ${data.signInRuleTo || '…'})`
-            : ''}. After that, the punch is sent as an exception for HR.
+            : ''}. {t('After that, the punch is sent as an exception for HR.')}
         </p>
       ) : null}
       {!data.hasFacePhoto && !usePin ? (
         <p className="banner banner-bad">
-          Add a face photo on <Link to="/me/profile">your profile</Link>, or use a PIN if HR set one.
+          {t('Add a face photo on')} <Link to="/me/profile">{t('your profile')}</Link>, {t('or use a PIN if HR set one.')}.
         </p>
       ) : null}
       <SectionCard title={t('Today’s punch')}>
         <div className="field-stack">
-          <label>Site / shift
+          <label>{t('Site / shift')}
             <select required value={`${siteId}|${shiftId}`} onChange={(e) => {
               const [nextSite, nextShift] = e.target.value.split('|');
               setSiteId(nextSite);
@@ -359,7 +360,7 @@ export function MeClock() {
               {data.sites.map((site) => (
                 <option key={`${site.siteId}-${site.shiftId || 'p'}`} value={`${site.siteId}|${site.shiftId || ''}`}>
                   {site.clientName} / {site.siteName}
-                  {site.startTime ? ` · ${site.startTime}–${site.endTime}` : ' · current placement'}
+                  {site.startTime ? ` · ${site.startTime}–${site.endTime}` : ` · ${t('current placement')}`}
                 </option>
               ))}
             </select>
@@ -374,22 +375,22 @@ export function MeClock() {
           <div className={`camera-box clock-scan clock-scan-${scanTone}`}>
             <video ref={videoRef} playsInline muted />
             <div className="clock-scan-guide" aria-live="polite">
-              <strong>{busy ? 'Signing in…' : guidance}</strong>
+              <strong>{busy ? t('Signing in…') : guidance}</strong>
               <p className="hint">
                 {cameraReady
-                  ? 'Auto-scan is on. Look left or right if asked. No cap or glasses.'
-                  : 'Starting camera…'}
+                  ? t('Auto-scan is on. Look left or right if asked. No cap or glasses.')
+                  : t('Starting camera…')}
               </p>
             </div>
           </div>
         ) : (
           <form onSubmit={submitPin}>
-            <label>Clock PIN
+            <label>{t('Clock PIN')}
               <input inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} required={usePin} />
             </label>
             <div className="form-actions">
               <button className="button" type="submit" disabled={busy || !data.sites.length || !location}>
-                {busy ? 'Checking…' : 'Sign in with PIN'}
+                {busy ? t('Checking…') : t('Sign in with PIN')}
               </button>
             </div>
           </form>
@@ -401,7 +402,7 @@ export function MeClock() {
               setUsePin(e.target.checked);
               goodFramesRef.current = 0;
             }} />
-            Use PIN instead of face
+            {t('Use PIN instead of face')}
           </label>
         ) : null}
         <label className="check">
@@ -415,7 +416,7 @@ export function MeClock() {
               if (on) setUsePin(true);
             }}
           />
-          Site tablet mode (shared device · PIN preferred)
+          {t('Site tablet mode (shared device · PIN preferred)')}
         </label>
       </SectionCard>
     </ListShell>

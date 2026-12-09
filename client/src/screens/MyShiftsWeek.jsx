@@ -144,13 +144,13 @@ export function MyShiftsWeek({
     if (!shift) return;
     setError('');
     if (decision === 'rejected' && !String(rejectReason || '').trim()) {
-      setError('Enter a reason to reject.');
+      setError(t('Enter a reason to reject.'));
       return;
     }
     setBusy(true);
     try {
       const saved = await api.respondMyShift(shift.id, { decision, reason: rejectReason });
-      toast.success(decision === 'accepted' ? 'Shift accepted.' : 'Shift rejected.');
+      toast.success(decision === 'accepted' ? t('Shift accepted.') : t('Shift rejected.'));
       setBoard((current) => {
         if (!current) return current;
         return {
@@ -171,8 +171,8 @@ export function MyShiftsWeek({
 
   async function acceptAllPending() {
     if (!pending.length) return;
-    const label = monthMode ? 'this month' : 'this week';
-    if (!window.confirm(`Accept all ${pending.length} pending shift(s) ${label}?`)) return;
+    const label = monthMode ? t('this month') : t('this week');
+    if (!window.confirm(`${t('Accept all')} ${pending.length} ${t('pending shift(s)')} ${label}?`)) return;
     setBusyAll(true);
     setError('');
     try {
@@ -181,7 +181,7 @@ export function MyShiftsWeek({
         // eslint-disable-next-line no-await-in-loop
         await api.respondMyShift(shift.id, { decision: 'accepted' });
       }
-      toast.success(`Accepted ${pending.length} shift(s).`);
+      toast.success(`${t('Accepted')} ${pending.length} ${t('shift(s)')}`);
       load(monthMode ? month : week);
       window.dispatchEvent(new Event('egbe-queues'));
       onChanged?.();
@@ -225,13 +225,13 @@ export function MyShiftsWeek({
           ) : (
             <>
               <button className="button button-att-nav" type="button" onClick={() => goWeek(-1)}>{t('Previous')}</button>
-              <strong>Week of {weekdayLabel(week)}</strong>
+              <strong>{t('Week of')} {weekdayLabel(week)}</strong>
               <button className="button button-att-nav" type="button" onClick={() => goWeek(1)}>{t('Next')}</button>
             </>
           )}
           {pending.length ? (
             <button className="button" type="button" disabled={busyAll} onClick={acceptAllPending}>
-              {busyAll ? 'Accepting…' : `Accept all (${pending.length})`}
+              {busyAll ? t('Accepting…') : `${t('Accept all')} (${pending.length})`}
             </button>
           ) : null}
         </div>
@@ -241,7 +241,7 @@ export function MyShiftsWeek({
 
       {!board.shifts.length ? (
         <div className="empty-card">
-          {monthMode ? 'No shifts assigned to you in this month.' : 'No shifts assigned to you in this week.'}
+          {monthMode ? t('No shifts assigned to you in this month.') : t('No shifts assigned to you in this week.')}
         </div>
       ) : monthMode ? (
         <div className="cal-grid me-shifts-month">

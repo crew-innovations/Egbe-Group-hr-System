@@ -126,7 +126,7 @@ export function Home() {
       <div className="hero-dash">
         <p className="eyebrow">{today}</p>
         <h1>{t('home.greeting', { greeting: greet, name: user.name })}</h1>
-        <p className="home-lede">{t('home.lede', { role: user.roleLabel })}</p>
+        <p className="home-lede">{t('home.lede', { role: t(user.roleLabel || user.role || 'Staff') })}</p>
         <div className="hero-dash-actions">
           {user.caps.workerEditIdentity ? <Link className="button" to="/hr/workers/new">{t('home.addWorker')}</Link> : null}
           {user.caps.clientRead ? <Link className="button button-quiet" to="/hr/job-orders">{t('home.newJobOrder')}</Link> : null}

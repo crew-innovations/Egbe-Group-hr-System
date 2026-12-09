@@ -26,12 +26,18 @@ for (const method of ['get', 'post', 'patch', 'put', 'delete']) {
 const rawUse = app.use.bind(app);
 app.use = (...args) => rawUse(...args.map((arg) => (typeof arg === 'function' ? catchAsync(arg) : arg)));
 
-const databaseReady = Boolean(process.env.DATABASE_URL);
+const databaseReady = Boolean(
+  process.env.DATABASE_URL
+  || process.env.DB_HOST
+  || process.env.MYSQL_HOST
+  || process.env.DB_NAME
+  || process.env.MYSQL_DATABASE,
+);
 
 if (!databaseReady) {
   app.use('/api', (_req, res) => {
     res.status(503).json({
-      message: 'The Neon database is not connected. Put DATABASE_URL in hr/server/.env and restart.',
+      message: 'The database is not connected. Put DB_HOST/DB_NAME/DB_USER/DB_PASSWORD (or DATABASE_URL) in hr/server/.env and restart.',
     });
   });
 } else {

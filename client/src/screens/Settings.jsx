@@ -11,6 +11,7 @@ const companyFields = [
   { key: 'companyTagline', label: 'Tagline' },
   { key: 'companyAddress', label: 'Company address' },
   { key: 'companyTrn', label: 'Company TRN' },
+  { key: 'companyVat', label: 'Company VAT number' },
   { key: 'companyPhone', label: 'Phone' },
   { key: 'companyEmail', label: 'Email' },
   { key: 'companyWebsite', label: 'Website' },
@@ -72,7 +73,7 @@ export function Settings() {
     <section className="page">
       <p className="eyebrow">{t('common.control')}</p>
       <h1>{t('settings.title')}</h1>
-      <p className="lede">{t('Your company address and bank details appear on tax invoices and contract PDFs.')}</p>
+      <p className="lede">{t('Your company address, TRN, VAT number, and bank details appear on tax invoices and contract PDFs.')}</p>
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
 

@@ -27,8 +27,8 @@ export function mapNotification(row) {
 async function emailUsers(userIds, { title, body = '', link = '' }) {
   if (!userIds?.length || !title) return;
   const users = await query(
-    `SELECT email FROM users WHERE id = ANY($1::int[]) AND email IS NOT NULL AND email <> ''`,
-    [userIds],
+    `SELECT email FROM users WHERE id IN (${userIds.map((_, i) => `$${i + 1}`).join(',')}) AND email IS NOT NULL AND email <> ''`,
+    [...userIds],
   );
   const base = String(process.env.APP_BASE_URL || '').replace(/\/$/, '');
   const href = link && base ? `${base}${link.startsWith('/') ? link : `/${link}`}` : '';
@@ -56,11 +56,17 @@ export async function createNotification(userId, { title, body = '', link = '', 
 async function notifyUserIds(userIds, { title, body = '', link = '', kind = 'info', email = true }) {
   const ids = [...new Set((userIds || []).map(Number).filter(Boolean))];
   if (!ids.length || !title) return;
+  const cleanTitle = String(title).trim();
+  const cleanBody = String(body || '').trim();
+  const cleanLink = String(link || '').trim();
+  const cleanKind = kind || 'info';
+  const rowsSql = ids.map((_, i) => {
+    const b = i * 5;
+    return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5})`;
+  }).join(', ');
   await query(
-    `INSERT INTO notifications (user_id, title, body, link, kind)
-     SELECT x.user_id, $2, $3, $4, $5
-     FROM unnest($1::int[]) AS x(user_id)`,
-    [ids, String(title).trim(), String(body || '').trim(), String(link || '').trim(), kind || 'info'],
+    `INSERT INTO notifications (user_id, title, body, link, kind) VALUES ${rowsSql}`,
+    ids.flatMap((id) => [id, cleanTitle, cleanBody, cleanLink, cleanKind]),
   );
   if (email && ['expiry', 'alert', 'password', 'request', 'advance', 'announcement'].includes(kind)) {
     await emailUsers(ids, { title, body, link });
@@ -80,8 +86,8 @@ export async function notifyOfficeCap(cap, payload) {
   const roles = CAP_ROLES[cap] || [];
   if (!roles.length) return;
   const users = await query(
-    `SELECT id FROM users WHERE role = ANY($1::text[])`,
-    [roles],
+    `SELECT id FROM users WHERE role IN (${roles.map((_, i) => `$${i + 1}`).join(',')})`,
+    [...roles],
   );
   await notifyUserIds(users.rows.map((row) => row.id), payload);
 }
@@ -90,8 +96,8 @@ export async function notifyOfficeRoles(roles, payload) {
   const list = (roles || []).filter(Boolean);
   if (!list.length) return;
   const users = await query(
-    `SELECT id FROM users WHERE role = ANY($1::text[])`,
-    [list],
+    `SELECT id FROM users WHERE role IN (${list.map((_, i) => `$${i + 1}`).join(',')})`,
+    [...list],
   );
   await notifyUserIds(users.rows.map((row) => row.id), payload);
 }

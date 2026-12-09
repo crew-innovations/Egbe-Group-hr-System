@@ -300,7 +300,8 @@ function tokenFromRequest(req, portalHint = '') {
   if (portal === 'me') return cookies.egbe_session_me || '';
   if (portal === 'client') return cookies.egbe_session_client || '';
   if (portal === 'hr') return cookies.egbe_session_hr || '';
-  return '';
+  // <img> requests may omit X-EGBE-Portal / useful Referer — still accept any portal cookie.
+  return cookies.egbe_session_hr || cookies.egbe_session_me || cookies.egbe_session_client || '';
 }
 
 function setSessionCookie(res, portal, token) {
@@ -330,6 +331,23 @@ async function sessionFromRequest(req, portalHint = '') {
   return session;
 }
 
+/** `$a,$b,...` placeholder list for IN (...) clauses; yields NULL for an empty list. */
+function inPlaceholders(count, start = 1) {
+  if (!count) return 'NULL';
+  return Array.from({ length: count }, (_, i) => `$${start + i}`).join(',');
+}
+
+/** Multi-value INSERT IGNORE of onboarding steps (runner is a pool client or `{ query }`). */
+async function insertOnboardingSteps(runner, workerId, steps) {
+  const keys = [...new Set(steps || [])];
+  if (!keys.length) return;
+  const rowsSql = keys.map((_, i) => `($${i * 2 + 1}, $${i * 2 + 2})`).join(', ');
+  await runner.query(
+    `INSERT IGNORE INTO onboarding_steps (worker_id, step_key) VALUES ${rowsSql}`,
+    keys.flatMap((key) => [workerId, key]),
+  );
+}
+
 async function openSession(userId, portal) {
   const token = randomBytes(24).toString('hex');
   // Allow several concurrent tab/device sessions per portal (Bearer + sessionStorage).
@@ -339,7 +357,7 @@ async function openSession(userId, portal) {
   );
   if (existing.rowCount >= 8) {
     const dropTokens = existing.rows.slice(0, existing.rowCount - 7).map((row) => row.token);
-    await query(`DELETE FROM sessions WHERE token = ANY($1::text[])`, [dropTokens]);
+    await query(`DELETE FROM sessions WHERE token IN (${inPlaceholders(dropTokens.length)})`, [...dropTokens]);
   }
   await query('INSERT INTO sessions (token, user_id, portal) VALUES ($1, $2, $3)', [token, userId, portal]);
   return token;
@@ -750,9 +768,9 @@ async function placementsByWorkerIds(workerIds) {
   const result = await query(
     `SELECT id, worker_id, status, client, site, start_date AS start, end_date AS "end",
             client_id AS "clientId", site_id AS "siteId"
-     FROM placements WHERE worker_id = ANY($1::int[])
+     FROM placements WHERE worker_id IN (${inPlaceholders(workerIds.length)})
      ORDER BY sort_order, id`,
-    [workerIds],
+    [...workerIds],
   );
   for (const row of result.rows) {
     const list = map.get(row.worker_id) || [];
@@ -777,9 +795,9 @@ async function attachSteps(workers) {
     `SELECT s.worker_id, s.step_key, s.done, s.note, s.done_at, u.name AS done_by_name
      FROM onboarding_steps s
      LEFT JOIN users u ON u.id = s.done_by
-     WHERE s.worker_id = ANY($1::int[])
+     WHERE s.worker_id IN (${inPlaceholders(workers.length)})
      ORDER BY s.id`,
-    [workers.map((worker) => worker.id)],
+    workers.map((worker) => worker.id),
   );
   const grouped = new Map();
   for (const row of result.rows) {
@@ -1556,8 +1574,8 @@ export function registerRoutes(app) {
     const tasks = [
       ids.length
         ? query(
-          `SELECT COUNT(*)::int AS count FROM placements WHERE status = 'current' AND worker_id = ANY($1::int[])`,
-          [ids],
+          `SELECT COUNT(*)::int AS count FROM placements WHERE status = 'current' AND worker_id IN (${inPlaceholders(ids.length)})`,
+          [...ids],
         )
         : Promise.resolve({ rows: [{ count: 0 }] }),
     ];
@@ -1603,9 +1621,9 @@ export function registerRoutes(app) {
     if (req.user.caps.roster) {
       idx.shifts = tasks.length;
       tasks.push(query(
-        `SELECT COUNT(*)::int AS count, COUNT(*) FILTER (WHERE worker_id IS NULL)::int AS open
-         FROM roster_shifts WHERE work_date = ANY($1::text[])`,
-        [weekDatesList],
+        `SELECT COUNT(*)::int AS count, COALESCE(SUM(CASE WHEN worker_id IS NULL THEN 1 ELSE 0 END), 0)::int AS open
+         FROM roster_shifts WHERE work_date IN (${inPlaceholders(weekDatesList.length)})`,
+        [...weekDatesList],
       ));
     }
     if (req.user.caps.attendance) {
@@ -1961,16 +1979,15 @@ export function registerRoutes(app) {
       try {
         await client.query('BEGIN');
         await client.query('UPDATE workers SET hire_type = $2 WHERE id = $1', [worker.id, req.body.hireType]);
-        await client.query(
-          `DELETE FROM onboarding_steps WHERE worker_id = $1 AND NOT (step_key = ANY($2::text[]))`,
-          [worker.id, type.steps],
-        );
-        await client.query(
-          `INSERT INTO onboarding_steps (worker_id, step_key)
-           SELECT $1, step_key FROM unnest($2::text[]) AS step_key
-           ON CONFLICT (worker_id, step_key) DO NOTHING`,
-          [worker.id, type.steps],
-        );
+        if (type.steps.length) {
+          await client.query(
+            `DELETE FROM onboarding_steps WHERE worker_id = $1 AND step_key NOT IN (${inPlaceholders(type.steps.length, 2)})`,
+            [worker.id, ...type.steps],
+          );
+        } else {
+          await client.query('DELETE FROM onboarding_steps WHERE worker_id = $1', [worker.id]);
+        }
+        await insertOnboardingSteps(client, worker.id, type.steps);
         await client.query('COMMIT');
       } catch (error) {
         await client.query('ROLLBACK');
@@ -2609,12 +2626,7 @@ export function registerRoutes(app) {
     const hireType = String(req.body.hireType || '').trim();
     if (hireType && hireTypes[hireType]) {
       await query('UPDATE workers SET hire_type = $2 WHERE id = $1', [workerId, hireType]);
-      await query(
-        `INSERT INTO onboarding_steps (worker_id, step_key)
-         SELECT $1, step_key FROM unnest($2::text[]) AS step_key
-         ON CONFLICT (worker_id, step_key) DO NOTHING`,
-        [workerId, hireTypes[hireType].steps],
-      );
+      await insertOnboardingSteps({ query }, workerId, hireTypes[hireType].steps);
     }
     const placed = await query('SELECT * FROM candidates WHERE id = $1', [candidate.id]);
     if (placed.rows[0]?.wp_id) {
@@ -2658,12 +2670,7 @@ export function registerRoutes(app) {
       await query(`UPDATE candidates SET status = 'placed', worker_id = $2, stage_at = now() WHERE id = $1`, [candidate.id, workerId]);
       if (hireType && hireTypes[hireType]) {
         await query('UPDATE workers SET hire_type = $2 WHERE id = $1', [workerId, hireType]);
-        await query(
-          `INSERT INTO onboarding_steps (worker_id, step_key)
-           SELECT $1, step_key FROM unnest($2::text[]) AS step_key
-           ON CONFLICT (worker_id, step_key) DO NOTHING`,
-          [workerId, hireTypes[hireType].steps],
-        );
+        await insertOnboardingSteps({ query }, workerId, hireTypes[hireType].steps);
       }
       created.push({ candidateId: candidate.id, workerId });
     }
@@ -4232,8 +4239,8 @@ export function registerRoutes(app) {
       const weekStart = mondayOf(workDate);
       const dates = weekDates(weekStart);
       const weekShifts = await query(
-        `SELECT start_time, end_time FROM roster_shifts WHERE worker_id = $1 AND work_date = ANY($2::text[])`,
-        [workerId, dates],
+        `SELECT start_time, end_time FROM roster_shifts WHERE worker_id = $1 AND work_date IN (${inPlaceholders(dates.length, 2)})`,
+        [workerId, ...dates],
       );
       const weekHours = weekShifts.rows.reduce((sum, row) => sum + shiftHours(row.start_time, row.end_time), 0) + shiftHours(startTime, endTime);
       if (weekHours > Number(worker.contract.hoursWeek)) {
@@ -4646,9 +4653,9 @@ export function registerRoutes(app) {
            WHERE r.worker_id = $1 AND r.assignment_status = 'pending'
            ORDER BY r.work_date, r.start_time`
         : `${myShiftSelect}
-           WHERE r.worker_id = $1 AND r.work_date = ANY($2::text[])
+           WHERE r.worker_id = $1 AND r.work_date IN (${inPlaceholders(scoped.dates.length, 2)})
            ORDER BY r.work_date, r.start_time`,
-      pendingOnly ? [worker.id] : [worker.id, scoped.dates],
+      pendingOnly ? [worker.id] : [worker.id, ...scoped.dates],
     );
     res.json({
       range: scoped.range,
@@ -4790,6 +4797,10 @@ export function registerRoutes(app) {
     if (!found.rowCount || !found.rows[0].face_photo) throw new HttpError(404, 'No face photo.');
     const file = path.resolve(uploadDir, path.basename(found.rows[0].face_photo));
     if (!fs.existsSync(file)) throw new HttpError(404, 'No face photo.');
+    const ext = path.extname(file).toLowerCase();
+    const type = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.type(type);
     res.sendFile(file);
   });
 
@@ -5122,7 +5133,7 @@ export function registerRoutes(app) {
       `INSERT INTO timesheet_lines (
          worker_id, site_id, client_id, contract_id, work_date, normal_hours, ot_hours,
          pay_rate, bill_rate, status, warnings, hour_type, adjustment_of, adjustment_reason
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft','[]'::jsonb,$10,$11,$12) RETURNING id`,
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft',CAST('[]' AS JSON),$10,$11,$12) RETURNING id`,
       [
         row.worker_id, row.site_id, row.client_id, row.contract_id,
         String(req.body.workDate || dubaiDate()).trim(),
@@ -5138,8 +5149,8 @@ export function registerRoutes(app) {
     const worker = await ownWorker(req.user);
     const scoped = scheduleRange(req.query);
     const result = await query(
-      `${timesheetSql('WHERE t.worker_id = $1 AND t.work_date = ANY($2::text[])')} ORDER BY t.work_date, t.id`,
-      [worker.id, scoped.dates],
+      `${timesheetSql(`WHERE t.worker_id = $1 AND t.work_date IN (${inPlaceholders(scoped.dates.length, 2)})`)} ORDER BY t.work_date, t.id`,
+      [worker.id, ...scoped.dates],
     );
     const hours = result.rows.reduce((sum, row) => sum + Number(row.normal_hours || 0) + Number(row.ot_hours || 0), 0);
     res.json({
@@ -5344,6 +5355,10 @@ export function registerRoutes(app) {
     if (!worker.facePhoto) throw new HttpError(404, 'No face photo.');
     const file = path.resolve(uploadDir, path.basename(worker.facePhoto));
     if (!fs.existsSync(file)) throw new HttpError(404, 'No face photo.');
+    const ext = path.extname(file).toLowerCase();
+    const type = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.type(type);
     res.sendFile(file);
   });
 
@@ -5520,8 +5535,8 @@ export function registerRoutes(app) {
     if (ids.length) {
       await query(
         `UPDATE notifications SET read_at = now()
-         WHERE user_id = $1 AND id = ANY($2::int[]) AND read_at IS NULL`,
-        [req.user.id, ids],
+         WHERE user_id = $1 AND id IN (${inPlaceholders(ids.length, 2)}) AND read_at IS NULL`,
+        [req.user.id, ...ids],
       );
     } else {
       await query(
@@ -5738,19 +5753,19 @@ export function registerRoutes(app) {
          worker_id, period, basic, allow_housing, allow_transport, allow_food, allow_other,
          overtime_pay, unpaid_deduction, gross, net, lines, status, issued_by, issued_at
        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,'issued',$13,now())
-       ON CONFLICT (worker_id, period) DO UPDATE SET
-         basic = EXCLUDED.basic,
-         allow_housing = EXCLUDED.allow_housing,
-         allow_transport = EXCLUDED.allow_transport,
-         allow_food = EXCLUDED.allow_food,
-         allow_other = EXCLUDED.allow_other,
-         overtime_pay = EXCLUDED.overtime_pay,
-         unpaid_deduction = EXCLUDED.unpaid_deduction,
-         gross = EXCLUDED.gross,
-         net = EXCLUDED.net,
-         lines = EXCLUDED.lines,
+       ON DUPLICATE KEY UPDATE
+         basic = VALUES(basic),
+         allow_housing = VALUES(allow_housing),
+         allow_transport = VALUES(allow_transport),
+         allow_food = VALUES(allow_food),
+         allow_other = VALUES(allow_other),
+         overtime_pay = VALUES(overtime_pay),
+         unpaid_deduction = VALUES(unpaid_deduction),
+         gross = VALUES(gross),
+         net = VALUES(net),
+         lines = VALUES(lines),
          status = 'issued',
-         issued_by = EXCLUDED.issued_by,
+         issued_by = VALUES(issued_by),
          issued_at = now()
        RETURNING *`,
       [

@@ -35,7 +35,7 @@ export function MeAccount() {
       setAccount(saved);
       setEmailDraft(saved.email);
       setEmailPassword('');
-      setMessage('Email updated.');
+      setMessage(t('Email updated.'));
     } catch (err) {
       setError(err.message);
     }
@@ -49,7 +49,7 @@ export function MeAccount() {
       await api.updateMyAccount({ password: newPassword, currentPassword });
       setCurrentPassword('');
       setNewPassword('');
-      setMessage('Password changed.');
+      setMessage(t('Password changed.'));
     } catch (err) {
       setError(err.message);
     }
@@ -59,7 +59,7 @@ export function MeAccount() {
     <ListShell
       eyebrow={t('Your page')}
       title={t('Account')}
-      lede="Change the email or password you use to sign in. You cannot delete this login yourself."
+      lede={t('Change the email or password you use to sign in. You cannot delete this login yourself.')}
       stats={[
         { key: 'email', label: t('Signed in as'), value: account.email, tone: 'green', icon: '@' },
       ]}

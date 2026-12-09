@@ -346,7 +346,7 @@ export function Finance({ forcedTab } = {}) {
 
   async function generateSelectedPayslipPdf() {
     if (!canPay || !selectedId) {
-      toast.error('Select a worker first.');
+      toast.error(t('Select a worker first.'));
       return;
     }
     setBusy(true);
@@ -354,7 +354,7 @@ export function Finance({ forcedTab } = {}) {
     try {
       const draft = await api.payslipPrefill({ workerId: selectedId, period });
       const saved = await api.generatePayslip({ ...draft, issue: true });
-      toast.success(`Payslip PDF ready for ${saved.workerName || selected?.name || 'worker'}.`);
+      toast.success(t('Payslip PDF ready for {name}.', { name: saved.workerName || selected?.name || t('selected worker') }));
       setPdfPreview({
         title: `Payslip · ${saved.period}`,
         src: api.payslipPdfUrl(saved.id),
@@ -655,17 +655,17 @@ export function Finance({ forcedTab } = {}) {
         </>
       )}
       stats={[
-        { key: 'parties', label: tab === 'clients' ? 'Clients' : 'Workers', value: filteredRows.length, tone: 'green', icon: 'P' },
+        { key: 'parties', label: tab === 'clients' ? t('Clients') : t('Workers'), value: filteredRows.length, tone: 'green', icon: 'P' },
         {
           key: 'balance',
-          label: selected ? 'Selected balance' : 'Pick a row',
+          label: selected ? t('Selected balance') : t('Pick a row'),
           value: selected?.balance ?? '—',
           tone: 'gold',
           icon: 'B',
         },
         {
           key: 'open',
-          label: tab === 'clients' ? 'Open invoices' : 'Advances open',
+          label: tab === 'clients' ? t('Open invoices') : t('Advances open'),
           value: selected
             ? (tab === 'clients' ? selected.openInvoices : selected.advancesOpen)
             : '—',
@@ -677,17 +677,17 @@ export function Finance({ forcedTab } = {}) {
       {error ? <p className="banner banner-bad">{error}</p> : null}
 
       {tab === 'clients' && !rows.length ? (
-        <div className="empty-card">No clients yet.</div>
+        <div className="empty-card">{t('No clients yet.')}</div>
       ) : (
         <div className="finance-layout finance-workspace">
           <SectionCard
-            title={tab === 'clients' ? 'Clients' : 'People'}
-            lede="Tap a card to open their workspace."
+            title={tab === 'clients' ? t('Clients') : t('People')}
+            lede={t('Tap a card to open their workspace.')}
           >
             {!rows.length ? (
-              <div className="empty-card">No {tab === 'own' ? 'own' : 'supplied'} workers yet.</div>
+              <div className="empty-card">{tab === 'own' ? t('No own workers yet.') : t('No supplied workers yet.')}</div>
             ) : !filteredRows.length ? (
-              <div className="empty-card">No matches for “{partySearch}”.</div>
+              <div className="empty-card">{t('No matches for “{q}”.', { q: partySearch })}</div>
             ) : (
               <div className="finance-party-list">
                 {filteredRows.map((row) => (
@@ -788,7 +788,7 @@ export function Finance({ forcedTab } = {}) {
             {tab === 'clients' && selectedId && panel === 'jobs' ? (
               <SectionCard
                 title={t('Job orders')}
-                lede="Invoice posts the agreed bill as a ledger debit. Receipts credit the ledger."
+                lede={t('Invoice posts the agreed bill as a ledger debit. Receipts credit the ledger.')}
                 actions={canCollect ? (
                   <button
                     className="button"
@@ -796,12 +796,12 @@ export function Finance({ forcedTab } = {}) {
                     disabled={busy || !clientJobOrders.some((row) => (row.billingStatus || 'unbilled') === 'unbilled')}
                     onClick={() => invoiceJobOrders([])}
                   >
-                    Invoice all unbilled
+                    {t('Invoice all unbilled')}
                   </button>
                 ) : null}
               >
                 {!clientJobOrders.length ? (
-                  <div className="empty-card">No job orders for this client yet.</div>
+                  <div className="empty-card">{t('No job orders for this client yet.')}</div>
                 ) : (
                   <div className="table-wrap finance-jo-wrap">
                     <table className="finance-jo-table">
@@ -849,20 +849,20 @@ export function Finance({ forcedTab } = {}) {
             ) : null}
 
             {tab === 'own' && canPay && panel === 'payroll' ? (
-              <SectionCard title={t('Payslip / WPS')} lede="Generate a PDF for the selected employee, or run payroll for everyone. WPS and mark-paid stay on the full run.">
+              <SectionCard title={t('Payslip / WPS')} lede={t('Generate a PDF for the selected employee, or run payroll for everyone. WPS and mark-paid stay on the full run.')}>
                 <div className="actions">
                   <button className="button" type="button" disabled={busy || !selectedId} onClick={generateSelectedPayslipPdf}>
-                    {busy ? 'Working…' : `Generate PDF · ${selected?.name || 'selected worker'}`}
+                    {busy ? t('Working…') : t('Generate PDF · {name}', { name: selected?.name || t('selected worker') })}
                   </button>
                   <button className="button button-quiet" type="button" disabled={busy} onClick={generateAllPayslips}>
-                    {busy ? 'Working…' : `Generate all · ${period}`}
+                    {busy ? t('Working…') : t('Generate all · {period}', { period })}
                   </button>
                   {periodRun?.status === 'locked' || periodRun?.status === 'paid' ? (
                     <a className="button button-quiet" href={api.payrollWpsUrl(periodRun.id)}>{t('Download WPS')}</a>
                   ) : null}
                   {periodRun?.status === 'locked' ? (
                     <button className="button" type="button" disabled={busy} onClick={() => markRunPaid(periodRun.id)}>
-                      Mark salary paid
+                      {t('Mark salary paid')}
                     </button>
                   ) : null}
                 </div>
@@ -889,7 +889,7 @@ export function Finance({ forcedTab } = {}) {
             ) : null}
 
             {tab === 'supplied' && canPay && panel === 'pay' ? (
-              <SectionCard title={t('Pay unpaid accepted shifts')} lede="Settles shift pay on the ledger for the selected period.">
+              <SectionCard title={t('Pay unpaid accepted shifts')} lede={t('Settles shift pay on the ledger for the selected period.')}>
                 <div className="filters">
                   <label>Mode
                     <select
@@ -944,7 +944,7 @@ export function Finance({ forcedTab } = {}) {
             ) : null}
 
             {tab === 'clients' && canCollect && panel === 'receipts' ? (
-              <SectionCard title={t('Record amount received')} lede="Final invoices with an open balance.">
+              <SectionCard title={t('Record amount received')} lede={t('Final invoices with an open balance.')}>
                 {!openInvoices.length ? (
                   <div className="empty-card">
                     No open balances. <Link to="/hr/invoices">{t('Create or finalise an invoice')}</Link> first.
@@ -1041,15 +1041,17 @@ export function Finance({ forcedTab } = {}) {
             <div className="finance-advance-row">
               <SectionCard
                 title={t('Worker requests')}
-                lede={`${tab === 'supplied' ? 'Supplied' : 'Own'} workers’ advance, loan, and expense requests from the Pay portal.`}
+                lede={tab === 'supplied'
+                  ? t('Supplied workers’ advance, loan, and expense requests from the Pay portal.')
+                  : t('Own workers’ advance, loan, and expense requests from the Pay portal.')}
               >
                 <div className="filter-tabs finance-request-tabs">
                   {[
-                    { id: 'all', label: `All (${advancesForTab.length + loansForTab.length + expensesForTab.length + allowancesForTab.length})` },
-                    { id: 'advances', label: `Advance (${advancesForTab.length})` },
-                    { id: 'loans', label: `Loan (${loansForTab.length})` },
-                    { id: 'expenses', label: `Expenses (${expensesForTab.length})` },
-                    ...(tab === 'own' ? [{ id: 'allowances', label: `Allowances (${allowancesForTab.length})` }] : []),
+                    { id: 'all', label: t('All ({n})', { n: advancesForTab.length + loansForTab.length + expensesForTab.length + allowancesForTab.length }) },
+                    { id: 'advances', label: t('Advance ({n})', { n: advancesForTab.length }) },
+                    { id: 'loans', label: t('Loan ({n})', { n: loansForTab.length }) },
+                    { id: 'expenses', label: t('Expenses ({n})', { n: expensesForTab.length }) },
+                    ...(tab === 'own' ? [{ id: 'allowances', label: t('Allowances ({n})', { n: allowancesForTab.length }) }] : []),
                   ].map((item) => (
                     <button
                       key={item.id}
@@ -1256,7 +1258,7 @@ export function Finance({ forcedTab } = {}) {
               </SectionCard>
 
               {selectedId ? (
-                <SectionCard title={t('Record advance')} lede="When marked paid, the amount is debited on the ledger immediately.">
+                <SectionCard title={t('Record advance')} lede={t('When marked paid, the amount is debited on the ledger immediately.')}>
                   <form className="grid" onSubmit={createAdvance}>
                     <label>Type
                       <select value={advanceDraft.kind} onChange={(e) => setAdvanceDraft({ ...advanceDraft, kind: e.target.value })}>
@@ -1284,7 +1286,7 @@ export function Finance({ forcedTab } = {}) {
                   </form>
                 </SectionCard>
               ) : (
-                <SectionCard title={t('Record advance')} lede="Select a worker to record an advance or loan.">
+                <SectionCard title={t('Record advance')} lede={t('Select a worker to record an advance or loan.')}>
                   <p className="hint">Choose a worker from the list first.</p>
                 </SectionCard>
               )}

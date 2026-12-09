@@ -43,7 +43,7 @@ export function ShiftDetailModal({ shift, onClose, onRespond, busy, rejectReason
             <article className="shift-detail-fact"><span>{t('Site')}</span><strong>{shift.siteName || '—'}</strong></article>
             <article className="shift-detail-fact"><span>{t('Date')}</span><strong>{shift.workDate}</strong></article>
             <article className="shift-detail-fact"><span>{t('Time')}</span><strong>{shift.startTime}–{shift.endTime}</strong></article>
-            <article className="shift-detail-fact"><span>{t('Pay')}</span><strong>{shift.payAmount ? `AED ${shift.payAmount}/day` : 'Not set'}</strong></article>
+            <article className="shift-detail-fact"><span>{t('Pay')}</span><strong>{shift.payAmount ? `${t('AED')} ${shift.payAmount}/${t('day')}` : t('Not set')}</strong></article>
             <article className="shift-detail-fact"><span>{t('Type')}</span><strong>{shift.indoorOutdoor || '—'}</strong></article>
           </div>
 
@@ -51,7 +51,7 @@ export function ShiftDetailModal({ shift, onClose, onRespond, busy, rejectReason
           {shift.siteSupervisor ? <p className="shift-detail-note"><strong>{t('Supervisor:')}</strong> {shift.siteSupervisor}</p> : null}
           {shift.siteInduction ? <p className="shift-detail-note"><strong>{t('Induction:')}</strong> {shift.siteInduction}</p> : null}
           {shift.notes ? <p className="shift-detail-note"><strong>{t('Notes:')}</strong> {shift.notes}</p> : null}
-          {shift.rejectReason ? <p className="banner banner-bad">Rejected: {shift.rejectReason}</p> : null}
+          {shift.rejectReason ? <p className="banner banner-bad">{t('Rejected: ')}{shift.rejectReason}</p> : null}
 
           <div className="shift-detail-map-block">
             <h3>{t('Site location')}</h3>
@@ -65,14 +65,14 @@ export function ShiftDetailModal({ shift, onClose, onRespond, busy, rejectReason
                 />
               </div>
             ) : (
-              <div className="empty-card">No map pin is set for this site yet. Ask office to set the site location.</div>
+              <div className="empty-card">{t('No map pin is set for this site yet. Ask office to set the site location.')}</div>
             )}
           </div>
         </div>
 
         {pending ? (
           <div className="shift-detail-respond">
-            <label>Reject reason (required to reject)
+            <label>{t('Reject reason (required to reject)')}
               <input
                 value={rejectReason || ''}
                 onChange={(event) => onRejectReason?.(event.target.value)}
@@ -81,7 +81,7 @@ export function ShiftDetailModal({ shift, onClose, onRespond, busy, rejectReason
             </label>
             <div className="actions shift-detail-actions">
               <button className="button" type="button" disabled={busy} onClick={() => onRespond?.('accepted')}>
-                {busy ? '…' : 'Accept shift'}
+                {busy ? '…' : t('Accept shift')}
               </button>
               <button className="button button-quiet" type="button" disabled={busy} onClick={() => onRespond?.('rejected')}>
                 {t('Reject')}

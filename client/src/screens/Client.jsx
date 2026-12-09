@@ -308,6 +308,12 @@ export function Client() {
                 setMessage('');
                 try {
                   const prefill = await api.invoicePrefill({ clientId: client.id, period: invoicePeriod });
+                  if (prefill.warnings?.length) {
+                    toast.error(prefill.warnings[0]);
+                  }
+                  if (!prefill.lines?.length) {
+                    throw new Error(prefill.warnings?.[0] || 'No billable lines for this period.');
+                  }
                   const created = await api.generateInvoice({
                     clientId: client.id,
                     period: invoicePeriod,

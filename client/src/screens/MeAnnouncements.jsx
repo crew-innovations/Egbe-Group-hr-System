@@ -19,15 +19,15 @@ export function MeAnnouncements() {
 
   return (
     <ListShell
-      eyebrow="From HR"
+      eyebrow={t('From HR')}
       title={t('Announcements')}
-      lede="Notices from the office."
+      lede={t('Notices from the office.')}
       stats={[
         { key: 'all', label: t('Notices'), value: rows.length, tone: 'green', icon: 'N' },
       ]}
     >
-      <SectionCard title="All notices">
-        {rows.length === 0 ? <div className="empty-card">No announcements right now.</div> : (
+      <SectionCard title={t('All notices')}>
+        {rows.length === 0 ? <div className="empty-card">{t('No announcements right now.')}</div> : (
           <div className="table-wrap">
             <table>
               <thead>
@@ -40,7 +40,7 @@ export function MeAnnouncements() {
                     <td>{row.body}</td>
                     <td>
                       {row.createdAt ? new Date(row.createdAt).toLocaleString() : '—'}
-                      {row.expiresAt ? <div className="hint">Until {row.expiresAt}</div> : null}
+                      {row.expiresAt ? <div className="hint">{t('Until')} {row.expiresAt}</div> : null}
                     </td>
                   </tr>
                 ))}
