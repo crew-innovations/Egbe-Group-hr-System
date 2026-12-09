@@ -1,5 +1,10 @@
 node_modules
 dist
 .env
+.env.*
+!.env.example
 *.log
 server/uploads
+server/scripts/neon-export/
+_invoice_template_frames/
+*.pdf
