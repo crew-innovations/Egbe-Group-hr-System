@@ -193,12 +193,30 @@ export function Candidate() {
             <div className="grid">
               <p><strong>{t('Vacancy')}</strong><br />{candidate.vacancyTitle || '—'}</p>
               <p><strong>{t('Visa note')}</strong><br />{candidate.visaNote || '—'}</p>
+              <p><strong>{t('Current location')}</strong><br />{candidate.location || '—'}</p>
+              <p><strong>{t('Educational qualifications')}</strong><br />{candidate.education || '—'}</p>
+              <p><strong>{t('Work experience')}</strong><br />{candidate.experience || '—'}</p>
+              <p><strong>{t('Expected salary')}</strong><br />{candidate.expectedSalary || '—'}</p>
               <p>
                 <strong>CV</strong><br />
                 {candidate.hasCv
                   ? <a href={`/api/candidates/${candidate.id}/cv`}>{candidate.cvName || 'Download CV'}</a>
                   : '—'}
               </p>
+              {(candidate.docs || []).length ? (
+                <div>
+                  <strong>{t('Documents')}</strong>
+                  <ul>
+                    {candidate.docs.map((doc) => (
+                      <li key={doc.index}>
+                        {doc.hasFile
+                          ? <a href={`/api/candidates/${candidate.id}/docs/${doc.index}`}>{doc.label}: {doc.name}</a>
+                          : `${doc.label}: ${doc.name}`}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               <p><strong>{t('Stage since')}</strong><br />{candidate.stageAt ? new Date(candidate.stageAt).toLocaleString() : '—'}</p>
               {user.caps.candidateWrite ? (
                 <label>Stage
@@ -224,6 +242,16 @@ export function Candidate() {
               ) : null}
             </div>
           </SectionCard>
+
+          {candidate.profile && Object.keys(candidate.profile).length ? (
+            <SectionCard title={t('Website profile')}>
+              <div className="grid">
+                {Object.entries(candidate.profile).map(([label, value]) => (
+                  <p key={label}><strong>{label}</strong><br />{String(value || '—')}</p>
+                ))}
+              </div>
+            </SectionCard>
+          ) : null}
         </>
       ) : null}
 

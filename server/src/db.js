@@ -160,6 +160,12 @@ CREATE TABLE IF NOT EXISTS candidates (
 );
 ALTER TABLE candidates ADD COLUMN wp_id INT NULL;
 CREATE UNIQUE INDEX candidates_wp_id_unique ON candidates (wp_id);
+ALTER TABLE candidates ADD COLUMN location TEXT NOT NULL DEFAULT '';
+ALTER TABLE candidates ADD COLUMN education TEXT NOT NULL DEFAULT '';
+ALTER TABLE candidates ADD COLUMN experience TEXT NOT NULL DEFAULT '';
+ALTER TABLE candidates ADD COLUMN expected_salary TEXT NOT NULL DEFAULT '';
+ALTER TABLE candidates ADD COLUMN profile JSON NULL;
+ALTER TABLE candidates ADD COLUMN docs JSON NOT NULL DEFAULT ('[]');
 CREATE TABLE IF NOT EXISTS profile_requests (
   id INT AUTO_INCREMENT PRIMARY KEY,
   worker_id INT NOT NULL,

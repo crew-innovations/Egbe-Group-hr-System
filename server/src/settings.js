@@ -44,7 +44,32 @@ const DEFAULTS = {
   // Date range when the sign-in deadline applies (inclusive). Empty from/to = always when time is set.
   signInRuleFrom: '',
   signInRuleTo: '',
+  // Outbound email (Settings UI). Env SMTP_* still works as fallback.
+  smtpHost: '',
+  smtpPort: 587,
+  smtpSecure: false,
+  smtpUser: '',
+  smtpPass: '',
+  mailFrom: '',
 };
+
+export function publicSettings(data = {}) {
+  const settings = { ...DEFAULTS, ...(data || {}) };
+  const smtpPassSet = Boolean(String(settings.smtpPass || '').trim() || (
+    process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
+  ));
+  const smtpReady = Boolean(
+    (String(settings.smtpHost || '').trim() && String(settings.smtpUser || '').trim() && String(settings.smtpPass || '').trim())
+    || (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
+  );
+  return {
+    ...settings,
+    smtpPass: '',
+    smtpPassSet,
+    smtpReady,
+    smtpFromEnv: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
+  };
+}
 
 export function companyFromSettings(settings = {}) {
   const data = { ...DEFAULTS, ...(settings || {}) };
@@ -85,6 +110,10 @@ export async function getSettings() {
 export async function saveSettings(patch) {
   const current = await getSettings();
   const next = { ...current, ...patch };
+  // Keep existing SMTP password when the form sends a blank field.
+  if (Object.prototype.hasOwnProperty.call(patch, 'smtpPass') && !String(patch.smtpPass || '').trim()) {
+    next.smtpPass = current.smtpPass || '';
+  }
   await query(
     `INSERT INTO hr_settings (id, data) VALUES (1, $1::jsonb)
      ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = now()`,

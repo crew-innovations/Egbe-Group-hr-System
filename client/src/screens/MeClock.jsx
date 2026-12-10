@@ -334,6 +334,11 @@ export function MeClock() {
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
+      {data.attendanceRequired ? (
+        <p className="banner">
+          {t('You have a rostered shift today. Attendance is mandatory at the assigned site. Missing punch is marked absent. You must be inside that site location to sign in.')}
+        </p>
+      ) : null}
       {data.signInByTime ? (
         <p className="banner">
           {t('Sign in by')} <strong>{data.signInByTime}</strong> {t('Dubai time')}
@@ -360,7 +365,9 @@ export function MeClock() {
               {data.sites.map((site) => (
                 <option key={`${site.siteId}-${site.shiftId || 'p'}`} value={`${site.siteId}|${site.shiftId || ''}`}>
                   {site.clientName} / {site.siteName}
-                  {site.startTime ? ` · ${site.startTime}–${site.endTime}` : ` · ${t('current placement')}`}
+                  {site.startTime
+                    ? ` · ${site.startTime}–${site.endTime}${site.attendanceRequired ? ` · ${t('required')}` : ''}`
+                    : ` · ${t('current placement')}`}
                 </option>
               ))}
             </select>

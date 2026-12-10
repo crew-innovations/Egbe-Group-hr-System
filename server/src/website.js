@@ -91,23 +91,54 @@ function profileValue(profile, keys) {
   return '';
 }
 
-async function downloadCv(files) {
-  if (!Array.isArray(files) || !files.length) return { stored: '', name: '' };
-  const file = files[0] || {};
-  const url = file.url || file.source_url || '';
-  const name = file.name || file.filename || path.basename(String(url).split('?')[0] || 'cv.bin');
-  if (!url || !/^https?:\/\//i.test(url)) return { stored: '', name: name || '' };
+function fileFetchHeaders() {
+  const headers = { ...candidateListHeaders() };
+  // Bridge file URLs need the same sync key / app-password auth as list.
+  return headers;
+}
+
+async function downloadRemoteFile(file) {
+  const url = file?.url || file?.source_url || '';
+  const name = file?.name || file?.filename || path.basename(String(url).split('?')[0] || 'file.bin');
+  if (!url || !/^https?:\/\//i.test(url)) return { stored: '', name: name || '', label: file?.label || '' };
   try {
-    const response = await fetch(url, { headers: { Authorization: authHeader() } });
-    if (!response.ok) return { stored: '', name };
+    const response = await fetch(url, { headers: fileFetchHeaders() });
+    if (!response.ok) return { stored: '', name, label: file?.label || '' };
     const buffer = Buffer.from(await response.arrayBuffer());
     const ext = path.extname(name) || '.bin';
     const stored = `${randomBytes(12).toString('hex')}${ext.toLowerCase()}`;
     fs.writeFileSync(path.join(uploadDir, stored), buffer);
-    return { stored, name };
+    return { stored, name, label: file?.label || '' };
   } catch {
-    return { stored: '', name };
+    return { stored: '', name, label: file?.label || '' };
   }
+}
+
+function isCvFile(file) {
+  const label = String(file?.label || '').toLowerCase();
+  const name = String(file?.name || '').toLowerCase();
+  return label.includes('cv') || label.includes('resume') || /(^|[^a-z])cv([^a-z]|$)/i.test(name) || name.includes('resume');
+}
+
+async function downloadCandidateFiles(files) {
+  if (!Array.isArray(files) || !files.length) {
+    return { cv: { stored: '', name: '' }, docs: [] };
+  }
+  const ordered = [...files];
+  const cvIndex = ordered.findIndex(isCvFile);
+  if (cvIndex > 0) {
+    const [cvFile] = ordered.splice(cvIndex, 1);
+    ordered.unshift(cvFile);
+  }
+  const downloaded = [];
+  for (const file of ordered) {
+    downloaded.push(await downloadRemoteFile(file));
+  }
+  const cv = downloaded.find((f) => f.stored) || downloaded[0] || { stored: '', name: '' };
+  const docs = downloaded
+    .filter((f) => f !== cv && f.stored)
+    .map((f) => ({ stored: f.stored, name: f.name, label: f.label || 'Supporting document' }));
+  return { cv: { stored: cv.stored || '', name: cv.name || '' }, docs };
 }
 
 export async function pushVacancy(row) {
@@ -260,6 +291,19 @@ async function vacancyWpMap() {
   return new Map(vacancies.rows.map((row) => [Number(row.wp_id), row.id]));
 }
 
+function parseDocs(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 /** Normalize a website candidate payload (custom egbe/v1 or legacy CPT shape). */
 export async function upsertWebsiteCandidate(post, byWp = null) {
   const vacancyByWp = byWp || await vacancyWpMap();
@@ -269,11 +313,15 @@ export async function upsertWebsiteCandidate(post, byWp = null) {
   const name = String(post.title?.rendered || post.title || '').replace(/<[^>]+>/g, '').trim()
     || profileValue(profile, ['Full name', 'Name', 'name'])
     || reference;
-  const email = String(meta._egbe_email || profileValue(profile, ['Email', 'email']) || '').trim();
-  const phone = String(meta._egbe_phone || profileValue(profile, ['Phone', 'Mobile', 'phone']) || '').trim();
+  const email = String(meta._egbe_email || profileValue(profile, ['Email', 'email', 'Email address']) || '').trim();
+  const phone = String(meta._egbe_phone || profileValue(profile, ['Phone', 'Mobile', 'phone', 'Contact number']) || '').trim();
   const trade = String(meta._egbe_category || profileValue(profile, ['Trade', 'Job category', 'Category']) || '').trim();
   const nationality = profileValue(profile, ['Nationality', 'nationality']);
   const visaNote = String(meta._egbe_visa || profileValue(profile, ['Visa', 'Visa status']) || '').trim();
+  const location = profileValue(profile, ['Current location', 'Location', 'location']);
+  const education = profileValue(profile, ['Educational qualifications', 'Education', 'education']);
+  const experience = profileValue(profile, ['Work experience', 'Experience', 'experience']);
+  const expectedSalary = profileValue(profile, ['Expected salary', 'Salary', 'salary']);
   const status = mapCandidateStatus(meta._egbe_status);
   const vacancyId = vacancyByWp.get(Number(meta._egbe_vacancy)) || null;
   const existing = await query(
@@ -282,11 +330,18 @@ export async function upsertWebsiteCandidate(post, byWp = null) {
   );
   let cvStored = existing.rows[0]?.cv_stored || '';
   let cvName = existing.rows[0]?.cv_name || '';
-  if (!cvStored) {
-    const cv = await downloadCv(meta._egbe_files);
-    cvStored = cv.stored;
-    cvName = cv.name;
+  let docs = parseDocs(existing.rows[0]?.docs);
+  const needCv = !cvStored;
+  const needDocs = !docs.length && Array.isArray(meta._egbe_files) && meta._egbe_files.length > 1;
+  if (needCv || needDocs || (!cvStored && Array.isArray(meta._egbe_files) && meta._egbe_files.length)) {
+    const pulled = await downloadCandidateFiles(meta._egbe_files);
+    if (!cvStored) {
+      cvStored = pulled.cv.stored;
+      cvName = pulled.cv.name || cvName;
+    }
+    if (!docs.length && pulled.docs.length) docs = pulled.docs;
   }
+  const profileData = profile && typeof profile === 'object' ? profile : {};
   if (existing.rowCount) {
     await query(
       `UPDATE candidates SET
@@ -294,20 +349,28 @@ export async function upsertWebsiteCandidate(post, byWp = null) {
          nationality = $7, trade = $8, visa_note = $9, status = CASE WHEN status = 'placed' THEN status ELSE $10 END,
          cv_stored = CASE WHEN cv_stored = '' THEN $11 ELSE cv_stored END,
          cv_name = CASE WHEN cv_name = '' THEN $12 ELSE cv_name END,
-         wp_id = $13
+         wp_id = $13,
+         location = $14, education = $15, experience = $16, expected_salary = $17,
+         profile = $18,
+         docs = $19
        WHERE id = $1`,
       [
         existing.rows[0].id, reference, vacancyId, name, email, phone, nationality, trade, visaNote,
         existing.rows[0].status === 'placed' ? 'placed' : status, cvStored, cvName, post.id,
+        location, education, experience, expectedSalary, profileData, docs,
       ],
     );
     return { action: 'updated', id: existing.rows[0].id, reference };
   }
   const created = await query(
     `INSERT INTO candidates (
-       reference, vacancy_id, name, email, phone, nationality, trade, visa_note, cv_stored, cv_name, status, wp_id
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-    [reference, vacancyId, name, email, phone, nationality, trade, visaNote, cvStored, cvName, status, post.id],
+       reference, vacancy_id, name, email, phone, nationality, trade, visa_note, cv_stored, cv_name, status, wp_id,
+       location, education, experience, expected_salary, profile, docs
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+    [
+      reference, vacancyId, name, email, phone, nationality, trade, visaNote, cvStored, cvName, status, post.id,
+      location, education, experience, expectedSalary, profileData, docs,
+    ],
   );
   return { action: 'imported', id: created.rows[0].id, reference };
 }

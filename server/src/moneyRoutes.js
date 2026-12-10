@@ -10,8 +10,9 @@ import { notifyOfficeCap, notifyWorkerUsers } from './notify.js';
 import { findRateForDay } from './attendance.js';
 import { buildInvoicePdf, buildPayslipPdf, sendPdf } from './pdfDocs.js';
 import {
-  getSettings, saveSettings, companyFromSettings, money, moneyText, monthBounds, inclusiveDays,
+  getSettings, saveSettings, publicSettings, companyFromSettings, money, moneyText, monthBounds, inclusiveDays,
 } from './settings.js';
+import { resetMailTransporter, verifySmtpConnection } from './mail.js';
 import { addDays, readinessOf as readinessOfFn, readyAllowed } from './rules.js';
 
 /** `$a,$b,...` placeholder list for IN (...) clauses; yields NULL for an empty list. */
@@ -656,7 +657,7 @@ export function registerMoneyRoutes(app, ctx) {
     if (!req.user.caps.staffManage && !req.user.caps.workerEditPay && !req.user.caps.clientWrite) {
       throw new HttpError(403, 'You cannot open settings.');
     }
-    res.json(await getSettings());
+    res.json(publicSettings(await getSettings()));
   });
 
   app.patch('/api/settings', async (req, res) => {
@@ -677,12 +678,36 @@ export function registerMoneyRoutes(app, ctx) {
       for (const key of allowedKeys) {
         if (body[key] !== undefined) patch[key] = body[key];
       }
+    } else {
+      // Coerce SMTP fields when staffManage saves Settings.
+      if (body.smtpPort !== undefined) patch = { ...patch, smtpPort: Number(body.smtpPort) || 587 };
+      if (body.smtpSecure !== undefined) {
+        patch = {
+          ...patch,
+          smtpSecure: body.smtpSecure === true || String(body.smtpSecure).toLowerCase() === 'true' || body.smtpSecure === 1,
+        };
+      }
+      if (body.smtpHost !== undefined) patch = { ...patch, smtpHost: String(body.smtpHost || '').trim() };
+      if (body.smtpUser !== undefined) patch = { ...patch, smtpUser: String(body.smtpUser || '').trim() };
+      if (body.smtpPass !== undefined) patch = { ...patch, smtpPass: String(body.smtpPass || '') };
+      if (body.mailFrom !== undefined) patch = { ...patch, mailFrom: String(body.mailFrom || '').trim() };
     }
     const saved = await saveSettings(patch);
+    resetMailTransporter();
+    const auditAfter = { ...saved, smtpPass: saved.smtpPass ? '[set]' : '' };
+    const auditBefore = { ...before, smtpPass: before.smtpPass ? '[set]' : '' };
     await writeAudit({
-      actorId: req.user.id, action: 'settings.update', entityType: 'hr_settings', entityId: '1', before, after: saved,
+      actorId: req.user.id, action: 'settings.update', entityType: 'hr_settings', entityId: '1',
+      before: auditBefore, after: auditAfter,
     });
-    res.json(saved);
+    res.json(publicSettings(saved));
+  });
+
+  app.post('/api/settings/smtp-test', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.staffManage) throw new HttpError(403, 'You cannot test email settings.');
+    await verifySmtpConnection();
+    res.json({ ok: true, message: 'SMTP connection verified.' });
   });
 
   // --- Advances ---

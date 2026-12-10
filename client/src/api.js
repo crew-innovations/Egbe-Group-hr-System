@@ -434,6 +434,7 @@ export const api = {
   createClientLogin: (body) => request('/staff/client-login', { method: 'POST', body }),
   settings: () => request('/settings'),
   saveSettings: (body) => request('/settings', { method: 'PATCH', body }),
+  testSmtp: () => request('/settings/smtp-test', { method: 'POST', body: {} }),
   audit: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {

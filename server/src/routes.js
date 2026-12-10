@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import multer from 'multer';
 import { pool, query } from './db.js';
 import { checkPassword, hashPassword, isBcrypt } from './passwords.js';
-import { mailReady, sendMail, sendMailSafe } from './mail.js';
+import { smtpConfiguredAsync, sendMail, sendMailSafe } from './mail.js';
 import {
   canSetHireType, canTickStep, currentAssignment, expiryBand, hireTypes, isExpiring, isScoped,
   onboardingState, readinessOf, readyAllowed, siteAllowed, stepLabel, isoDays,
@@ -1229,7 +1229,27 @@ async function saveVacancyResponse(row) {
 
 const CANDIDATE_STAGES = ['new', 'screening', 'interview', 'offer', 'hold', 'placed', 'rejected'];
 
+function candidateDocs(row) {
+  const raw = row.docs;
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 function publicCandidate(row) {
+  const docs = candidateDocs(row).map((doc, index) => ({
+    index,
+    name: doc.name || `document-${index + 1}`,
+    label: doc.label || 'Supporting document',
+    hasFile: Boolean(doc.stored),
+  }));
   return {
     id: row.id,
     reference: row.reference,
@@ -1241,8 +1261,14 @@ function publicCandidate(row) {
     nationality: row.nationality,
     trade: row.trade,
     visaNote: row.visa_note,
+    location: row.location || '',
+    education: row.education || '',
+    experience: row.experience || '',
+    expectedSalary: row.expected_salary || '',
+    profile: row.profile && typeof row.profile === 'object' ? row.profile : {},
     cvName: row.cv_name,
     hasCv: Boolean(row.cv_stored),
+    docs,
     status: row.status,
     stageAt: row.stage_at || null,
     createdAt: row.created_at || null,
@@ -1375,7 +1401,9 @@ export function registerRoutes(app) {
       if (portal === 'client' && user.role === 'client') allowed = true;
     }
     if (!allowed) return res.json(generic);
-    if (!mailReady()) throw new HttpError(503, 'Email is not configured. Ask an administrator to set SMTP in the server .env.');
+    if (!(await smtpConfiguredAsync())) {
+      throw new HttpError(503, 'Email is not configured. Ask an administrator to open Settings and enter SMTP details.');
+    }
 
     const code = String(randomInt(100000, 1000000));
     const codeHash = createHash('sha256').update(code).digest('hex');
@@ -2510,6 +2538,21 @@ export function registerRoutes(app) {
     const file = path.resolve(uploadDir, path.basename(row.cv_stored));
     if (!file.startsWith(`${uploadDir}${path.sep}`) || !fs.existsSync(file)) throw new HttpError(404, 'This candidate has no CV.');
     res.download(file, row.cv_name || 'cv');
+  });
+
+  app.get('/api/candidates/:id/docs/:index', async (req, res) => {
+    requireCandidateRead(req.user);
+    const result = await query('SELECT docs FROM candidates WHERE id = $1', [req.params.id]);
+    if (!result.rowCount) throw new HttpError(404, 'That candidate was not found.');
+    const docs = candidateDocs(result.rows[0]);
+    const index = Number(req.params.index);
+    const doc = docs[index];
+    if (!doc?.stored) throw new HttpError(404, 'That document was not found.');
+    const file = path.resolve(uploadDir, path.basename(doc.stored));
+    if (!file.startsWith(`${uploadDir}${path.sep}`) || !fs.existsSync(file)) {
+      throw new HttpError(404, 'That document was not found.');
+    }
+    res.download(file, doc.name || 'document');
   });
 
   app.get('/api/candidates/:id', async (req, res) => {
@@ -4155,6 +4198,39 @@ export function registerRoutes(app) {
     return new Date(`${workDate}T${time}:00+04:00`);
   }
 
+  /** Shifts assigned to the worker for a day (pending or accepted — not rejected/open). */
+  async function assignedShiftsForDay(workerId, workDate) {
+    const result = await query(
+      `SELECT r.*, s.name AS site_name, s.lat, s.lng, s.radius_m, s.outside_fence, c.legal_name AS client_name
+       FROM roster_shifts r
+       JOIN sites s ON s.id = r.site_id
+       JOIN clients c ON c.id = s.client_id
+       WHERE r.worker_id = $1
+         AND r.work_date = $2
+         AND COALESCE(r.assignment_status, 'accepted') IN ('pending', 'accepted')
+       ORDER BY r.start_time, r.id`,
+      [workerId, workDate],
+    );
+    return result.rows;
+  }
+
+  function mapAssignedClockSites(rows) {
+    return rows.map((row) => ({
+      siteId: row.site_id,
+      siteName: row.site_name,
+      clientName: row.client_name,
+      shiftId: row.id,
+      startTime: row.start_time,
+      endTime: row.end_time,
+      lat: row.lat,
+      lng: row.lng,
+      radiusM: row.radius_m,
+      outsideFence: row.outside_fence === 'block' ? 'block' : 'flag',
+      assignmentStatus: row.assignment_status || 'accepted',
+      attendanceRequired: true,
+    }));
+  }
+
   async function ensureAcceptedShiftAttendance(shift, actorId) {
     if (!shift?.worker_id || !shift.site_id || !shift.work_date) return;
     // Future / same-day accepts stay unmarked until the worker clocks in.
@@ -4890,7 +4966,7 @@ export function registerRoutes(app) {
       `SELECT worker_id, work_date FROM roster_shifts
        WHERE work_date >= $1 AND work_date <= $2
          AND worker_id IS NOT NULL
-         AND COALESCE(assignment_status, 'accepted') = 'accepted'${rosterSite}`,
+         AND COALESCE(assignment_status, 'accepted') IN ('pending', 'accepted')${rosterSite}`,
       rosterParams,
     );
     // Leave is worker-level (not site-scoped).
@@ -5189,7 +5265,7 @@ export function registerRoutes(app) {
     const roster = await query(
       `SELECT work_date FROM roster_shifts
        WHERE worker_id = $1 AND work_date >= $2 AND work_date <= $3
-         AND COALESCE(assignment_status, 'accepted') = 'accepted'`,
+         AND COALESCE(assignment_status, 'accepted') IN ('pending', 'accepted')`,
       [worker.id, from, to],
     );
     const leaveRows = await query(
@@ -5235,27 +5311,10 @@ export function registerRoutes(app) {
       await autoCloseStaleSignIns(worker.id);
     }
     const today = dubaiDate();
-    const shifts = await query(
-      `SELECT r.*, s.name AS site_name, s.lat, s.lng, s.radius_m, s.outside_fence, c.legal_name AS client_name
-       FROM roster_shifts r
-       JOIN sites s ON s.id = r.site_id
-       JOIN clients c ON c.id = s.client_id
-       WHERE r.worker_id = $1 AND r.work_date = $2
-       ORDER BY r.start_time, r.id`,
-      [worker.id, today],
-    );
-    let sites = shifts.rows.map((row) => ({
-      siteId: row.site_id,
-      siteName: row.site_name,
-      clientName: row.client_name,
-      shiftId: row.id,
-      startTime: row.start_time,
-      endTime: row.end_time,
-      lat: row.lat,
-      lng: row.lng,
-      radiusM: row.radius_m,
-      outsideFence: row.outside_fence === 'block' ? 'block' : 'flag',
-    }));
+    const assigned = await assignedShiftsForDay(worker.id, today);
+    let sites = mapAssignedClockSites(assigned);
+    const hasAssignedShift = sites.length > 0;
+    // Placement is only a fallback when the worker has no roster assignment today.
     if (!sites.length) {
       const placement = await query(
         `SELECT p.site_id, s.name AS site_name, s.lat, s.lng, s.radius_m, s.outside_fence, c.legal_name AS client_name
@@ -5279,6 +5338,8 @@ export function registerRoutes(app) {
           lng: row.lng,
           radiusM: row.radius_m,
           outsideFence: row.outside_fence === 'block' ? 'block' : 'flag',
+          assignmentStatus: null,
+          attendanceRequired: false,
         }];
       }
     }
@@ -5322,6 +5383,8 @@ export function registerRoutes(app) {
       signInByTime: signInByTime || '',
       signInRuleFrom: settings.signInRuleFrom || '',
       signInRuleTo: settings.signInRuleTo || '',
+      hasAssignedShift,
+      attendanceRequired: hasAssignedShift,
       sites,
       punches: mapped,
     });
@@ -5373,14 +5436,12 @@ export function registerRoutes(app) {
         `You cannot clock until you are ready to deploy: ${(deploy.reasons.length ? deploy.reasons : ['Incomplete onboarding']).slice(0, 3).join('; ')}`,
       );
     }
-    const siteId = Number(req.body.siteId);
+    let siteId = Number(req.body.siteId);
     const kind = req.body.kind === 'out' ? 'out' : 'in';
     const rawSource = String(req.body.source || 'phone');
     const source = rawSource === 'pin' || rawSource === 'tablet' ? rawSource : 'phone';
     const quickOut = Boolean(req.body.quickOut) && kind === 'out';
     if (!siteId) throw new HttpError(400, 'Choose a site.');
-    const site = await loadSiteRow(siteId);
-    if (!site) throw new HttpError(404, 'That site was not found.');
     const lat = req.body.lat === undefined || req.body.lat === null || req.body.lat === '' ? null : Number(req.body.lat);
     const lng = req.body.lng === undefined || req.body.lng === null || req.body.lng === '' ? null : Number(req.body.lng);
     const accuracyM = req.body.accuracyM === undefined || req.body.accuracyM === null || req.body.accuracyM === ''
@@ -5396,6 +5457,36 @@ export function registerRoutes(app) {
       pinOk = await checkPassword(String(req.body.pin || ''), worker.clockPinHash);
     }
     const workDate = dubaiDate();
+    const assigned = await assignedShiftsForDay(worker.id, workDate);
+    let shiftId = req.body.shiftId ? Number(req.body.shiftId) : null;
+    let matchedShift = null;
+    if (assigned.length) {
+      if (shiftId) {
+        matchedShift = assigned.find((row) => Number(row.id) === shiftId) || null;
+        if (!matchedShift) {
+          throw new HttpError(400, 'That shift is not assigned to you today. Clock at your rostered shift site.');
+        }
+      } else {
+        matchedShift = assigned.find((row) => Number(row.site_id) === siteId) || assigned[0];
+        shiftId = matchedShift.id;
+      }
+      if (Number(matchedShift.site_id) !== siteId) {
+        throw new HttpError(
+          400,
+          `Attendance today must be at your assigned shift site (${matchedShift.site_name}). Location must match that site.`,
+        );
+      }
+      siteId = Number(matchedShift.site_id);
+    } else if (shiftId) {
+      // No roster today — ignore stale shift ids from the client.
+      shiftId = null;
+    }
+    let site = await loadSiteRow(siteId);
+    if (!site) throw new HttpError(404, 'That site was not found.');
+    // Assigned-shift days require a hard location match to the shift site.
+    if (matchedShift) {
+      site = { ...site, outside_fence: 'block', outsideFence: 'block' };
+    }
     if (kind === 'in') {
       const alreadyIn = await query(
         `SELECT id FROM punches
@@ -5409,7 +5500,7 @@ export function registerRoutes(app) {
     }
     if (quickOut) {
       const open = await query(
-        `SELECT id FROM punches
+        `SELECT id, site_id, roster_shift_id FROM punches
          WHERE worker_id = $1 AND work_date = $2 AND kind = 'in' AND status = 'accepted'
            AND NOT EXISTS (
              SELECT 1 FROM punches o
@@ -5420,6 +5511,14 @@ export function registerRoutes(app) {
         [worker.id, workDate],
       );
       if (!open.rowCount) throw new HttpError(400, 'You are not signed in yet.');
+      // Sign-out must stay on the same site (and shift) as the open sign-in.
+      siteId = Number(open.rows[0].site_id);
+      shiftId = open.rows[0].roster_shift_id ? Number(open.rows[0].roster_shift_id) : shiftId;
+      site = await loadSiteRow(siteId);
+      if (!site) throw new HttpError(404, 'That site was not found.');
+      if (matchedShift || assigned.length) {
+        site = { ...site, outside_fence: 'block', outsideFence: 'block' };
+      }
     }
     const evalSource = quickOut ? 'phone' : (source === 'tablet' && pinOk ? 'pin' : source === 'tablet' ? 'phone' : source);
     const verdict = evaluatePunch({
@@ -5433,7 +5532,15 @@ export function registerRoutes(app) {
       pinOk,
       quickOut,
     });
-    if (verdict.refuse) throw new HttpError(400, verdict.message);
+    if (verdict.refuse) {
+      const base = verdict.message || 'Punch was refused.';
+      throw new HttpError(
+        400,
+        matchedShift
+          ? `${base} You must be at ${matchedShift.site_name} for today’s assigned shift.`
+          : base,
+      );
+    }
 
     const flags = [];
     if (accuracyM != null && accuracyM > 80 && accuracyM <= 300) flags.push('weak_gps');
@@ -5469,7 +5576,6 @@ export function registerRoutes(app) {
     }
 
     const photoPath = await savePunchPhoto(req.body.photo);
-    const shiftId = req.body.shiftId ? Number(req.body.shiftId) : null;
     const punchSource = source === 'tablet' ? 'tablet' : source;
     const created = await query(
       `INSERT INTO punches (
@@ -6105,7 +6211,7 @@ export function registerRoutes(app) {
        JOIN clients c ON c.id = s.client_id
        WHERE r.work_date = $1
          AND r.worker_id IS NOT NULL
-         AND r.assignment_status = 'accepted'
+         AND COALESCE(r.assignment_status, 'accepted') IN ('pending', 'accepted')
          ${siteClause}
          AND NOT EXISTS (
            SELECT 1 FROM punches p

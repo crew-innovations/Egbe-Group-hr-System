@@ -47,6 +47,8 @@ export function Settings() {
   const canEditCompany = Boolean(caps.staffManage || caps.clientWrite);
   const canEditPayroll = Boolean(caps.staffManage);
   const canEditAttendance = Boolean(caps.staffManage || caps.clientWrite);
+  const canEditSmtp = Boolean(caps.staffManage);
+  const [smtpTesting, setSmtpTesting] = useState(false);
 
   useEffect(() => {
     if (!canOpen) return;
@@ -145,8 +147,103 @@ export function Settings() {
           </>
         ) : null}
 
-        {canEditCompany || canEditPayroll ? (
-          <div className="actions"><button className="button" type="submit">{t('Save')}</button></div>
+        {canEditSmtp ? (
+          <>
+            <h2>{t('Email / SMTP')}</h2>
+            <p className="hint">
+              {t('Used for password resets and office notifications. Leave password blank to keep the current one. Server .env SMTP_* still works as a fallback.')}
+            </p>
+            {data.smtpReady ? (
+              <p className="banner">{t('Email is configured')}{data.smtpFromEnv && !data.smtpHost ? ` (${t('from server environment')})` : ''}.</p>
+            ) : (
+              <p className="banner banner-bad">{t('Email is not configured yet.')}</p>
+            )}
+            <div className="grid">
+              <label>{t('SMTP host')}
+                <input
+                  value={data.smtpHost ?? ''}
+                  placeholder="smtp.example.com"
+                  onChange={(e) => setData({ ...data, smtpHost: e.target.value })}
+                />
+              </label>
+              <label>{t('SMTP port')}
+                <input
+                  type="number"
+                  value={data.smtpPort ?? 587}
+                  onChange={(e) => setData({ ...data, smtpPort: e.target.value })}
+                />
+              </label>
+              <label>{t('Use TLS / SSL')}
+                <select
+                  value={data.smtpSecure ? 'true' : 'false'}
+                  onChange={(e) => setData({ ...data, smtpSecure: e.target.value === 'true' })}
+                >
+                  <option value="false">{t('No (STARTTLS, usually port 587)')}</option>
+                  <option value="true">{t('Yes (SSL, usually port 465)')}</option>
+                </select>
+              </label>
+              <label>{t('SMTP username')}
+                <input
+                  value={data.smtpUser ?? ''}
+                  autoComplete="off"
+                  onChange={(e) => setData({ ...data, smtpUser: e.target.value })}
+                />
+              </label>
+              <label>{t('SMTP password')}{data.smtpPassSet ? ` (${t('saved — leave blank to keep')})` : ''}
+                <input
+                  type="password"
+                  value={data.smtpPass ?? ''}
+                  autoComplete="new-password"
+                  placeholder={data.smtpPassSet ? '••••••••' : ''}
+                  onChange={(e) => setData({ ...data, smtpPass: e.target.value })}
+                />
+              </label>
+              <label>{t('From address')}
+                <input
+                  value={data.mailFrom ?? ''}
+                  placeholder="hr@example.com"
+                  onChange={(e) => setData({ ...data, mailFrom: e.target.value })}
+                />
+              </label>
+            </div>
+          </>
+        ) : null}
+
+        {canEditCompany || canEditPayroll || canEditSmtp ? (
+          <div className="actions">
+            <button className="button" type="submit">{t('Save')}</button>
+            {canEditSmtp ? (
+              <button
+                className="button button-quiet"
+                type="button"
+                disabled={smtpTesting}
+                onClick={async () => {
+                  setError('');
+                  setSmtpTesting(true);
+                  try {
+                    await api.saveSettings({
+                      smtpHost: data.smtpHost ?? '',
+                      smtpPort: data.smtpPort ?? 587,
+                      smtpSecure: Boolean(data.smtpSecure),
+                      smtpUser: data.smtpUser ?? '',
+                      smtpPass: data.smtpPass ?? '',
+                      mailFrom: data.mailFrom ?? '',
+                    }).then((row) => setData(row));
+                    const result = await api.testSmtp();
+                    setMessage(result.message || 'SMTP connection verified.');
+                    toast.success(result.message || 'SMTP connection verified.');
+                  } catch (err) {
+                    setError(err.message);
+                    toast.error(err.message);
+                  } finally {
+                    setSmtpTesting(false);
+                  }
+                }}
+              >
+                {smtpTesting ? t('Testing…') : t('Save & test SMTP')}
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </form>
 
