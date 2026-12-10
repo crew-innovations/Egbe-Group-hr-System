@@ -4753,3 +4753,15 @@ html[dir='rtl'] .table-wrap table {
   align-items: center;
   gap: 0.35rem;
 }
+.button-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link, #0b57d0);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  text-align: inherit;
+}

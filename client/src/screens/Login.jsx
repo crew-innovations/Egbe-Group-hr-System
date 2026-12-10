@@ -20,7 +20,12 @@ export function Login({ portal }) {
 
   useEffect(() => {
     if (!office) return;
-    api.setup().then((data) => setNeedsAdmin(data.needsAdmin)).catch(() => setNeedsAdmin(false));
+    api.setup()
+      .then((data) => setNeedsAdmin(Boolean(data.needsAdmin)))
+      .catch((err) => {
+        setNeedsAdmin(null);
+        setError(err.message || 'Could not reach the API. Is the local server running?');
+      });
   }, [office]);
 
   if (loading) return <BootSkeleton />;

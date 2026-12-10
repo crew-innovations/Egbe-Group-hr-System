@@ -117,6 +117,36 @@ export async function fetchAuthedBlobUrl(pathOrUrl, portal) {
   return URL.createObjectURL(blob);
 }
 
+/** Download any protected file (CV/PDF/doc) with Bearer auth. */
+export async function downloadAuthedFile(pathOrUrl, filename = 'download', portal) {
+  let apiPath = String(pathOrUrl || '');
+  if (apiPath.startsWith('/api/')) apiPath = apiPath.slice(4);
+  else if (apiPath.startsWith('api/')) apiPath = `/${apiPath.slice(4)}`;
+  if (!apiPath.startsWith('/')) apiPath = `/${apiPath}`;
+  const headers = authHeaders(portal);
+  headers.Accept = 'application/octet-stream,*/*';
+  const response = await fetch(`${base}${apiPath}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers,
+  });
+  if (!response.ok) {
+    if (response.status === 401) clearTabToken(headers['X-EGBE-Portal']);
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.message || 'Could not download file.');
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename || 'download';
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+}
+
 export const api = {
   register: async (body) => {
     const session = await request('/auth/register', { method: 'POST', body, portal: 'hr' });

@@ -95,7 +95,14 @@ export function Candidates() {
       if (!result.configured) {
         setError(result.errors?.[0] || 'Website credentials are not set.');
       } else {
-        setMessage(`Imported ${result.imported}, updated ${result.updated}.${result.errors?.length ? ` ${result.errors.length} row warning(s).` : ''}`);
+        const bits = [
+          `Imported ${result.imported || 0}`,
+          `updated ${result.updated || 0}`,
+        ];
+        if (result.removed) bits.push(`removed ${result.removed}`);
+        if (result.unlinked) bits.push(`unlinked ${result.unlinked}`);
+        if (result.errors?.length) bits.push(`${result.errors.length} warning(s)`);
+        setMessage(`${bits.join(', ')}.`);
         if (result.errors?.length) setError(result.errors.slice(0, 3).join(' · '));
       }
       load();

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, downloadAuthedFile } from '../api';
 import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { IconButton } from '../icons';
 import { PageSkeleton } from './Skeleton';
+import { useToast } from '../toast';
 
 const STAGES = ['new', 'screening', 'interview', 'offer', 'hold', 'placed', 'rejected'];
 
@@ -26,6 +27,7 @@ export function Candidate() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { t } = useT();
+  const toast = useToast();
   const [candidate, setCandidate] = useState(null);
   const [relationship, setRelationship] = useState('supplied');
   const [hireType, setHireType] = useState('transfer');
@@ -200,7 +202,26 @@ export function Candidate() {
               <p>
                 <strong>CV</strong><br />
                 {candidate.hasCv
-                  ? <a href={`/api/candidates/${candidate.id}/cv`}>{candidate.cvName || 'Download CV'}</a>
+                  ? (
+                    <button
+                      className="button-link"
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await downloadAuthedFile(
+                            `/candidates/${candidate.id}/cv`,
+                            candidate.cvName || 'cv.pdf',
+                            'hr',
+                          );
+                        } catch (err) {
+                          setError(err.message);
+                          toast.error(err.message);
+                        }
+                      }}
+                    >
+                      {candidate.cvName || t('Download CV')}
+                    </button>
+                  )
                   : '—'}
               </p>
               {(candidate.docs || []).length ? (
@@ -210,7 +231,26 @@ export function Candidate() {
                     {candidate.docs.map((doc) => (
                       <li key={doc.index}>
                         {doc.hasFile
-                          ? <a href={`/api/candidates/${candidate.id}/docs/${doc.index}`}>{doc.label}: {doc.name}</a>
+                          ? (
+                            <button
+                              className="button-link"
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await downloadAuthedFile(
+                                    `/candidates/${candidate.id}/docs/${doc.index}`,
+                                    doc.name || 'document',
+                                    'hr',
+                                  );
+                                } catch (err) {
+                                  setError(err.message);
+                                  toast.error(err.message);
+                                }
+                              }}
+                            >
+                              {doc.label}: {doc.name}
+                            </button>
+                          )
                           : `${doc.label}: ${doc.name}`}
                       </li>
                     ))}

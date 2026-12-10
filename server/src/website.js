@@ -100,17 +100,30 @@ function fileFetchHeaders() {
 async function downloadRemoteFile(file) {
   const url = file?.url || file?.source_url || '';
   const name = file?.name || file?.filename || path.basename(String(url).split('?')[0] || 'file.bin');
-  if (!url || !/^https?:\/\//i.test(url)) return { stored: '', name: name || '', label: file?.label || '' };
+  if (!url || !/^https?:\/\//i.test(url)) {
+    if (name || file?.path) {
+      console.warn('[website] candidate file has no downloadable URL', { name, label: file?.label || '', hasPath: Boolean(file?.path) });
+    }
+    return { stored: '', name: name || '', label: file?.label || '', error: 'missing_url' };
+  }
   try {
     const response = await fetch(url, { headers: fileFetchHeaders() });
-    if (!response.ok) return { stored: '', name, label: file?.label || '' };
+    if (!response.ok) {
+      console.warn('[website] candidate file download failed', { url, status: response.status, name });
+      return { stored: '', name, label: file?.label || '', error: `http_${response.status}` };
+    }
     const buffer = Buffer.from(await response.arrayBuffer());
+    if (!buffer.length) {
+      console.warn('[website] candidate file download empty', { url, name });
+      return { stored: '', name, label: file?.label || '', error: 'empty' };
+    }
     const ext = path.extname(name) || '.bin';
     const stored = `${randomBytes(12).toString('hex')}${ext.toLowerCase()}`;
     fs.writeFileSync(path.join(uploadDir, stored), buffer);
     return { stored, name, label: file?.label || '' };
-  } catch {
-    return { stored: '', name, label: file?.label || '' };
+  } catch (err) {
+    console.warn('[website] candidate file download error', { url, name, message: err?.message || String(err) });
+    return { stored: '', name, label: file?.label || '', error: err?.message || 'fetch_failed' };
   }
 }
 
@@ -138,7 +151,12 @@ async function downloadCandidateFiles(files) {
   const docs = downloaded
     .filter((f) => f !== cv && f.stored)
     .map((f) => ({ stored: f.stored, name: f.name, label: f.label || 'Supporting document' }));
-  return { cv: { stored: cv.stored || '', name: cv.name || '' }, docs };
+  const failed = downloaded.filter((f) => !f.stored && (f.name || f.error));
+  return {
+    cv: { stored: cv.stored || '', name: cv.name || '' },
+    docs,
+    warnings: failed.map((f) => `${f.name || 'file'}: ${f.error || 'not downloaded'}`),
+  };
 }
 
 export async function pushVacancy(row) {
@@ -333,6 +351,7 @@ export async function upsertWebsiteCandidate(post, byWp = null) {
   let docs = parseDocs(existing.rows[0]?.docs);
   const needCv = !cvStored;
   const needDocs = !docs.length && Array.isArray(meta._egbe_files) && meta._egbe_files.length > 1;
+  const fileWarnings = [];
   if (needCv || needDocs || (!cvStored && Array.isArray(meta._egbe_files) && meta._egbe_files.length)) {
     const pulled = await downloadCandidateFiles(meta._egbe_files);
     if (!cvStored) {
@@ -340,6 +359,10 @@ export async function upsertWebsiteCandidate(post, byWp = null) {
       cvName = pulled.cv.name || cvName;
     }
     if (!docs.length && pulled.docs.length) docs = pulled.docs;
+    if (pulled.warnings?.length) fileWarnings.push(...pulled.warnings);
+  }
+  if (needCv && !cvStored && Array.isArray(meta._egbe_files) && meta._egbe_files.length) {
+    fileWarnings.push('CV not stored after sync (bridge file URL missing or download failed)');
   }
   const profileData = profile && typeof profile === 'object' ? profile : {};
   if (existing.rowCount) {
@@ -360,7 +383,7 @@ export async function upsertWebsiteCandidate(post, byWp = null) {
         location, education, experience, expectedSalary, profileData, docs,
       ],
     );
-    return { action: 'updated', id: existing.rows[0].id, reference };
+    return { action: 'updated', id: existing.rows[0].id, reference, warnings: fileWarnings, hasCv: Boolean(cvStored) };
   }
   const created = await query(
     `INSERT INTO candidates (
@@ -372,7 +395,7 @@ export async function upsertWebsiteCandidate(post, byWp = null) {
       location, education, experience, expectedSalary, profileData, docs,
     ],
   );
-  return { action: 'imported', id: created.rows[0].id, reference };
+  return { action: 'imported', id: created.rows[0].id, reference, warnings: fileWarnings, hasCv: Boolean(cvStored) };
 }
 
 export async function pullWebsiteCandidates() {
@@ -382,21 +405,24 @@ export async function pullWebsiteCandidates() {
   const errors = [];
   let imported = 0;
   let updated = 0;
+  let removed = 0;
+  let unlinked = 0;
   let page = 1;
   const byWp = await vacancyWpMap();
+  const seenWpIds = new Set();
 
   // Prefer our bridge route (works without CPT show_in_rest). Fall back to legacy CPT REST.
   const endpoints = [
-    (p) => `${site()}/wp-json/egbe/v1/candidates?per_page=50&page=${p}`,
-    (p) => `${site()}/wp-json/wp/v2/egbe_candidate?per_page=50&page=${p}&status=any&context=edit`,
+    (p) => `${site()}/wp-json/egbe/v1/candidates?per_page=50&page=${p}&_=${Date.now()}`,
+    (p) => `${site()}/wp-json/wp/v2/egbe_candidate?per_page=50&page=${p}&status=publish,private,draft,pending&context=edit&_=${Date.now()}`,
   ];
 
   let useIndex = 0;
   while (page <= 20) {
     const headers = useIndex === 0
-      ? (syncKey() ? { 'X-EGBE-Sync-Key': syncKey() } : candidateListHeaders())
-      : candidateListHeaders();
-    const response = await fetch(endpoints[useIndex](page), { headers });
+      ? (syncKey() ? { 'X-EGBE-Sync-Key': syncKey(), 'Cache-Control': 'no-cache' } : { ...candidateListHeaders(), 'Cache-Control': 'no-cache' })
+      : { ...candidateListHeaders(), 'Cache-Control': 'no-cache' };
+    const response = await fetch(endpoints[useIndex](page), { headers, cache: 'no-store' });
     const data = await response.json().catch(() => ([]));
     if (!response.ok) {
       if (useIndex === 0 && (data?.code === 'rest_no_route' || /no route was found/i.test(String(data?.message || '')))) {
@@ -411,9 +437,14 @@ export async function pullWebsiteCandidates() {
 
     for (const post of data) {
       try {
+        if (!post?.id) continue;
+        seenWpIds.add(Number(post.id));
         const result = await upsertWebsiteCandidate(post, byWp);
         if (result.action === 'imported') imported += 1;
         else updated += 1;
+        if (result.warnings?.length) {
+          errors.push(`WP ${post.id} (${result.reference}): ${result.warnings.join('; ')}`);
+        }
       } catch (error) {
         errors.push(`WP ${post.id}: ${error.message}`);
       }
@@ -423,7 +454,41 @@ export async function pullWebsiteCandidates() {
     page += 1;
   }
 
-  return { configured: true, imported, updated, errors, source: useIndex === 0 ? 'egbe/v1' : 'wp/v2' };
+  // Remove HR copies of website candidates that no longer exist on WordPress.
+  // Placed / linked workers keep their HR row but lose the stale wp_id.
+  if (!errors.some((msg) => /bridge missing|credentials|not configured/i.test(msg))) {
+    const existing = await query(
+      `SELECT id, wp_id, status, worker_id, cv_stored FROM candidates WHERE wp_id IS NOT NULL`,
+    );
+    for (const row of existing.rows) {
+      const wpId = Number(row.wp_id);
+      if (!wpId || seenWpIds.has(wpId)) continue;
+      if (row.worker_id || row.status === 'placed') {
+        await query(`UPDATE candidates SET wp_id = NULL WHERE id = $1`, [row.id]);
+        unlinked += 1;
+        continue;
+      }
+      if (row.cv_stored) {
+        const file = path.resolve(uploadDir, path.basename(row.cv_stored));
+        if (file.startsWith(`${uploadDir}${path.sep}`) && fs.existsSync(file)) {
+          try { fs.unlinkSync(file); } catch { /* ignore */ }
+        }
+      }
+      await query(`DELETE FROM candidates WHERE id = $1`, [row.id]);
+      removed += 1;
+    }
+  }
+
+  return {
+    configured: true,
+    imported,
+    updated,
+    removed,
+    unlinked,
+    seen: seenWpIds.size,
+    errors,
+    source: useIndex === 0 ? 'egbe/v1' : 'wp/v2',
+  };
 }
 
 export async function pushCandidateStatus(row) {
