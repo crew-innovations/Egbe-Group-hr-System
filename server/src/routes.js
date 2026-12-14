@@ -20,6 +20,7 @@ import {
 } from './website.js';
 import { postLedgerEntry, removeLedgerRef } from './ledger.js';
 import { registerMoneyRoutes } from './moneyRoutes.js';
+import { registerRecruitmentRoutes } from './recruitmentRoutes.js';
 import { buildContractPdf, buildLetterPdf, sendPdf } from './pdfDocs.js';
 import {
   LETTER_TEMPLATE_VERSION,
@@ -78,6 +79,7 @@ const caps = {
     workerLogin: true, candidateRead: true, candidateWrite: true, requestManage: true,
     clientRead: true, clientWrite: true, siteWrite: true, contractWrite: true, roster: true,
     attendance: true, timesheetApprove: true, timesheetLock: true,
+    recruitmentRead: true, recruitmentWrite: true, recruitmentApprove: true, recruitmentFinance: true,
   },
   hr: {
     portal: true, workerRead: true, workerEditIdentity: true, workerEditImmigration: true,
@@ -85,6 +87,7 @@ const caps = {
     workerLogin: true, candidateRead: true, candidateWrite: true, requestManage: true,
     clientRead: true, clientWrite: true, siteWrite: true, contractWrite: true, roster: true,
     attendance: true, timesheetApprove: true, timesheetLock: true,
+    recruitmentRead: true, recruitmentWrite: true, recruitmentApprove: true, recruitmentFinance: true,
   },
   recruiter: {
     portal: true, workerRead: true, workerEditIdentity: true, workerEditImmigration: false,
@@ -92,17 +95,20 @@ const caps = {
     workerLogin: false, candidateRead: true, candidateWrite: true, requestManage: false,
     clientRead: true, clientWrite: false, siteWrite: false, contractWrite: false, roster: false,
     attendance: false, timesheetApprove: false, timesheetLock: false,
+    recruitmentRead: true, recruitmentWrite: true, recruitmentApprove: false, recruitmentFinance: false,
   },
   pro: {
     portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: true,
     workerEditPay: false, workerEditPlacements: false, staffManage: false, siteScoped: false, me: false,
     ...officeRead,
+    recruitmentRead: false, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: false,
   },
   payroll: {
     portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: false,
     workerEditPay: true, workerEditPlacements: false, staffManage: false, siteScoped: false, me: false,
     ...officeRead,
     attendance: true, timesheetApprove: true, timesheetLock: true,
+    recruitmentRead: false, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: false,
   },
   finance: {
     portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: false,
@@ -110,6 +116,7 @@ const caps = {
     candidateRead: true, candidateWrite: false, workerLogin: false, requestManage: false,
     clientRead: true, clientWrite: true, siteWrite: false, contractWrite: true, roster: false,
     attendance: false, timesheetApprove: false, timesheetLock: false,
+    recruitmentRead: true, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: true,
   },
   operations: {
     portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: false,
@@ -117,6 +124,7 @@ const caps = {
     candidateRead: true, candidateWrite: false, workerLogin: false, requestManage: false,
     clientRead: true, clientWrite: false, siteWrite: true, contractWrite: false, roster: true,
     attendance: true, timesheetApprove: true, timesheetLock: false,
+    recruitmentRead: false, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: false,
   },
   supervisor: {
     portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: false,
@@ -124,6 +132,7 @@ const caps = {
     candidateRead: true, candidateWrite: false, workerLogin: false, requestManage: false,
     clientRead: true, clientWrite: false, siteWrite: false, contractWrite: false, roster: true,
     attendance: true, timesheetApprove: true, timesheetLock: false,
+    recruitmentRead: false, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: false,
   },
   sales: {
     portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: false,
@@ -131,6 +140,7 @@ const caps = {
     candidateRead: true, candidateWrite: false, workerLogin: false, requestManage: false,
     clientRead: true, clientWrite: true, siteWrite: false, contractWrite: true, roster: false,
     attendance: false, timesheetApprove: false, timesheetLock: false,
+    recruitmentRead: true, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: false,
   },
   auditor: {
     portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: false,
@@ -138,6 +148,7 @@ const caps = {
     candidateRead: true, candidateWrite: false, workerLogin: false, requestManage: false,
     clientRead: true, clientWrite: false, siteWrite: false, contractWrite: false, roster: false,
     attendance: false, timesheetApprove: false, timesheetLock: false,
+    recruitmentRead: true, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: false,
   },
   worker: {
     portal: false, workerRead: false, workerEditIdentity: false, workerEditImmigration: false,
@@ -145,6 +156,7 @@ const caps = {
     workerLogin: false, candidateRead: false, candidateWrite: false, requestManage: false,
     clientRead: false, clientWrite: false, siteWrite: false, contractWrite: false, roster: false,
     attendance: false, timesheetApprove: false, timesheetLock: false,
+    recruitmentRead: false, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: false,
   },
 };
 
@@ -185,6 +197,7 @@ function capsForRole(role) {
       workerLogin: false, candidateRead: false, candidateWrite: false, requestManage: false,
       clientRead: true, clientWrite: false, siteWrite: false, contractWrite: false, roster: false,
       attendance: false, timesheetApprove: false, timesheetLock: false,
+      recruitmentRead: false, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: false,
     };
   }
   return staffRoles[role]?.caps || null;
@@ -6310,6 +6323,12 @@ export function registerRoutes(app) {
     isScoped,
     siteAllowed,
     storeDocFile,
+    uploadDir,
+  });
+
+  registerRecruitmentRoutes(app, {
+    HttpError,
+    requirePortal,
     uploadDir,
   });
 

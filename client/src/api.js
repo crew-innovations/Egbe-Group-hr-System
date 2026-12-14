@@ -605,4 +605,78 @@ export const api = {
     if (!response.ok) throw new Error(data.message || 'Something went wrong.');
     return data;
   },
+
+  // Recruitment module
+  recruitmentOverview: () => request('/recruitment/overview'),
+  recruitmentRequests: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/recruitment/requests${suffix}`);
+  },
+  recruitmentRequest: (id) => request(`/recruitment/requests/${id}`),
+  createRecruitmentRequest: (body) => request('/recruitment/requests', { method: 'POST', body }),
+  updateRecruitmentRequest: (id, body) => request(`/recruitment/requests/${id}`, { method: 'PATCH', body }),
+  createRecruitmentVacancy: (id, body) => request(`/recruitment/requests/${id}/vacancy`, { method: 'POST', body }),
+  recruitmentSubmissions: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/recruitment/submissions${suffix}`);
+  },
+  recruitmentSubmission: (id) => request(`/recruitment/submissions/${id}`),
+  createRecruitmentSubmission: (body) => request('/recruitment/submissions', { method: 'POST', body }),
+  updateRecruitmentSubmission: (id, body) => request(`/recruitment/submissions/${id}`, { method: 'PATCH', body }),
+  uploadRedactedCv: async (id, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    const headers = authHeaders();
+    delete headers['Content-Type'];
+    const response = await fetch(`${base}/recruitment/submissions/${id}/redacted-cv`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || 'Could not upload redacted CV.');
+    bustGetCache();
+    return data;
+  },
+  approveRecruitmentSubmission: (id, body) => request(`/recruitment/submissions/${id}/approve`, { method: 'POST', body: body || {} }),
+  rejectRecruitmentSubmission: (id, body) => request(`/recruitment/submissions/${id}/reject-profile`, { method: 'POST', body }),
+  recruitmentRedactedCvUrl: (id) => `/api/recruitment/submissions/${id}/redacted-cv`,
+  recruitmentOriginalCvUrl: (id) => `/api/recruitment/submissions/${id}/original-cv`,
+  recruitmentInterviews: () => request('/recruitment/interviews'),
+  createRecruitmentInterview: (body) => request('/recruitment/interviews', { method: 'POST', body }),
+  updateRecruitmentInterview: (id, body) => request(`/recruitment/interviews/${id}`, { method: 'PATCH', body }),
+  recruitmentPlacements: () => request('/recruitment/placements'),
+  updateRecruitmentPlacement: (id, body) => request(`/recruitment/placements/${id}`, { method: 'PATCH', body }),
+  recruitmentAgreements: () => request('/recruitment/agreements'),
+  createRecruitmentAgreement: (body) => request('/recruitment/agreements', { method: 'POST', body }),
+  acceptRecruitmentAgreement: (id) => request(`/recruitment/agreements/${id}/accept`, { method: 'POST', body: {} }),
+  recruitmentInvoices: () => request('/recruitment/invoices'),
+  recordRecruitmentPayment: (id, body) => request(`/recruitment/invoices/${id}/payments`, { method: 'POST', body }),
+  recruitmentRefunds: () => request('/recruitment/refunds'),
+  closeRecruitmentNoSelection: (id, body) => request(`/recruitment/requests/${id}/close-no-selection`, { method: 'POST', body: body || {} }),
+  decideRecruitmentRefund: (id, body) => request(`/recruitment/refunds/${id}/decide`, { method: 'POST', body }),
+  recruitmentReportSummary: (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value) query.set(key, value);
+    });
+    const suffix = query.toString() ? `?${query}` : '';
+    return request(`/recruitment/reports/summary${suffix}`);
+  },
+  clientRecruitmentOverview: () => request('/client/recruitment/overview'),
+  clientRecruitmentRequests: () => request('/client/recruitment/requests'),
+  clientRecruitmentRequest: (id) => request(`/client/recruitment/requests/${id}`),
+  createClientRecruitmentRequest: (body) => request('/client/recruitment/requests', { method: 'POST', body }),
+  updateClientRecruitmentRequest: (id, body) => request(`/client/recruitment/requests/${id}`, { method: 'PATCH', body }),
+  clientRequestMoreCandidates: (id, body) => request(`/client/recruitment/requests/${id}/more-candidates`, { method: 'POST', body: body || {} }),
+  clientRecruitmentAction: (id, body) => request(`/recruitment/submissions/${id}/client-action`, { method: 'POST', body }),
 };

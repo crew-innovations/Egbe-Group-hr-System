@@ -6,6 +6,7 @@ import { NotificationsBell } from './NotificationsBell';
 
 const items = [
   { to: '/client', end: true, labelKey: 'nav.home', icon: 'home' },
+  { to: '/client/recruitment', labelKey: 'nav.recruitment', icon: 'candidates' },
   { to: '/client/timesheets', labelKey: 'nav.timesheets', icon: 'timesheets' },
   { to: '/client/invoices', labelKey: 'nav.invoices', icon: 'contracts' },
 ];

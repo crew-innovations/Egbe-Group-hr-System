@@ -10,6 +10,10 @@ const CAP_ROLES = {
   timesheetApprove: ['administrator', 'hr', 'payroll', 'operations', 'supervisor'],
   workerEditImmigration: ['administrator', 'hr', 'pro'],
   expiryDigest: ['administrator', 'hr', 'pro'],
+  candidateWrite: ['administrator', 'hr', 'recruiter'],
+  recruitmentWrite: ['administrator', 'hr', 'recruiter'],
+  recruitmentApprove: ['administrator', 'hr'],
+  recruitmentFinance: ['administrator', 'hr', 'finance'],
 };
 
 export function mapNotification(row) {

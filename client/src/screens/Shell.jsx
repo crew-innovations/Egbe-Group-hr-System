@@ -28,6 +28,20 @@ const navGroups = [
     ],
   },
   {
+    id: 'recruitment',
+    labelKey: 'nav.group.recruitment',
+    icon: 'candidates',
+    items: [
+      { to: '/hr/recruitment', end: true, labelKey: 'nav.recruitmentOverview', icon: 'home', anyCaps: ['recruitmentRead', 'candidateRead'] },
+      { to: '/hr/recruitment/requests', labelKey: 'nav.recruitmentRequests', icon: 'requests', anyCaps: ['recruitmentRead', 'candidateRead'] },
+      { to: '/hr/recruitment/submissions', labelKey: 'nav.recruitmentSubmissions', icon: 'candidates', anyCaps: ['recruitmentRead', 'candidateRead'] },
+      { to: '/hr/recruitment/interviews', labelKey: 'nav.recruitmentInterviews', icon: 'roster', anyCaps: ['recruitmentRead', 'candidateRead'] },
+      { to: '/hr/recruitment/placements', labelKey: 'nav.recruitmentPlacements', icon: 'onboarding', anyCaps: ['recruitmentRead', 'candidateRead'] },
+      { to: '/hr/recruitment/finance', labelKey: 'nav.recruitmentFinance', icon: 'contracts', anyCaps: ['recruitmentRead', 'recruitmentFinance'] },
+      { to: '/hr/recruitment/reports', labelKey: 'nav.recruitmentReports', icon: 'timesheets', anyCaps: ['recruitmentRead', 'candidateRead'] },
+    ],
+  },
+  {
     id: 'clients',
     labelKey: 'nav.group.clients',
     icon: 'clients',

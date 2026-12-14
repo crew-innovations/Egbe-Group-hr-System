@@ -717,6 +717,310 @@ CREATE TABLE IF NOT EXISTS client_requests (
 );
 CREATE INDEX client_requests_status ON client_requests (status);
 CREATE INDEX client_requests_wp ON client_requests (wp_id);
+
+CREATE TABLE IF NOT EXISTS recruitment_requests (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  client_id INT NOT NULL,
+  request_reference VARCHAR(191) NOT NULL UNIQUE,
+  title TEXT NOT NULL DEFAULT '',
+  job_title TEXT NOT NULL DEFAULT '',
+  department TEXT NOT NULL DEFAULT '',
+  number_of_openings INT NOT NULL DEFAULT 1,
+  location TEXT NOT NULL DEFAULT '',
+  employment_type TEXT NOT NULL DEFAULT '',
+  experience_required TEXT NOT NULL DEFAULT '',
+  education_required TEXT NOT NULL DEFAULT '',
+  required_skills TEXT NOT NULL DEFAULT '',
+  responsibilities TEXT NOT NULL DEFAULT '',
+  salary_min TEXT NOT NULL DEFAULT '',
+  salary_max TEXT NOT NULL DEFAULT '',
+  currency TEXT NOT NULL DEFAULT 'AED',
+  working_hours TEXT NOT NULL DEFAULT '',
+  required_joining_date TEXT NOT NULL DEFAULT '',
+  job_description TEXT NOT NULL DEFAULT '',
+  additional_requirements TEXT NOT NULL DEFAULT '',
+  priority TEXT NOT NULL DEFAULT 'normal',
+  status VARCHAR(64) NOT NULL DEFAULT 'draft',
+  internal_notes TEXT NOT NULL DEFAULT '',
+  change_request_notes TEXT NOT NULL DEFAULT '',
+  assigned_to INT NULL,
+  vacancy_id INT NULL,
+  created_by INT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+  FOREIGN KEY (assigned_to) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX recruitment_requests_client ON recruitment_requests (client_id);
+CREATE INDEX recruitment_requests_status ON recruitment_requests (status);
+
+CREATE TABLE IF NOT EXISTS recruitment_request_status_history (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  request_id INT NOT NULL,
+  from_status TEXT NOT NULL DEFAULT '',
+  to_status TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  actor_user_id INT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (request_id) REFERENCES recruitment_requests(id) ON DELETE CASCADE,
+  FOREIGN KEY (actor_user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+ALTER TABLE vacancies ADD COLUMN client_id INT NULL;
+ALTER TABLE vacancies ADD COLUMN recruitment_request_id INT NULL;
+ALTER TABLE vacancies ADD COLUMN vacancy_reference VARCHAR(191) NULL;
+ALTER TABLE vacancies ADD COLUMN visibility TEXT NOT NULL DEFAULT 'internal';
+ALTER TABLE vacancies ADD COLUMN application_deadline TEXT NOT NULL DEFAULT '';
+ALTER TABLE vacancies ADD COLUMN published_at DATETIME(3) NULL;
+ALTER TABLE vacancies ADD COLUMN closed_at DATETIME(3) NULL;
+ALTER TABLE vacancies ADD COLUMN assigned_to INT NULL;
+
+CREATE TABLE IF NOT EXISTS recruitment_submissions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  candidate_id INT NOT NULL,
+  vacancy_id INT NULL,
+  recruitment_request_id INT NOT NULL,
+  client_id INT NOT NULL,
+  submission_reference VARCHAR(191) NOT NULL UNIQUE,
+  anonymous_code VARCHAR(64) NOT NULL,
+  anonymous_profile JSON NOT NULL DEFAULT ('{}'),
+  screening JSON NOT NULL DEFAULT ('{}'),
+  screening_status VARCHAR(64) NOT NULL DEFAULT 'new',
+  redacted_cv_stored TEXT NOT NULL DEFAULT '',
+  redacted_cv_name TEXT NOT NULL DEFAULT '',
+  redaction_status VARCHAR(64) NOT NULL DEFAULT 'pending',
+  redaction_notes TEXT NOT NULL DEFAULT '',
+  approval_status VARCHAR(64) NOT NULL DEFAULT 'draft',
+  approved_by INT NULL,
+  approved_at DATETIME(3) NULL,
+  shared_at DATETIME(3) NULL,
+  client_status VARCHAR(64) NOT NULL DEFAULT 'awaiting_review',
+  client_feedback TEXT NOT NULL DEFAULT '',
+  client_reject_reason TEXT NOT NULL DEFAULT '',
+  viewed_at DATETIME(3) NULL,
+  identity_revealed TINYINT(1) NOT NULL DEFAULT 0,
+  created_by INT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (candidate_id) REFERENCES candidates(id) ON DELETE CASCADE,
+  FOREIGN KEY (vacancy_id) REFERENCES vacancies(id) ON DELETE SET NULL,
+  FOREIGN KEY (recruitment_request_id) REFERENCES recruitment_requests(id) ON DELETE CASCADE,
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+  FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX recruitment_submissions_client ON recruitment_submissions (client_id);
+CREATE INDEX recruitment_submissions_request ON recruitment_submissions (recruitment_request_id);
+CREATE INDEX recruitment_submissions_candidate ON recruitment_submissions (candidate_id);
+CREATE INDEX recruitment_submissions_approval ON recruitment_submissions (approval_status);
+
+CREATE TABLE IF NOT EXISTS recruitment_profile_versions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  submission_id INT NOT NULL,
+  version INT NOT NULL DEFAULT 1,
+  anonymous_profile JSON NOT NULL DEFAULT ('{}'),
+  redacted_cv_stored TEXT NOT NULL DEFAULT '',
+  redacted_cv_name TEXT NOT NULL DEFAULT '',
+  approved_by INT NULL,
+  approved_at DATETIME(3) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (submission_id) REFERENCES recruitment_submissions(id) ON DELETE CASCADE,
+  FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS recruitment_profile_access_log (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  submission_id INT NOT NULL,
+  client_id INT NOT NULL,
+  actor_user_id INT NULL,
+  action VARCHAR(64) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (submission_id) REFERENCES recruitment_submissions(id) ON DELETE CASCADE,
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+  FOREIGN KEY (actor_user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS recruitment_interviews (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  submission_id INT NOT NULL,
+  interview_reference VARCHAR(191) NOT NULL UNIQUE,
+  round_number INT NOT NULL DEFAULT 1,
+  interview_type VARCHAR(32) NOT NULL DEFAULT 'online',
+  scheduled_at DATETIME(3) NULL,
+  timezone TEXT NOT NULL DEFAULT 'Asia/Dubai',
+  location TEXT NOT NULL DEFAULT '',
+  meeting_platform TEXT NOT NULL DEFAULT '',
+  meeting_link TEXT NOT NULL DEFAULT '',
+  interviewer_name TEXT NOT NULL DEFAULT '',
+  interviewer_designation TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  preferred_date TEXT NOT NULL DEFAULT '',
+  preferred_time TEXT NOT NULL DEFAULT '',
+  candidate_confirmation VARCHAR(64) NOT NULL DEFAULT 'awaiting',
+  client_confirmation VARCHAR(64) NOT NULL DEFAULT 'awaiting',
+  attendance_status VARCHAR(64) NOT NULL DEFAULT 'awaiting_confirmation',
+  feedback JSON NOT NULL DEFAULT ('{}'),
+  result VARCHAR(64) NOT NULL DEFAULT '',
+  internal_notes TEXT NOT NULL DEFAULT '',
+  rescheduled_from_id INT NULL,
+  created_by INT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (submission_id) REFERENCES recruitment_submissions(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX recruitment_interviews_submission ON recruitment_interviews (submission_id);
+CREATE INDEX recruitment_interviews_scheduled ON recruitment_interviews (scheduled_at);
+
+CREATE TABLE IF NOT EXISTS recruitment_placements (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  submission_id INT NOT NULL,
+  recruitment_request_id INT NOT NULL,
+  client_id INT NOT NULL,
+  candidate_id INT NOT NULL,
+  selected_at DATETIME(3) NULL,
+  offer_status VARCHAR(64) NOT NULL DEFAULT 'selected_by_client',
+  offer_salary TEXT NOT NULL DEFAULT '',
+  expected_joining_date TEXT NOT NULL DEFAULT '',
+  actual_joining_date TEXT NOT NULL DEFAULT '',
+  fee_trigger_reached_at DATETIME(3) NULL,
+  status VARCHAR(64) NOT NULL DEFAULT 'selected_by_client',
+  notes TEXT NOT NULL DEFAULT '',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (submission_id) REFERENCES recruitment_submissions(id) ON DELETE CASCADE,
+  FOREIGN KEY (recruitment_request_id) REFERENCES recruitment_requests(id) ON DELETE CASCADE,
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+  FOREIGN KEY (candidate_id) REFERENCES candidates(id) ON DELETE CASCADE
+);
+CREATE INDEX recruitment_placements_client ON recruitment_placements (client_id);
+CREATE INDEX recruitment_placements_status ON recruitment_placements (status);
+
+CREATE TABLE IF NOT EXISTS recruitment_agreements (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  client_id INT NOT NULL,
+  recruitment_request_id INT NULL,
+  agreement_reference VARCHAR(191) NOT NULL UNIQUE,
+  version INT NOT NULL DEFAULT 1,
+  document_stored TEXT NOT NULL DEFAULT '',
+  document_name TEXT NOT NULL DEFAULT '',
+  fee_method VARCHAR(64) NOT NULL DEFAULT 'fixed',
+  fee_value TEXT NOT NULL DEFAULT '0',
+  currency TEXT NOT NULL DEFAULT 'AED',
+  fee_trigger VARCHAR(64) NOT NULL DEFAULT 'joining',
+  advance_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  advance_percentage TEXT NOT NULL DEFAULT '50',
+  refund_policy TEXT NOT NULL DEFAULT 'refund_if_no_selection',
+  protection_period_days INT NOT NULL DEFAULT 365,
+  terms_text TEXT NOT NULL DEFAULT '',
+  status VARCHAR(64) NOT NULL DEFAULT 'draft',
+  accepted_by INT NULL,
+  accepted_at DATETIME(3) NULL,
+  created_by INT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+  FOREIGN KEY (recruitment_request_id) REFERENCES recruitment_requests(id) ON DELETE SET NULL,
+  FOREIGN KEY (accepted_by) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX recruitment_agreements_client ON recruitment_agreements (client_id);
+
+CREATE TABLE IF NOT EXISTS recruitment_invoices (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  client_id INT NOT NULL,
+  recruitment_request_id INT NULL,
+  placement_id INT NULL,
+  agreement_id INT NULL,
+  invoice_reference VARCHAR(191) NOT NULL UNIQUE,
+  invoice_type VARCHAR(64) NOT NULL DEFAULT 'final',
+  total_fee TEXT NOT NULL DEFAULT '0',
+  advance_amount TEXT NOT NULL DEFAULT '0',
+  balance_amount TEXT NOT NULL DEFAULT '0',
+  amount_due TEXT NOT NULL DEFAULT '0',
+  amount_paid TEXT NOT NULL DEFAULT '0',
+  currency TEXT NOT NULL DEFAULT 'AED',
+  issue_date TEXT NOT NULL DEFAULT '',
+  due_date TEXT NOT NULL DEFAULT '',
+  status VARCHAR(64) NOT NULL DEFAULT 'draft',
+  notes TEXT NOT NULL DEFAULT '',
+  created_by INT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+  FOREIGN KEY (recruitment_request_id) REFERENCES recruitment_requests(id) ON DELETE SET NULL,
+  FOREIGN KEY (placement_id) REFERENCES recruitment_placements(id) ON DELETE SET NULL,
+  FOREIGN KEY (agreement_id) REFERENCES recruitment_agreements(id) ON DELETE SET NULL,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX recruitment_invoices_client ON recruitment_invoices (client_id);
+CREATE INDEX recruitment_invoices_status ON recruitment_invoices (status);
+
+CREATE TABLE IF NOT EXISTS recruitment_payments (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  invoice_id INT NOT NULL,
+  client_id INT NOT NULL,
+  amount TEXT NOT NULL DEFAULT '0',
+  currency TEXT NOT NULL DEFAULT 'AED',
+  payment_method TEXT NOT NULL DEFAULT '',
+  transaction_reference TEXT NOT NULL DEFAULT '',
+  payment_date TEXT NOT NULL DEFAULT '',
+  verification_status VARCHAR(64) NOT NULL DEFAULT 'pending',
+  verified_by INT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (invoice_id) REFERENCES recruitment_invoices(id) ON DELETE CASCADE,
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+  FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS recruitment_refunds (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  payment_id INT NULL,
+  invoice_id INT NULL,
+  client_id INT NOT NULL,
+  recruitment_request_id INT NULL,
+  amount TEXT NOT NULL DEFAULT '0',
+  currency TEXT NOT NULL DEFAULT 'AED',
+  reason TEXT NOT NULL DEFAULT '',
+  eligibility_status VARCHAR(64) NOT NULL DEFAULT 'pending',
+  approval_status VARCHAR(64) NOT NULL DEFAULT 'requested',
+  approved_by INT NULL,
+  approved_at DATETIME(3) NULL,
+  refund_method TEXT NOT NULL DEFAULT '',
+  refund_reference TEXT NOT NULL DEFAULT '',
+  refunded_at DATETIME(3) NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  created_by INT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (payment_id) REFERENCES recruitment_payments(id) ON DELETE SET NULL,
+  FOREIGN KEY (invoice_id) REFERENCES recruitment_invoices(id) ON DELETE SET NULL,
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+  FOREIGN KEY (recruitment_request_id) REFERENCES recruitment_requests(id) ON DELETE SET NULL,
+  FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX recruitment_refunds_client ON recruitment_refunds (client_id);
+CREATE INDEX recruitment_refunds_status ON recruitment_refunds (approval_status);
+
+CREATE TABLE IF NOT EXISTS recruitment_activity_log (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  actor_user_id INT NULL,
+  client_id INT NULL,
+  entity_type VARCHAR(64) NOT NULL,
+  entity_id VARCHAR(64) NOT NULL DEFAULT '',
+  action VARCHAR(128) NOT NULL,
+  previous_value JSON NULL,
+  new_value JSON NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (actor_user_id) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE SET NULL
+);
+CREATE INDEX recruitment_activity_entity ON recruitment_activity_log (entity_type, entity_id);
+CREATE INDEX recruitment_activity_client ON recruitment_activity_log (client_id);
 `;
 
 const jsonColumns = new Set(

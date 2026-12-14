@@ -62,6 +62,20 @@ const Vacancies = lazy(() => import('./screens/Vacancies').then((m) => ({ defaul
 const WorkerOnboarding = lazy(() => import('./screens/WorkerOnboarding').then((m) => ({ default: m.WorkerOnboarding })));
 const WorkerProfile = lazy(() => import('./screens/WorkerProfile').then((m) => ({ default: m.WorkerProfile })));
 const Workers = lazy(() => import('./screens/Workers').then((m) => ({ default: m.Workers })));
+const RecruitmentOverview = lazy(() => import('./screens/RecruitmentOverview').then((m) => ({ default: m.RecruitmentOverview })));
+const RecruitmentRequests = lazy(() => import('./screens/RecruitmentRequests').then((m) => ({ default: m.RecruitmentRequests })));
+const RecruitmentRequestDetail = lazy(() => import('./screens/RecruitmentRequestDetail').then((m) => ({ default: m.RecruitmentRequestDetail })));
+const RecruitmentSubmissions = lazy(() => import('./screens/RecruitmentSubmissions').then((m) => ({ default: m.RecruitmentSubmissions })));
+const RecruitmentSubmissionDetail = lazy(() => import('./screens/RecruitmentSubmissions').then((m) => ({ default: m.RecruitmentSubmissionDetail })));
+const RecruitmentInterviews = lazy(() => import('./screens/RecruitmentInterviews').then((m) => ({ default: m.RecruitmentInterviews })));
+const RecruitmentPlacements = lazy(() => import('./screens/RecruitmentPlacements').then((m) => ({ default: m.RecruitmentPlacements })));
+const RecruitmentFinance = lazy(() => import('./screens/RecruitmentFinance').then((m) => ({ default: m.RecruitmentFinance })));
+const RecruitmentReports = lazy(() => import('./screens/RecruitmentReports').then((m) => ({ default: m.RecruitmentReports })));
+const ClientRecruitmentHome = lazy(() => import('./screens/ClientRecruitment').then((m) => ({ default: m.ClientRecruitmentHome })));
+const ClientRecruitmentRequests = lazy(() => import('./screens/ClientRecruitment').then((m) => ({ default: m.ClientRecruitmentRequests })));
+const ClientRecruitmentRequestNew = lazy(() => import('./screens/ClientRecruitment').then((m) => ({ default: m.ClientRecruitmentRequestNew })));
+const ClientRecruitmentRequestDetail = lazy(() => import('./screens/ClientRecruitment').then((m) => ({ default: m.ClientRecruitmentRequestDetail })));
+const ClientRecruitmentFinance = lazy(() => import('./screens/ClientRecruitment').then((m) => ({ default: m.ClientRecruitmentFinance })));
 
 function loginFor(portal) {
   if (portal === 'me') return '/me/login';
@@ -110,6 +124,15 @@ export function App() {
           <Route path="vacancies" element={<Vacancies />} />
           <Route path="candidates" element={<Candidates />} />
           <Route path="candidates/:id" element={<Candidate />} />
+          <Route path="recruitment" element={<RecruitmentOverview />} />
+          <Route path="recruitment/requests" element={<RecruitmentRequests />} />
+          <Route path="recruitment/requests/:id" element={<RecruitmentRequestDetail />} />
+          <Route path="recruitment/submissions" element={<RecruitmentSubmissions />} />
+          <Route path="recruitment/submissions/:id" element={<RecruitmentSubmissionDetail />} />
+          <Route path="recruitment/interviews" element={<RecruitmentInterviews />} />
+          <Route path="recruitment/placements" element={<RecruitmentPlacements />} />
+          <Route path="recruitment/finance" element={<RecruitmentFinance />} />
+          <Route path="recruitment/reports" element={<RecruitmentReports />} />
           <Route path="clients" element={<Clients />} />
           <Route path="clients/:id" element={<Client />} />
           <Route path="client-requests" element={<ClientRequests />} />
@@ -163,6 +186,11 @@ export function App() {
           <Route index element={<ClientHome />} />
           <Route path="timesheets" element={<ClientTimesheets />} />
           <Route path="invoices" element={<ClientInvoices />} />
+          <Route path="recruitment" element={<ClientRecruitmentHome />} />
+          <Route path="recruitment/requests" element={<ClientRecruitmentRequests />} />
+          <Route path="recruitment/requests/new" element={<ClientRecruitmentRequestNew />} />
+          <Route path="recruitment/requests/:id" element={<ClientRecruitmentRequestDetail />} />
+          <Route path="recruitment/finance" element={<ClientRecruitmentFinance />} />
         </Route>
         <Route path="/" element={<Navigate to="/hr/login" replace />} />
         <Route path="*" element={<Navigate to="/hr/login" replace />} />
