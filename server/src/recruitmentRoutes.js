@@ -1021,25 +1021,29 @@ export function registerRecruitmentRoutes(app, ctx) {
     }
     const existing = asJson(current.anonymous_profile);
     const merged = toAnonymousShareProfile(parsed.profile, {
-      location: existing.location || '',
+      location: existing.location || parsed.profile.location || '',
       availability: existing.availability || '',
       expectedSalary: existing.expectedSalary || '',
       previousIndustries: existing.previousIndustries || '',
-      recruiterSummary: existing.recruiterSummary || parsed.profile.summary || '',
-      // Keep legacy string fields for older forms
-      experience: parsed.profile.experienceText || existing.experience || '',
-      education: parsed.profile.educationText || existing.education || '',
-      skills: parsed.profile.skillsText || (Array.isArray(parsed.profile.skills) ? parsed.profile.skills.join(', ') : existing.skills || ''),
+      recruiterSummary: parsed.profile.summary || existing.recruiterSummary || '',
     });
-    // Prefer structured arrays on the saved profile while retaining string fallbacks.
+    // Structured lists for the editor + string fallbacks for older forms / client cards.
     merged.skillsList = parsed.profile.skills;
     merged.experienceList = parsed.profile.experience;
     merged.educationList = parsed.profile.education;
-    merged.projects = parsed.profile.projects;
     merged.languages = parsed.profile.languages;
     merged.certifications = parsed.profile.certifications;
-    merged.yearsExperience = parsed.profile.yearsExperience;
+    merged.yearsExperience = parsed.profile.yearsExperience || existing.yearsExperience || '';
     merged.summary = parsed.profile.summary || merged.summary;
+    merged.experience = parsed.profile.experienceText || merged.experienceText || '';
+    merged.education = parsed.profile.educationText || merged.educationText || '';
+    merged.skills = parsed.profile.skillsText
+      || (Array.isArray(parsed.profile.skills) ? parsed.profile.skills.join(', ') : '')
+      || merged.skillsText
+      || '';
+    merged.projects = Array.isArray(parsed.profile.projects) && parsed.profile.projects.length
+      ? parsed.profile.projects
+      : (parsed.profile.projectsText || '');
     await query(
       `UPDATE recruitment_submissions
        SET anonymous_profile = $2::jsonb, redaction_status = 'not_required', updated_at = now()
