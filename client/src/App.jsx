@@ -19,6 +19,12 @@ const Candidates = lazy(() => import('./screens/Candidates').then((m) => ({ defa
 const Client = lazy(() => import('./screens/Client').then((m) => ({ default: m.Client })));
 const ClientHome = lazy(() => import('./screens/ClientHome').then((m) => ({ default: m.ClientHome })));
 const ClientInvoices = lazy(() => import('./screens/ClientInvoices').then((m) => ({ default: m.ClientInvoices })));
+const ClientProfile = lazy(() => import('./screens/ClientProfile').then((m) => ({ default: m.ClientProfile })));
+const ClientContracts = lazy(() => import('./screens/ClientOps').then((m) => ({ default: m.ClientContracts })));
+const ClientContractDetail = lazy(() => import('./screens/ClientOps').then((m) => ({ default: m.ClientContractDetail })));
+const ClientJobOrders = lazy(() => import('./screens/ClientOps').then((m) => ({ default: m.ClientJobOrders })));
+const ClientJobOrderDetail = lazy(() => import('./screens/ClientOps').then((m) => ({ default: m.ClientJobOrderDetail })));
+const ClientPeople = lazy(() => import('./screens/ClientOps').then((m) => ({ default: m.ClientPeople })));
 const Clients = lazy(() => import('./screens/Clients').then((m) => ({ default: m.Clients })));
 const ClientRequests = lazy(() => import('./screens/ClientRequests').then((m) => ({ default: m.ClientRequests })));
 const ClientShell = lazy(() => import('./screens/ClientShell').then((m) => ({ default: m.ClientShell })));
@@ -184,6 +190,12 @@ export function App() {
         </Route>
         <Route path="/client" element={<Gate portal="client"><ClientShell /></Gate>}>
           <Route index element={<ClientHome />} />
+          <Route path="profile" element={<ClientProfile />} />
+          <Route path="people" element={<ClientPeople />} />
+          <Route path="job-orders" element={<ClientJobOrders />} />
+          <Route path="job-orders/:id" element={<ClientJobOrderDetail />} />
+          <Route path="contracts" element={<ClientContracts />} />
+          <Route path="contracts/:id" element={<ClientContractDetail />} />
           <Route path="timesheets" element={<ClientTimesheets />} />
           <Route path="invoices" element={<ClientInvoices />} />
           <Route path="recruitment" element={<ClientRecruitmentHome />} />

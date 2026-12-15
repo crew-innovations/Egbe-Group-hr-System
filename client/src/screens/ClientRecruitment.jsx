@@ -26,6 +26,7 @@ export function ClientRecruitmentHome() {
       title={t('Hiring with EGBE')}
       lede={t('Request employees, review anonymous profiles, schedule interviews, and track fees.')}
       primary={<Link className="button" to="/client/recruitment/requests/new">{t('Request an employee')}</Link>}
+      secondary={<Link className="button button-quiet" to="/client/recruitment/finance">{t('Agreements & invoices')}</Link>}
       stats={[
         { key: 'r', label: 'Active requests', value: sum(data.requests), to: '/client/recruitment/requests', tone: 'green' },
         { key: 's', label: 'Candidates to review', value: Number(data.submissions?.awaiting_review || 0) + Number(data.submissions?.viewed || 0), to: '/client/recruitment/requests', tone: 'amber' },
@@ -33,7 +34,27 @@ export function ClientRecruitmentHome() {
         { key: 'f', label: 'Open invoices', value: Number(data.invoices?.issued || 0) + Number(data.invoices?.awaiting_payment || 0), to: '/client/recruitment/finance', tone: 'amber' },
       ]}
     >
-      <p><Link to="/client/recruitment/requests">{t('Open my requests')}</Link> · <Link to="/client/recruitment/finance">{t('Agreements & invoices')}</Link></p>
+      <div className="client-home-grid">
+        <article className="section-card client-action-card">
+          <h3>{t('Employee requests')}</h3>
+          <p className="hint">{t('Track open roles and review profiles EGBE shares with you.')}</p>
+          <p className="client-action-meta">{sum(data.requests)} {t('active')}</p>
+          <div className="form-actions">
+            <Link className="button" to="/client/recruitment/requests">{t('Open my requests')}</Link>
+            <Link className="button button-quiet" to="/client/recruitment/requests/new">{t('New request')}</Link>
+          </div>
+        </article>
+        <article className="section-card client-action-card">
+          <h3>{t('Fees & agreements')}</h3>
+          <p className="hint">{t('Accept terms and follow advance or final fee invoices.')}</p>
+          <p className="client-action-meta">
+            {Number(data.invoices?.issued || 0) + Number(data.invoices?.awaiting_payment || 0)} {t('open invoices')}
+          </p>
+          <div className="form-actions">
+            <Link className="button" to="/client/recruitment/finance">{t('Open finance')}</Link>
+          </div>
+        </article>
+      </div>
     </ListShell>
   );
 }
@@ -53,10 +74,29 @@ export function ClientRecruitmentRequests() {
     <ListShell
       eyebrow={t('Recruitment')}
       title={t('My employee requests')}
+      lede={t('Every role you asked EGBE to fill.')}
       primary={<Link className="button" to="/client/recruitment/requests/new">{t('New request')}</Link>}
+      secondary={<Link className="button button-quiet" to="/client/recruitment">{t('Recruitment home')}</Link>}
+      stats={[
+        { key: 'all', label: 'Requests', value: rows.length, tone: 'green' },
+        {
+          key: 'open',
+          label: 'In progress',
+          value: rows.filter((r) => !['filled', 'closed', 'cancelled', 'draft'].includes(r.status)).length,
+          tone: 'amber',
+        },
+      ]}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {!rows.length ? <p className="empty-card">{t('No requests yet.')}</p> : (
+      {!rows.length ? (
+        <div className="empty-card">
+          <p>{t('No requests yet.')}</p>
+          <p className="hint">{t('Tell us the role you need and EGBE will start sourcing.')}</p>
+          <div className="form-actions">
+            <Link className="button" to="/client/recruitment/requests/new">{t('Request an employee')}</Link>
+          </div>
+        </div>
+      ) : (
         <div className="table-wrap">
           <table>
             <thead>
@@ -71,11 +111,19 @@ export function ClientRecruitmentRequests() {
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
-                  <td>{row.requestReference}</td>
+                  <td><strong>{row.requestReference}</strong></td>
                   <td>{row.jobTitle || row.title}</td>
                   <td>{row.numberOfOpenings}</td>
-                  <td>{String(row.status || '').replace(/_/g, ' ')}</td>
-                  <td><Link to={`/client/recruitment/requests/${row.id}`}>{t('Open')}</Link></td>
+                  <td>
+                    <span className={`pill ${requestStatusTone(row.status)}`}>
+                      {String(row.status || '').replace(/_/g, ' ')}
+                    </span>
+                  </td>
+                  <td>
+                    <Link className="button button-quiet" to={`/client/recruitment/requests/${row.id}`}>
+                      {t('Open')}
+                    </Link>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -84,6 +132,14 @@ export function ClientRecruitmentRequests() {
       )}
     </ListShell>
   );
+}
+
+function requestStatusTone(status) {
+  const s = String(status || '');
+  if (['filled', 'accepted', 'completed'].includes(s)) return 'pill-ok';
+  if (['closed', 'cancelled', 'rejected'].includes(s)) return 'pill-bad';
+  if (['draft', 'pending_review', 'awaiting_client'].includes(s)) return 'pill-warn';
+  return '';
 }
 
 export function ClientRecruitmentRequestNew() {
@@ -99,11 +155,15 @@ export function ClientRecruitmentRequestNew() {
   });
 
   return (
-    <section className="page">
-      <h1>{t('Request an employee')}</h1>
+    <ListShell
+      eyebrow={t('Recruitment')}
+      title={t('Request an employee')}
+      lede={t('Tell us the role you need. EGBE will review and start sourcing.')}
+      secondary={<Link className="button button-quiet" to="/client/recruitment/requests">{t('Back to requests')}</Link>}
+    >
       {error ? <p className="banner banner-bad">{error}</p> : null}
       <form
-        className="section-card form-grid"
+        className="section-card form-grid client-request-form"
         onSubmit={async (event) => {
           event.preventDefault();
           try {
@@ -154,7 +214,7 @@ export function ClientRecruitmentRequestNew() {
         <label>{t('Responsibilities')}<textarea rows={3} value={form.responsibilities} onChange={(e) => setForm({ ...form, responsibilities: e.target.value })} /></label>
         <label>{t('Job description')}<textarea rows={4} value={form.jobDescription} onChange={(e) => setForm({ ...form, jobDescription: e.target.value })} /></label>
         <label>{t('Additional requirements')}<textarea rows={2} value={form.additionalRequirements} onChange={(e) => setForm({ ...form, additionalRequirements: e.target.value })} /></label>
-        <div className="form-actions">
+        <div className="form-actions client-request-actions">
           <button className="button" type="submit">{t('Submit request')}</button>
           <button
             className="button button-quiet"
@@ -172,7 +232,7 @@ export function ClientRecruitmentRequestNew() {
           </button>
         </div>
       </form>
-    </section>
+    </ListShell>
   );
 }
 
@@ -247,18 +307,27 @@ export function ClientRecruitmentRequestDetail() {
         ) : null}
 
         <SectionCard title={t('Submitted candidates')}>
-          {!data.submissions?.length ? <p className="hint">{t('No profiles shared yet.')}</p> : (
+          {!data.submissions?.length ? (
+            <div className="empty-card" style={{ margin: 0 }}>
+              <p>{t('No profiles shared yet.')}</p>
+              <p className="hint">{t('EGBE will send anonymous profiles here once sourcing starts.')}</p>
+            </div>
+          ) : (
             data.submissions.map((s) => (
-              <article key={s.id} className="section-card" style={{ marginBottom: 12 }}>
-                <h3>{s.anonymousCode}</h3>
-                <p className="hint">{String(s.clientStatus || '').replace(/_/g, ' ')}</p>
+              <article key={s.id} className="client-candidate-card">
+                <div className="client-candidate-head">
+                  <h3>{s.anonymousCode}</h3>
+                  <span className={`pill ${requestStatusTone(s.clientStatus)}`}>
+                    {String(s.clientStatus || '').replace(/_/g, ' ')}
+                  </span>
+                </div>
                 <div className="facts">
                   <article className="fact"><span>{t('Experience')}</span><strong>{s.anonymousProfile?.experience || '—'}</strong></article>
                   <article className="fact"><span>{t('Education')}</span><strong>{s.anonymousProfile?.education || '—'}</strong></article>
                   <article className="fact"><span>{t('Skills')}</span><strong>{s.anonymousProfile?.skills || '—'}</strong></article>
                   <article className="fact"><span>{t('Expected salary')}</span><strong>{s.anonymousProfile?.expectedSalary || '—'}</strong></article>
                 </div>
-                <p>{s.anonymousProfile?.recruiterSummary || ''}</p>
+                {s.anonymousProfile?.recruiterSummary ? <p>{s.anonymousProfile.recruiterSummary}</p> : null}
                 {s.hasRedactedCv ? (
                   <button
                     className="button button-quiet"
@@ -356,10 +425,15 @@ export function ClientRecruitmentRequestDetail() {
         ) : null}
 
         <SectionCard title={t('Interviews')}>
-          {!data.interviews?.length ? <p className="hint">—</p> : data.interviews.map((i) => (
-            <article key={i.id} style={{ marginBottom: 12 }}>
-              <strong>{i.interviewReference}</strong> · {i.interviewType} · {String(i.attendanceStatus || '').replace(/_/g, ' ')}
-              <div className="hint">{i.preferredDate} {i.preferredTime} {i.location || i.meetingLink}</div>
+          {!data.interviews?.length ? (
+            <p className="hint">{t('No interviews scheduled yet.')}</p>
+          ) : data.interviews.map((i) => (
+            <article key={i.id} className="client-candidate-card">
+              <div className="client-candidate-head">
+                <strong>{i.interviewReference}</strong>
+                <span className="pill">{String(i.attendanceStatus || i.interviewType || '').replace(/_/g, ' ')}</span>
+              </div>
+              <div className="hint">{i.preferredDate} {i.preferredTime} · {i.location || i.meetingLink || i.interviewType}</div>
               <div className="form-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
                 <button
                   className="button button-quiet"
@@ -465,14 +539,27 @@ export function ClientRecruitmentFinance() {
       eyebrow={t('Recruitment')}
       title={t('Agreements & invoices')}
       lede={t('Accepted terms, advance and final invoices, and refund status.')}
+      secondary={<Link className="button button-quiet" to="/client/recruitment">{t('Back')}</Link>}
+      stats={[
+        { key: 'a', label: 'Agreements', value: agreements.length, tone: 'green' },
+        { key: 'i', label: 'Fee invoices', value: invoices.length, tone: 'amber' },
+        { key: 'r', label: 'Refunds', value: refunds.length, tone: 'blue' },
+      ]}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
 
       <SectionCard title={t('Agreements')}>
-        {!agreements.length ? <p className="hint">—</p> : agreements.map((a) => (
-          <article key={a.id} style={{ marginBottom: 12 }}>
-            <strong>{a.agreementReference}</strong> · {a.status}
+        {!agreements.length ? (
+          <p className="hint">{t('No agreements yet. They appear when EGBE shares fee terms for a request.')}</p>
+        ) : agreements.map((a) => (
+          <article key={a.id} className="client-candidate-card">
+            <div className="client-candidate-head">
+              <strong>{a.agreementReference}</strong>
+              <span className={`pill ${a.status === 'accepted' ? 'pill-ok' : a.status === 'pending_acceptance' ? 'pill-warn' : ''}`}>
+                {String(a.status || '').replace(/_/g, ' ')}
+              </span>
+            </div>
             <p className="hint">{a.feeMethod} {a.feeValue} {a.currency} · {a.advanceEnabled ? `Advance ${a.advancePercentage}%` : 'Standard'} · trigger {a.feeTrigger}</p>
             <p>{a.termsText}</p>
             {a.status === 'pending_acceptance' ? (
@@ -497,37 +584,43 @@ export function ClientRecruitmentFinance() {
       </SectionCard>
 
       <SectionCard title={t('Invoices')}>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>{t('Reference')}</th>
-                <th>{t('Type')}</th>
-                <th>{t('Amount due')}</th>
-                <th>{t('Paid')}</th>
-                <th>{t('Status')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {invoices.map((row) => (
-                <tr key={row.id}>
-                  <td>{row.invoiceReference}</td>
-                  <td>{row.invoiceType}</td>
-                  <td>{row.amountDue} {row.currency}</td>
-                  <td>{row.amountPaid}</td>
-                  <td>{row.status}</td>
+        {!invoices.length ? (
+          <p className="hint">{t('No recruitment fee invoices yet.')}</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t('Reference')}</th>
+                  <th>{t('Type')}</th>
+                  <th>{t('Amount due')}</th>
+                  <th>{t('Paid')}</th>
+                  <th>{t('Status')}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {invoices.map((row) => (
+                  <tr key={row.id}>
+                    <td><strong>{row.invoiceReference}</strong></td>
+                    <td>{String(row.invoiceType || '').replace(/_/g, ' ')}</td>
+                    <td>{row.amountDue} {row.currency}</td>
+                    <td>{row.amountPaid}</td>
+                    <td><span className="pill">{String(row.status || '').replace(/_/g, ' ')}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </SectionCard>
 
       <SectionCard title={t('Refunds')}>
-        {!refunds.length ? <p className="hint">—</p> : (
+        {!refunds.length ? (
+          <p className="hint">{t('No refunds recorded.')}</p>
+        ) : (
           <ul className="plain-list">
             {refunds.map((r) => (
-              <li key={r.id}>{r.amount} {r.currency} · {r.approvalStatus} · {r.reason}</li>
+              <li key={r.id}>{r.amount} {r.currency} · {String(r.approvalStatus || '').replace(/_/g, ' ')} · {r.reason}</li>
             ))}
           </ul>
         )}

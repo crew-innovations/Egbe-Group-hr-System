@@ -470,7 +470,14 @@ function clientComplianceExpired(row, docs) {
   });
 }
 
-function computeComplianceStatus(row, docs, preferred) {
+function isOfficeAdmin(user) {
+  return Boolean(user && (user.role === 'administrator' || user.caps?.staffManage));
+}
+
+function computeComplianceStatus(row, docs, preferred, { forcePreferred = false } = {}) {
+  if (forcePreferred && preferred && COMPLIANCE_STATUSES.has(preferred)) {
+    return preferred;
+  }
   if (clientComplianceExpired(row, docs)) return 'expired';
   if (!clientRequiredFieldsOk(row) || !clientHasRequiredDocs(docs)) return 'docs_pending';
   if (preferred === 'verified') return 'verified';
@@ -3483,9 +3490,12 @@ export function registerRoutes(app) {
       internal: Boolean(req.body.internal),
       compliance_status: 'docs_pending',
     };
-    if (status === 'active') assertClientActivation(draft, []);
+    const adminForce = isOfficeAdmin(req.user);
+    if (status === 'active' && !adminForce) assertClientActivation(draft, []);
     const preferred = COMPLIANCE_STATUSES.has(req.body.complianceStatus) ? req.body.complianceStatus : 'docs_pending';
-    draft.compliance_status = computeComplianceStatus(draft, [], preferred);
+    draft.compliance_status = computeComplianceStatus(draft, [], preferred, {
+      forcePreferred: adminForce && COMPLIANCE_STATUSES.has(req.body.complianceStatus),
+    });
     const created = await query(
       `INSERT INTO clients (
          legal_name, trade_licence, trade_licence_expiry, trn, address, registered_address, billing_address,
@@ -3580,11 +3590,22 @@ export function registerRoutes(app) {
       compliance_status: row.compliance_status,
     };
     const docs = await loadClientDocuments(row.id);
-    if (status === 'active' && row.status !== 'active') assertClientActivation(next, docs);
+    const adminForce = isOfficeAdmin(req.user);
+    if (status === 'active' && row.status !== 'active' && !adminForce) {
+      assertClientActivation(next, docs);
+    }
     const preferred = req.body.complianceStatus !== undefined && COMPLIANCE_STATUSES.has(req.body.complianceStatus)
       ? req.body.complianceStatus
       : row.compliance_status;
-    next.compliance_status = computeComplianceStatus(next, docs, preferred);
+    // Administrators can set any compliance (e.g. verified) even when KYC docs are still incomplete.
+    // Other roles keep the automatic docs_pending / under_review / expired rules.
+    if (adminForce && req.body.complianceStatus !== undefined && COMPLIANCE_STATUSES.has(req.body.complianceStatus)) {
+      next.compliance_status = req.body.complianceStatus;
+    } else if (adminForce) {
+      next.compliance_status = row.compliance_status;
+    } else {
+      next.compliance_status = computeComplianceStatus(next, docs, preferred);
+    }
     const saved = await query(
       `UPDATE clients SET
          legal_name=$2, trade_licence=$3, trade_licence_expiry=$4, trn=$5, address=$6, registered_address=$7, billing_address=$8,
@@ -3649,8 +3670,9 @@ export function registerRoutes(app) {
       ],
     );
     const docs = await loadClientDocuments(req.params.id);
-    const preferred = found.rows[0].compliance_status === 'verified' ? 'verified' : 'under_review';
-    const compliance = computeComplianceStatus(found.rows[0], docs, preferred);
+    const wasVerified = found.rows[0].compliance_status === 'verified';
+    const preferred = wasVerified ? 'verified' : 'under_review';
+    const compliance = computeComplianceStatus(found.rows[0], docs, preferred, { forcePreferred: wasVerified });
     await query('UPDATE clients SET compliance_status = $2 WHERE id = $1', [req.params.id, compliance]);
     res.status(201).json({ document: mapClientDocument(created.rows[0]), complianceStatus: compliance, documents: docs.map(mapClientDocument) });
   });
@@ -3683,7 +3705,13 @@ export function registerRoutes(app) {
     await query('DELETE FROM client_documents WHERE id = $1 AND client_id = $2', [req.params.docId, req.params.id]);
     const client = await query('SELECT * FROM clients WHERE id = $1', [req.params.id]);
     const docs = await loadClientDocuments(req.params.id);
-    const compliance = computeComplianceStatus(client.rows[0], docs, 'under_review');
+    const wasVerified = client.rows[0].compliance_status === 'verified';
+    const compliance = computeComplianceStatus(
+      client.rows[0],
+      docs,
+      wasVerified ? 'verified' : 'under_review',
+      { forcePreferred: wasVerified },
+    );
     await query('UPDATE clients SET compliance_status = $2 WHERE id = $1', [req.params.id, compliance]);
     res.json({ ok: true, complianceStatus: compliance, documents: docs.map(mapClientDocument) });
   });
@@ -3893,7 +3921,7 @@ export function registerRoutes(app) {
     if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
     const type = ['hourly', 'fixed_monthly', 'project', 'recruitment', 'pro_fee'].includes(req.body.type) ? req.body.type : 'hourly';
     const status = ['draft', 'active', 'expired', 'terminated'].includes(req.body.status) ? req.body.status : 'draft';
-    const adminOverride = Boolean(req.body.complianceOverride) && req.user.role === 'administrator';
+    const adminOverride = isOfficeAdmin(req.user) || (Boolean(req.body.complianceOverride) && req.user.role === 'administrator');
     if (status === 'active') assertClientContractReady(client.rows[0], { adminOverride });
     const dates = resolveContractDates({
       startDate: req.body.startDate,
@@ -4024,7 +4052,7 @@ export function registerRoutes(app) {
     const status = req.body.status !== undefined
       ? (['draft', 'active', 'expired', 'terminated'].includes(req.body.status) ? req.body.status : row.status)
       : (row.status || 'draft');
-    const adminOverride = Boolean(req.body.complianceOverride) && req.user.role === 'administrator';
+    const adminOverride = isOfficeAdmin(req.user) || (Boolean(req.body.complianceOverride) && req.user.role === 'administrator');
     if (status === 'active' && (row.status || 'draft') !== 'active') {
       assertClientContractReady(client.rows[0], { adminOverride });
     }
@@ -6314,6 +6342,400 @@ export function registerRoutes(app) {
       else buckets.d90_plus.push(item);
     }
     res.json({ buckets, asOf: today });
+  });
+
+  function requireClientUser(user) {
+    if (!user || user.portal !== 'client') throw new HttpError(401, 'Client sign-in required.');
+    if (!user.clientId) throw new HttpError(403, 'No company is linked to this login.');
+    return user.clientId;
+  }
+
+  function mapClientPortalJobOrder(row) {
+    const dayCount = Math.max(1, Number(row.day_count || 1));
+    const startDate = row.start_date || '';
+    let endDate = '';
+    if (startDate) {
+      const d = new Date(`${startDate}T00:00:00Z`);
+      if (!Number.isNaN(d.getTime())) {
+        d.setUTCDate(d.getUTCDate() + dayCount - 1);
+        endDate = d.toISOString().slice(0, 10);
+      }
+    }
+    return {
+      id: row.id,
+      ref: `JO-${String(row.id).padStart(5, '0')}`,
+      contractId: row.contract_id || null,
+      contractReference: row.contract_reference || '',
+      contractStatus: row.contract_status || '',
+      siteId: row.site_id || null,
+      siteName: row.site_name || '',
+      trade: row.trade || '',
+      headcount: Number(row.headcount || 0),
+      dayCount,
+      clientBillAmount: row.client_bill_amount || '',
+      billingStatus: row.billing_status || 'unbilled',
+      startDate,
+      endDate,
+      status: row.status || '',
+      requestRef: row.request_ref || '',
+      notes: row.notes || '',
+      workersSupplied: Number(row.workers_supplied || 0),
+      createdAt: row.created_at || null,
+    };
+  }
+
+  function mapClientPortalEmployee(row) {
+    let identity = row.identity || {};
+    if (typeof identity === 'string') {
+      try { identity = JSON.parse(identity); } catch { identity = {}; }
+    }
+    return {
+      id: row.id,
+      placementId: row.placement_id,
+      name: row.name || '',
+      trade: identity.trade || '',
+      nationality: identity.nationality || '',
+      phone: identity.phone || identity.whatsapp || '',
+      siteId: row.site_id || null,
+      siteName: row.site_name || row.site || '',
+      status: row.status || '',
+      startDate: row.start_date || '',
+      endDate: row.end_date || '',
+    };
+  }
+
+  function mapClientPortalBillRate(row) {
+    return {
+      id: row.id,
+      trade: row.trade || '',
+      effectiveFrom: row.effective_from || '',
+      effectiveTo: row.effective_to || '',
+      billNormal: row.bill_normal || '',
+      billOt: row.bill_ot || '',
+      billNight: row.bill_night || '',
+      billHoliday: row.bill_holiday || '',
+    };
+  }
+
+  async function loadClientPortalJobOrders(clientId) {
+    const result = await query(
+      `SELECT j.*, s.name AS site_name, ct.reference AS contract_reference, ct.status AS contract_status,
+              (SELECT COUNT(DISTINCT rs.worker_id)::int FROM roster_shifts rs
+               WHERE rs.job_order_id = j.id AND rs.worker_id IS NOT NULL) AS workers_supplied
+       FROM job_orders j
+       LEFT JOIN sites s ON s.id = j.site_id
+       LEFT JOIN contracts ct ON ct.id = j.contract_id
+       WHERE j.client_id = $1
+       ORDER BY j.created_at DESC`,
+      [clientId],
+    );
+    return result.rows.map(mapClientPortalJobOrder);
+  }
+
+  async function loadClientPortalEmployees(clientId) {
+    const result = await query(
+      `SELECT w.id, w.name, w.identity, p.id AS placement_id, p.status, p.site, p.site_id,
+              p.start_date, p.end_date, s.name AS site_name
+       FROM placements p
+       JOIN workers w ON w.id = p.worker_id
+       LEFT JOIN sites s ON s.id = p.site_id
+       WHERE p.client_id = $1
+       ORDER BY CASE p.status WHEN 'current' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END, w.name, p.id DESC`,
+      [clientId],
+    );
+    return result.rows.map(mapClientPortalEmployee);
+  }
+
+  async function loadClientPortalProfile(clientId) {
+    const found = await query('SELECT * FROM clients WHERE id = $1', [clientId]);
+    if (!found.rowCount) throw new HttpError(404, 'Your company profile was not found.');
+    const sites = await query(
+      'SELECT s.*, c.legal_name FROM sites s JOIN clients c ON c.id = s.client_id WHERE s.client_id = $1 ORDER BY s.name',
+      [clientId],
+    );
+    const contracts = await query(
+      `SELECT ct.*, c.legal_name, c.compliance_status AS client_compliance_status, s.name AS primary_site_name
+       FROM contracts ct
+       JOIN clients c ON c.id = ct.client_id
+       LEFT JOIN sites s ON s.id = ct.primary_site_id
+       WHERE ct.client_id = $1 ORDER BY ct.id DESC`,
+      [clientId],
+    );
+    const docs = await loadClientDocuments(clientId);
+    const [jobOrders, employees] = await Promise.all([
+      loadClientPortalJobOrders(clientId),
+      loadClientPortalEmployees(clientId),
+    ]);
+    return {
+      ...mapClient(found.rows[0]),
+      sites: sites.rows.map(mapSite),
+      contracts: contracts.rows.map(mapContract),
+      documents: docs.map(mapClientDocument),
+      jobOrders,
+      employees,
+    };
+  }
+
+  app.get('/api/client/profile', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    res.json(await loadClientPortalProfile(clientId));
+  });
+
+  app.patch('/api/client/profile', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const found = await query('SELECT * FROM clients WHERE id = $1', [clientId]);
+    if (!found.rowCount) throw new HttpError(404, 'Your company profile was not found.');
+    const row = found.rows[0];
+    const name = req.body.legalName !== undefined ? String(req.body.legalName).trim() : row.legal_name;
+    if (!name) throw new HttpError(400, 'Enter the legal name.');
+    const registered = req.body.registeredAddress !== undefined
+      ? String(req.body.registeredAddress).trim()
+      : (req.body.address !== undefined ? String(req.body.address).trim() : (row.registered_address || row.address || ''));
+    const billingRaw = req.body.billingAddress !== undefined
+      ? String(req.body.billingAddress).trim()
+      : (row.billing_address || '');
+    const next = {
+      ...row,
+      legal_name: name,
+      trade_licence: req.body.tradeLicence !== undefined ? String(req.body.tradeLicence).trim() : row.trade_licence,
+      trade_licence_expiry: req.body.tradeLicenceExpiry !== undefined ? String(req.body.tradeLicenceExpiry).trim() : row.trade_licence_expiry,
+      trn: req.body.trn !== undefined ? String(req.body.trn).trim() : row.trn,
+      address: registered,
+      registered_address: registered,
+      billing_address: billingRaw || registered,
+      owner_name: req.body.ownerName !== undefined ? String(req.body.ownerName).trim() : row.owner_name,
+      owner_id_ref: req.body.ownerIdRef !== undefined ? String(req.body.ownerIdRef).trim() : row.owner_id_ref,
+      contact_person: req.body.contactPerson !== undefined ? String(req.body.contactPerson).trim() : row.contact_person,
+      contact_phone: req.body.contactPhone !== undefined ? String(req.body.contactPhone).trim() : row.contact_phone,
+      sector: req.body.sector !== undefined ? String(req.body.sector).trim() : row.sector,
+      invoice_email: req.body.invoiceEmail !== undefined ? String(req.body.invoiceEmail).trim() : row.invoice_email,
+      po_required: req.body.poRequired !== undefined ? Boolean(req.body.poRequired) : row.po_required,
+      // Commercial / compliance controls stay with EGBE office
+      account_manager: row.account_manager,
+      payment_terms: row.payment_terms,
+      credit_limit: row.credit_limit,
+      status: row.status,
+      internal: row.internal,
+      compliance_status: row.compliance_status,
+    };
+    const docs = await loadClientDocuments(clientId);
+    next.compliance_status = computeComplianceStatus(next, docs, 'under_review');
+    const saved = await query(
+      `UPDATE clients SET
+         legal_name=$2, trade_licence=$3, trade_licence_expiry=$4, trn=$5, address=$6, registered_address=$7, billing_address=$8,
+         owner_name=$9, owner_id_ref=$10, contact_person=$11, contact_phone=$12,
+         sector=$13, invoice_email=$14, po_required=$15, compliance_status=$16
+       WHERE id=$1 RETURNING *`,
+      [
+        clientId,
+        next.legal_name,
+        next.trade_licence,
+        next.trade_licence_expiry,
+        next.trn,
+        next.address,
+        next.registered_address,
+        next.billing_address,
+        next.owner_name,
+        next.owner_id_ref,
+        next.contact_person,
+        next.contact_phone,
+        next.sector,
+        next.invoice_email,
+        next.po_required,
+        next.compliance_status,
+      ],
+    );
+    const profile = await loadClientPortalProfile(clientId);
+    res.json({ ...profile, ...mapClient(saved.rows[0]) });
+  });
+
+  app.post('/api/client/profile/documents', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const found = await query('SELECT * FROM clients WHERE id = $1', [clientId]);
+    if (!found.rowCount) throw new HttpError(404, 'Your company profile was not found.');
+    const type = CLIENT_DOC_TYPES.has(req.body.type) ? req.body.type : 'other';
+    const storedName = storeDocFile(req.body.fileName, req.body.fileData);
+    if (!storedName && !req.body.fileName) throw new HttpError(400, 'Attach a document file.');
+    const created = await query(
+      `INSERT INTO client_documents (client_id, type, number, expiry, file_name, uploaded_by)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [
+        clientId,
+        type,
+        String(req.body.number || '').trim(),
+        String(req.body.expiry || '').trim(),
+        storedName || String(req.body.fileName || '').trim(),
+        req.user.id || null,
+      ],
+    );
+    const docs = await loadClientDocuments(clientId);
+    const preferred = found.rows[0].compliance_status === 'verified' ? 'verified' : 'under_review';
+    const compliance = computeComplianceStatus(found.rows[0], docs, preferred);
+    await query('UPDATE clients SET compliance_status = $2 WHERE id = $1', [clientId, compliance]);
+    res.status(201).json({
+      document: mapClientDocument(created.rows[0]),
+      complianceStatus: compliance,
+      documents: docs.map(mapClientDocument),
+    });
+  });
+
+  app.get('/api/client/profile/documents/:docId/file', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const found = await query(
+      'SELECT * FROM client_documents WHERE id = $1 AND client_id = $2',
+      [req.params.docId, clientId],
+    );
+    if (!found.rowCount || !found.rows[0].file_name) throw new HttpError(404, 'That file was not found.');
+    const file = path.resolve(uploadDir, path.basename(found.rows[0].file_name));
+    if (!file.startsWith(`${uploadDir}${path.sep}`) || !fs.existsSync(file)) throw new HttpError(404, 'That file was not found.');
+    res.download(file, found.rows[0].file_name);
+  });
+
+  app.delete('/api/client/profile/documents/:docId', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const found = await query(
+      'SELECT * FROM client_documents WHERE id = $1 AND client_id = $2',
+      [req.params.docId, clientId],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That document was not found.');
+    if (found.rows[0].file_name) {
+      const file = path.resolve(uploadDir, path.basename(found.rows[0].file_name));
+      if (file.startsWith(`${uploadDir}${path.sep}`) && fs.existsSync(file)) fs.unlinkSync(file);
+    }
+    await query('DELETE FROM client_documents WHERE id = $1 AND client_id = $2', [req.params.docId, clientId]);
+    const client = await query('SELECT * FROM clients WHERE id = $1', [clientId]);
+    const docs = await loadClientDocuments(clientId);
+    const compliance = computeComplianceStatus(client.rows[0], docs, 'under_review');
+    await query('UPDATE clients SET compliance_status = $2 WHERE id = $1', [clientId, compliance]);
+    res.json({ ok: true, complianceStatus: compliance, documents: docs.map(mapClientDocument) });
+  });
+
+  app.get('/api/client/contracts', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const contracts = await query(
+      `SELECT ct.*, c.legal_name, c.compliance_status AS client_compliance_status, s.name AS primary_site_name
+       FROM contracts ct
+       JOIN clients c ON c.id = ct.client_id
+       LEFT JOIN sites s ON s.id = ct.primary_site_id
+       WHERE ct.client_id = $1 ORDER BY ct.id DESC`,
+      [clientId],
+    );
+    res.json({ contracts: contracts.rows.map(mapContract) });
+  });
+
+  app.get('/api/client/contracts/:id', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const found = await query(
+      `SELECT ct.*, c.legal_name, c.compliance_status AS client_compliance_status, s.name AS primary_site_name
+       FROM contracts ct
+       JOIN clients c ON c.id = ct.client_id
+       LEFT JOIN sites s ON s.id = ct.primary_site_id
+       WHERE ct.id = $1 AND ct.client_id = $2`,
+      [req.params.id, clientId],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That contract was not found.');
+    const rates = await query(
+      'SELECT * FROM rate_cards WHERE contract_id = $1 ORDER BY effective_from DESC, id DESC',
+      [req.params.id],
+    );
+    const linkedJo = await query(
+      `SELECT id, trade, status, headcount, day_count, start_date, client_bill_amount
+       FROM job_orders WHERE contract_id = $1 AND client_id = $2 ORDER BY id DESC LIMIT 5`,
+      [req.params.id, clientId],
+    );
+    res.json({
+      ...mapContract(found.rows[0]),
+      rates: rates.rows.map(mapClientPortalBillRate),
+      jobOrders: linkedJo.rows.map((row) => ({
+        id: row.id,
+        ref: `JO-${String(row.id).padStart(5, '0')}`,
+        trade: row.trade || '',
+        status: row.status,
+        headcount: row.headcount,
+        dayCount: Number(row.day_count || 1),
+        startDate: row.start_date || '',
+        clientBillAmount: row.client_bill_amount || '',
+      })),
+    });
+  });
+
+  app.get('/api/client/job-orders', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    res.json({ orders: await loadClientPortalJobOrders(clientId) });
+  });
+
+  app.get('/api/client/job-orders/:id', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const found = await query(
+      `SELECT j.*, s.name AS site_name, ct.reference AS contract_reference, ct.status AS contract_status,
+              (SELECT COUNT(DISTINCT rs.worker_id)::int FROM roster_shifts rs
+               WHERE rs.job_order_id = j.id AND rs.worker_id IS NOT NULL) AS workers_supplied
+       FROM job_orders j
+       LEFT JOIN sites s ON s.id = j.site_id
+       LEFT JOIN contracts ct ON ct.id = j.contract_id
+       WHERE j.id = $1 AND j.client_id = $2`,
+      [req.params.id, clientId],
+    );
+    if (!found.rowCount) throw new HttpError(404, 'That job order was not found.');
+    const order = found.rows[0];
+    const crew = order.site_id
+      ? await query(
+        `SELECT ranked.id, ranked.name, ranked.identity, ranked.placement_status, ranked.placement_id,
+                ranked.start_date, ranked.end_date, ranked.site_id, ranked.site_name
+         FROM (
+           SELECT w.id, w.name, w.identity, p.status AS placement_status, p.id AS placement_id,
+                  p.start_date, p.end_date, p.site_id, s.name AS site_name,
+                  ROW_NUMBER() OVER (PARTITION BY w.id ORDER BY p.id DESC) AS rn
+           FROM placements p
+           JOIN workers w ON w.id = p.worker_id
+           LEFT JOIN sites s ON s.id = p.site_id
+           WHERE p.client_id = $1 AND p.site_id = $2 AND p.status IN ('current', 'planned')
+         ) ranked
+         WHERE ranked.rn = 1
+         ORDER BY ranked.name`,
+        [clientId, order.site_id],
+      )
+      : { rows: [] };
+    const shifts = await query(
+      `SELECT rs.work_date, rs.start_time, rs.end_time, rs.assignment_status, w.name AS worker_name
+       FROM roster_shifts rs
+       LEFT JOIN workers w ON w.id = rs.worker_id
+       WHERE rs.job_order_id = $1
+       ORDER BY rs.work_date, rs.start_time
+       LIMIT 200`,
+      [order.id],
+    );
+    res.json({
+      order: mapClientPortalJobOrder(order),
+      crew: crew.rows.map((row) => mapClientPortalEmployee({
+        id: row.id,
+        name: row.name,
+        identity: row.identity,
+        placement_id: row.placement_id,
+        status: row.placement_status,
+        start_date: row.start_date,
+        end_date: row.end_date,
+        site_id: row.site_id,
+        site_name: row.site_name,
+      })),
+      shifts: shifts.rows.map((row) => ({
+        workDate: row.work_date,
+        startTime: row.start_time || '',
+        endTime: row.end_time || '',
+        assignmentStatus: row.assignment_status || '',
+        workerName: row.worker_name || '',
+      })),
+    });
+  });
+
+  app.get('/api/client/people', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const employees = await loadClientPortalEmployees(clientId);
+    res.json({
+      people: employees,
+      current: employees.filter((row) => row.status === 'current').length,
+      planned: employees.filter((row) => row.status === 'planned').length,
+    });
   });
 
   registerMoneyRoutes(app, {

@@ -2022,6 +2022,10 @@ tbody tr:hover {
   background: var(--bad);
   color: #8a2e1d;
 }
+.pill-ok {
+  background: rgba(28, 122, 53, 0.14);
+  color: var(--green-deep);
+}
 .pill-wait {
   background: var(--warn);
   color: #8a5a12;
@@ -4792,4 +4796,136 @@ html[dir='rtl'] .table-wrap table {
   text-decoration: underline;
   cursor: pointer;
   text-align: inherit;
+}
+
+/* —— Client portal —— */
+.client-shell .side-label {
+  margin: 0.1rem 0 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(240, 181, 1, 0.92);
+}
+.client-side-account {
+  margin-top: auto;
+  padding-top: 0.85rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: grid;
+  gap: 0.55rem;
+}
+.client-side-account .side-account-who {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0 0.35rem;
+}
+.client-side-account .side-account-who strong {
+  color: #fff;
+  font-size: 0.92rem;
+}
+.client-side-account .side-account-who small {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.72rem;
+}
+.client-side-account .side-signout {
+  justify-content: flex-start;
+  width: 100%;
+  color: rgba(255, 255, 255, 0.82);
+}
+.client-menu-btn {
+  padding: 0.45rem;
+  min-width: 2.4rem;
+}
+.client-home-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 0.35rem;
+}
+.client-action-card {
+  display: grid;
+  gap: 0.55rem;
+  align-content: start;
+  min-height: 11rem;
+}
+.client-action-card h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+}
+.client-action-meta {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--green-deep);
+}
+.client-action-card .form-actions {
+  margin-top: auto;
+  padding-top: 0.35rem;
+}
+.client-request-form {
+  margin-top: 0.25rem;
+}
+.client-request-actions {
+  grid-column: 1 / -1;
+}
+.client-candidate-card {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.95rem 1rem;
+  border-radius: 14px;
+  border: 1px solid rgba(215, 226, 212, 0.95);
+  background: rgba(247, 250, 245, 0.88);
+  margin-bottom: 0.75rem;
+}
+.client-candidate-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.client-candidate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.client-recruit-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.1rem;
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+}
+.client-bottom-nav {
+  display: none;
+}
+.shell-mobile.client-shell {
+  padding-bottom: 4.6rem;
+}
+.shell-mobile.client-shell .client-bottom-nav {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: rgba(255, 255, 255, 0.96);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(10px);
+  padding: 0.35rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom));
+  box-shadow: 0 -8px 24px rgba(15, 40, 26, 0.08);
+}
+@media (max-width: 980px) {
+  .client-home-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 700px) {
+  .client-action-card {
+    min-height: 0;
+  }
+  .client-candidate-card .facts {
+    grid-template-columns: 1fr 1fr;
+  }
 }
