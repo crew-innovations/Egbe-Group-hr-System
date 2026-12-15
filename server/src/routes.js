@@ -471,7 +471,12 @@ function clientComplianceExpired(row, docs) {
 }
 
 function isOfficeAdmin(user) {
-  return Boolean(user && (user.role === 'administrator' || user.caps?.staffManage));
+  // Administrator and HR may override KYC gates (compliance, activation, contracts).
+  return Boolean(user && (
+    user.role === 'administrator'
+    || user.role === 'hr'
+    || user.caps?.staffManage
+  ));
 }
 
 function computeComplianceStatus(row, docs, preferred, { forcePreferred = false } = {}) {
