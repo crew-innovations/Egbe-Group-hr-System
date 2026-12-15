@@ -55,6 +55,7 @@ const Payslips = lazy(() => import('./screens/Payslips').then((m) => ({ default:
 const Shifts = lazy(() => import('./screens/Shifts').then((m) => ({ default: m.Shifts })));
 const WorkerAccount = lazy(() => import('./screens/WorkerAccount').then((m) => ({ default: m.WorkerAccount })));
 const Register = lazy(() => import('./screens/Register').then((m) => ({ default: m.Register })));
+const ClientRegister = lazy(() => import('./screens/ClientRegister').then((m) => ({ default: m.ClientRegister })));
 const Requests = lazy(() => import('./screens/Requests').then((m) => ({ default: m.Requests })));
 const Roster = lazy(() => import('./screens/Roster').then((m) => ({ default: m.Roster })));
 const Settings = lazy(() => import('./screens/Settings').then((m) => ({ default: m.Settings })));
@@ -112,6 +113,7 @@ export function App() {
         <Route path="/me/login" element={<Login portal="me" />} />
         <Route path="/me/forgot" element={<ForgotPassword portal="me" />} />
         <Route path="/client/login" element={<Login portal="client" />} />
+        <Route path="/client/register" element={<ClientRegister />} />
         <Route path="/client/forgot" element={<ForgotPassword portal="client" />} />
         <Route path="/hr" element={<Gate portal="hr"><Shell /></Gate>}>
           <Route index element={<Home />} />

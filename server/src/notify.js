@@ -14,6 +14,7 @@ const CAP_ROLES = {
   recruitmentWrite: ['administrator', 'hr', 'recruiter'],
   recruitmentApprove: ['administrator', 'hr'],
   recruitmentFinance: ['administrator', 'hr', 'finance'],
+  clientWrite: ['administrator', 'hr', 'finance', 'sales'],
 };
 
 export function mapNotification(row) {

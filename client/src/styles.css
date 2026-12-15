@@ -4929,3 +4929,66 @@ html[dir='rtl'] .table-wrap table {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* CV scan slide loader (recruitment share step) */
+.cv-scan-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(12, 28, 18, 0.45);
+  backdrop-filter: blur(4px);
+  padding: 1.5rem;
+}
+.cv-scan-panel {
+  width: min(420px, 100%);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1.25rem 1.35rem 1.4rem;
+  box-shadow: 0 18px 48px rgba(15, 40, 26, 0.18);
+  text-align: center;
+}
+.cv-scan-slide {
+  position: relative;
+  height: 140px;
+  margin: 0.25rem 0 1rem;
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(95, 181, 54, 0.08), rgba(240, 181, 1, 0.06)),
+    repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 18px,
+      rgba(28, 122, 53, 0.08) 18px,
+      rgba(28, 122, 53, 0.08) 19px
+    );
+  overflow: hidden;
+  border: 1px solid rgba(28, 122, 53, 0.18);
+}
+.cv-scan-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 28%;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    rgba(28, 122, 53, 0.35),
+    rgba(240, 181, 1, 0.45),
+    rgba(28, 122, 53, 0.35),
+    transparent
+  );
+  animation: cv-scan-slide 1.6s ease-in-out infinite;
+}
+.cv-scan-label {
+  margin: 0 0 0.35rem;
+  font-weight: 700;
+  color: #0f4a22;
+}
+@keyframes cv-scan-slide {
+  0% { top: -30%; }
+  50% { top: 70%; }
+  100% { top: -30%; }
+}

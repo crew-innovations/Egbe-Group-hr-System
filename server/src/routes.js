@@ -479,6 +479,37 @@ function isOfficeAdmin(user) {
   ));
 }
 
+/** Admin, HR, or recruiter may force client compliance to verified for hiring. */
+function canForceClientCompliance(user) {
+  return Boolean(user && (
+    isOfficeAdmin(user)
+    || user.role === 'recruiter'
+    || user.caps?.recruitmentApprove
+  ));
+}
+
+function clientProfileComplete(row, docs) {
+  return clientRequiredFieldsOk(row) && clientHasRequiredDocs(docs);
+}
+
+function clientHiringReady(row, docs) {
+  if ((row.compliance_status || '') === 'verified') {
+    return { ready: true, reason: 'verified', missing: [] };
+  }
+  const missing = [];
+  if (!String(row.owner_name || '').trim()) missing.push('owner_name');
+  if (!String(row.trade_licence || '').trim()) missing.push('trade_licence');
+  if (!String(row.trn || '').trim()) missing.push('trn');
+  if (!String(row.registered_address || row.address || '').trim()) missing.push('registered_address');
+  const types = new Set((docs || []).map((doc) => doc.type));
+  if (!types.has('trade_licence')) missing.push('doc_trade_licence');
+  if (!types.has('trn_certificate')) missing.push('doc_trn_certificate');
+  if (missing.length) {
+    return { ready: false, reason: 'profile_incomplete', missing };
+  }
+  return { ready: true, reason: 'profile_complete', missing: [] };
+}
+
 function computeComplianceStatus(row, docs, preferred, { forcePreferred = false } = {}) {
   if (forcePreferred && preferred && COMPLIANCE_STATUSES.has(preferred)) {
     return preferred;
@@ -3596,15 +3627,16 @@ export function registerRoutes(app) {
     };
     const docs = await loadClientDocuments(row.id);
     const adminForce = isOfficeAdmin(req.user);
+    const complianceForce = canForceClientCompliance(req.user);
     if (status === 'active' && row.status !== 'active' && !adminForce) {
       assertClientActivation(next, docs);
     }
     const preferred = req.body.complianceStatus !== undefined && COMPLIANCE_STATUSES.has(req.body.complianceStatus)
       ? req.body.complianceStatus
       : row.compliance_status;
-    // Administrators can set any compliance (e.g. verified) even when KYC docs are still incomplete.
+    // Admin/HR/recruiter can force verified (or other statuses) for hiring even if KYC is incomplete.
     // Other roles keep the automatic docs_pending / under_review / expired rules.
-    if (adminForce && req.body.complianceStatus !== undefined && COMPLIANCE_STATUSES.has(req.body.complianceStatus)) {
+    if (complianceForce && req.body.complianceStatus !== undefined && COMPLIANCE_STATUSES.has(req.body.complianceStatus)) {
       next.compliance_status = req.body.complianceStatus;
     } else if (adminForce) {
       next.compliance_status = row.compliance_status;
@@ -6051,6 +6083,50 @@ export function registerRoutes(app) {
     res.status(201).json({ ok: true, email, clientId });
   });
 
+  /** Public client portal self-registration (hiring request flow). */
+  app.post('/api/client/register', async (req, res) => {
+    const legalName = String(req.body.legalName || req.body.companyName || '').trim();
+    const contactName = String(req.body.name || req.body.contactName || '').trim();
+    const email = emailOf(req.body.email);
+    const password = String(req.body.password || '');
+    const phone = String(req.body.phone || req.body.contactPhone || '').trim();
+    if (!legalName) throw new HttpError(400, 'Enter your company legal name.');
+    assertAccount(contactName, email, password);
+    const duplicate = await query('SELECT id FROM users WHERE lower(email) = $1', [email]);
+    if (duplicate.rowCount) throw new HttpError(409, 'That email is already registered. Sign in instead.');
+    const createdClient = await query(
+      `INSERT INTO clients (
+         legal_name, trade_licence, trade_licence_expiry, trn, address, registered_address, billing_address,
+         owner_name, owner_id_ref, contact_person, contact_phone,
+         sector, account_manager, payment_terms, credit_limit, invoice_email, po_required, status, internal, compliance_status
+       ) VALUES ($1,'','','','','','',$2,'',$3,$4,'','','','',$5,0,'prospect',0,'docs_pending') RETURNING *`,
+      [legalName, contactName, contactName, phone, email],
+    );
+    const clientId = createdClient.rows[0].id;
+    const createdUser = await query(
+      `INSERT INTO users (email, password_hash, name, role, role_label, caps, sites, client_id)
+       VALUES ($1,$2,$3,'client','Client', $4::jsonb, '[]', $5) RETURNING *`,
+      [email, await hashPassword(password), contactName, JSON.stringify({ portal: false, me: false }), clientId],
+    );
+    const user = mapUser(createdUser.rows[0]);
+    const token = await openSession(user.id, 'client');
+    setSessionCookie(res, 'client', token);
+    await writeAudit({
+      actorId: user.id,
+      action: 'client.self_register',
+      entityType: 'client',
+      entityId: clientId,
+      after: { email, legalName },
+    }).catch(() => {});
+    await notifyOfficeCap('recruitmentApprove', {
+      title: 'New client self-registered',
+      body: `${legalName} · ${email}`,
+      link: `/hr/clients/${clientId}`,
+      kind: 'request',
+    }).catch(() => {});
+    res.status(201).json({ ...publicUser(user, 'client'), token, clientId, next: '/client/profile' });
+  });
+
   // Expiry digest into notifications (HR/PRO) when stats are opened
   app.post('/api/expiry-alerts/run', async (req, res) => {
     requirePortal(req.user);
@@ -6480,6 +6556,42 @@ export function registerRoutes(app) {
       employees,
     };
   }
+
+  app.get('/api/client/profile/hiring-ready', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const found = await query('SELECT * FROM clients WHERE id = $1', [clientId]);
+    if (!found.rowCount) throw new HttpError(404, 'Your company profile was not found.');
+    const docs = await loadClientDocuments(clientId);
+    const readiness = clientHiringReady(found.rows[0], docs);
+    res.json({
+      ...readiness,
+      complianceStatus: found.rows[0].compliance_status || 'docs_pending',
+      profileComplete: clientProfileComplete(found.rows[0], docs),
+    });
+  });
+
+  app.post('/api/clients/:id/verify-compliance', async (req, res) => {
+    requirePortal(req.user);
+    if (!canForceClientCompliance(req.user)) {
+      throw new HttpError(403, 'Only admin, HR, or a recruiter can verify a client.');
+    }
+    if (!req.user.caps.clientRead) throw new HttpError(403, 'You do not have access to this screen.');
+    const found = await query('SELECT * FROM clients WHERE id = $1', [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That client was not found.');
+    await query(
+      `UPDATE clients SET compliance_status = 'verified' WHERE id = $1`,
+      [req.params.id],
+    );
+    await writeAudit({
+      actorId: req.user.id,
+      action: 'client.verify_compliance',
+      entityType: 'client',
+      entityId: Number(req.params.id),
+      after: { complianceStatus: 'verified' },
+    });
+    const updated = await query('SELECT * FROM clients WHERE id = $1', [req.params.id]);
+    res.json(mapClient(updated.rows[0]));
+  });
 
   app.get('/api/client/profile', async (req, res) => {
     const clientId = requireClientUser(req.user);

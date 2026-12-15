@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, downloadAuthedFile } from '../api';
+import { api } from '../api';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { DetailShell, SectionCard } from '../components/DetailShell';
@@ -24,9 +24,9 @@ export function ClientRecruitmentHome() {
     <ListShell
       eyebrow={t('Recruitment')}
       title={t('Hiring with EGBE')}
-      lede={t('Request employees, review anonymous profiles, schedule interviews, and track fees.')}
+      lede={t('Request employees, review anonymous candidate profiles, interviews, and fees — complete your company profile first.')}
       primary={<Link className="button" to="/client/recruitment/requests/new">{t('Request an employee')}</Link>}
-      secondary={<Link className="button button-quiet" to="/client/recruitment/finance">{t('Agreements & invoices')}</Link>}
+      secondary={<Link className="button button-quiet" to="/client/profile?hiring=1">{t('Company profile')}</Link>}
       stats={[
         { key: 'r', label: 'Active requests', value: sum(data.requests), to: '/client/recruitment/requests', tone: 'green' },
         { key: 's', label: 'Candidates to review', value: Number(data.submissions?.awaiting_review || 0) + Number(data.submissions?.viewed || 0), to: '/client/recruitment/requests', tone: 'amber' },
@@ -37,7 +37,7 @@ export function ClientRecruitmentHome() {
       <div className="client-home-grid">
         <article className="section-card client-action-card">
           <h3>{t('Employee requests')}</h3>
-          <p className="hint">{t('Track open roles and review profiles EGBE shares with you.')}</p>
+          <p className="hint">{t('Track open roles and review structured anonymous profiles EGBE shares with you.')}</p>
           <p className="client-action-meta">{sum(data.requests)} {t('active')}</p>
           <div className="form-actions">
             <Link className="button" to="/client/recruitment/requests">{t('Open my requests')}</Link>
@@ -146,6 +146,7 @@ export function ClientRecruitmentRequestNew() {
   const { t } = useT();
   const navigate = useNavigate();
   const [error, setError] = useState('');
+  const [ready, setReady] = useState(null);
   const [form, setForm] = useState({
     title: '', jobTitle: '', department: '', numberOfOpenings: 1, location: '',
     employmentType: 'full-time', experienceRequired: '', educationRequired: '',
@@ -153,6 +154,30 @@ export function ClientRecruitmentRequestNew() {
     currency: 'AED', workingHours: '', requiredJoiningDate: '', jobDescription: '',
     additionalRequirements: '', priority: 'normal',
   });
+
+  useEffect(() => {
+    api.clientHiringReady()
+      .then(setReady)
+      .catch((err) => setError(err.message));
+  }, []);
+
+  if (ready && !ready.ready) {
+    return (
+      <ListShell
+        eyebrow={t('Recruitment')}
+        title={t('Request an employee')}
+        lede={t('Complete your company profile before hiring.')}
+        secondary={<Link className="button button-quiet" to="/client/recruitment/requests">{t('Back to requests')}</Link>}
+      >
+        <p className="banner banner-bad">
+          {t('Your profile or KYC documents are incomplete. Finish them (or wait for EGBE verification) before submitting a hiring request.')}
+        </p>
+        <div className="form-actions">
+          <Link className="button" to="/client/profile?hiring=1">{t('Complete company profile')}</Link>
+        </div>
+      </ListShell>
+    );
+  }
 
   return (
     <ListShell
@@ -162,6 +187,7 @@ export function ClientRecruitmentRequestNew() {
       secondary={<Link className="button button-quiet" to="/client/recruitment/requests">{t('Back to requests')}</Link>}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
+      {ready === null ? <p className="hint">{t('Checking profile…')}</p> : null}
       <form
         className="section-card form-grid client-request-form"
         onSubmit={async (event) => {
@@ -236,12 +262,30 @@ export function ClientRecruitmentRequestNew() {
   );
 }
 
+function formatProfileField(value) {
+  if (value == null || value === '') return '—';
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        return [item.title, item.company, item.school, item.name, item.dates, item.degree]
+          .filter(Boolean)
+          .join(' · ') || JSON.stringify(item);
+      }
+      return String(item);
+    }).filter(Boolean).join('; ') || '—';
+  }
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
 export function ClientRecruitmentRequestDetail() {
   const { id } = useParams();
   const { t } = useT();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [tab, setTab] = useState('overview');
   const [interviewForm, setInterviewForm] = useState({
     submissionId: '', interviewType: 'online', preferredDate: '', preferredTime: '',
     location: '', interviewerName: '', instructions: '',
@@ -256,6 +300,7 @@ export function ClientRecruitmentRequestDetail() {
 
   if (!data) return error ? <p className="page banner banner-bad">{error}</p> : <PageSkeleton />;
   const request = data.request;
+  const profile = (s) => s.anonymousProfile || {};
 
   return (
     <DetailShell
@@ -267,6 +312,15 @@ export function ClientRecruitmentRequestDetail() {
       title={request.title || request.jobTitle}
       subtitle={request.requestReference}
       pills={[{ label: String(request.status || '').replace(/_/g, ' ') }]}
+      tabs={[
+        { value: 'overview', label: t('Overview') },
+        { value: 'candidates', label: t('Candidates'), count: (data.submissions || []).length },
+        { value: 'interviews', label: t('Interviews'), count: (data.interviews || []).length },
+        { value: 'fees', label: t('Agreement & fees') },
+        { value: 'contracts', label: t('Contracts & orders'), count: (data.contracts || []).length + (data.jobOrders || []).length },
+      ]}
+      tab={tab}
+      onTab={setTab}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
@@ -275,239 +329,340 @@ export function ClientRecruitmentRequestDetail() {
         <p className="banner">{t('Agency requested changes')}: {request.changeRequestNotes}</p>
       ) : null}
 
-      <div className="detail-grid">
-        <SectionCard title={t('Your requirement')}>
-          <p>{request.jobDescription || request.responsibilities || '—'}</p>
-          <p className="hint">{request.requiredSkills}</p>
-          <p className="hint">{request.numberOfOpenings} openings · {request.location} · {request.priority}</p>
-        </SectionCard>
+      {tab === 'overview' ? (
+        <div className="detail-grid">
+          <SectionCard title={t('Your requirement')}>
+            <div className="facts">
+              <article className="fact"><span>{t('Job title')}</span><strong>{request.jobTitle || request.title || '—'}</strong></article>
+              <article className="fact"><span>{t('Openings')}</span><strong>{request.numberOfOpenings}</strong></article>
+              <article className="fact"><span>{t('Location')}</span><strong>{request.location || '—'}</strong></article>
+              <article className="fact"><span>{t('Priority')}</span><strong>{request.priority || '—'}</strong></article>
+              <article className="fact"><span>{t('Employment')}</span><strong>{request.employmentType || '—'}</strong></article>
+              <article className="fact"><span>{t('Join by')}</span><strong>{request.requiredJoiningDate || '—'}</strong></article>
+            </div>
+            <p>{request.jobDescription || request.responsibilities || '—'}</p>
+            <p className="hint">{request.requiredSkills}</p>
+          </SectionCard>
+          <SectionCard title={t('Close without selection')} lede={t('If no candidate is hired after interviews, close the request so refund rules can apply.')}>
+            <button
+              className="button button-quiet"
+              type="button"
+              onClick={async () => {
+                try {
+                  await api.closeRecruitmentNoSelection(id, { reason: 'No candidate selected after interview process' });
+                  setMessage(t('Request closed. Refund will follow if advance terms apply.'));
+                  load();
+                } catch (err) {
+                  setError(err.message);
+                }
+              }}
+            >
+              {t('Confirm no selection')}
+            </button>
+          </SectionCard>
+        </div>
+      ) : null}
 
-        {data.agreement ? (
-          <SectionCard title={t('Agreement')}>
-            <p>{data.agreement.agreementReference} · {data.agreement.status}</p>
-            <p className="hint">{data.agreement.termsText?.slice(0, 280)}</p>
-            {data.agreement.status === 'pending_acceptance' ? (
+      {tab === 'candidates' ? (
+        <div className="detail-grid">
+          <SectionCard
+            title={t('Submitted candidates')}
+            lede={t('Structured anonymous profiles — name and contact are never shown.')}
+            actions={(
               <button
-                className="button"
+                className="button button-quiet"
                 type="button"
                 onClick={async () => {
                   try {
-                    await api.acceptRecruitmentAgreement(data.agreement.id);
-                    setMessage(t('Agreement accepted.'));
-                    load();
+                    await api.clientRequestMoreCandidates(id, { feedback: 'Please send more profiles' });
+                    setMessage(t('Agency notified.'));
                   } catch (err) {
                     setError(err.message);
                   }
                 }}
               >
-                {t('Accept terms')}
+                {t('Request more candidates')}
               </button>
-            ) : null}
-          </SectionCard>
-        ) : null}
-
-        <SectionCard title={t('Submitted candidates')}>
-          {!data.submissions?.length ? (
-            <div className="empty-card" style={{ margin: 0 }}>
-              <p>{t('No profiles shared yet.')}</p>
-              <p className="hint">{t('EGBE will send anonymous profiles here once sourcing starts.')}</p>
-            </div>
-          ) : (
-            data.submissions.map((s) => (
-              <article key={s.id} className="client-candidate-card">
-                <div className="client-candidate-head">
-                  <h3>{s.anonymousCode}</h3>
-                  <span className={`pill ${requestStatusTone(s.clientStatus)}`}>
-                    {String(s.clientStatus || '').replace(/_/g, ' ')}
-                  </span>
-                </div>
-                <div className="facts">
-                  <article className="fact"><span>{t('Experience')}</span><strong>{s.anonymousProfile?.experience || '—'}</strong></article>
-                  <article className="fact"><span>{t('Education')}</span><strong>{s.anonymousProfile?.education || '—'}</strong></article>
-                  <article className="fact"><span>{t('Skills')}</span><strong>{s.anonymousProfile?.skills || '—'}</strong></article>
-                  <article className="fact"><span>{t('Expected salary')}</span><strong>{s.anonymousProfile?.expectedSalary || '—'}</strong></article>
-                </div>
-                {s.anonymousProfile?.recruiterSummary ? <p>{s.anonymousProfile.recruiterSummary}</p> : null}
-                {s.hasRedactedCv ? (
-                  <button
-                    className="button button-quiet"
-                    type="button"
-                    onClick={() => downloadAuthedFile(api.recruitmentRedactedCvUrl(s.id), s.redactedCvName || `${s.anonymousCode}.pdf`, 'client')}
-                  >
-                    {t('Download redacted CV')}
-                  </button>
-                ) : null}
-                <div className="form-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
-                  <button className="button button-quiet" type="button" onClick={async () => { await api.clientRecruitmentAction(s.id, { action: 'shortlist' }); load(); }}>{t('Shortlist')}</button>
-                  <button className="button button-quiet" type="button" onClick={async () => { await api.clientRecruitmentAction(s.id, { action: 'reject', reason: 'Not a fit' }); load(); }}>{t('Reject')}</button>
-                  <button
-                    className="button"
-                    type="button"
-                    onClick={() => setInterviewForm({ ...interviewForm, submissionId: String(s.id) })}
-                  >
-                    {t('Request interview')}
-                  </button>
-                  <button
-                    className="button"
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await api.clientRecruitmentAction(s.id, { action: 'select' });
-                        setMessage(t('Candidate selected.'));
-                        load();
-                      } catch (err) {
-                        setError(err.message);
-                      }
-                    }}
-                  >
-                    {t('Select')}
-                  </button>
-                </div>
-              </article>
-            ))
-          )}
-          <button
-            className="button button-quiet"
-            type="button"
-            onClick={async () => {
-              try {
-                await api.clientRequestMoreCandidates(id, { feedback: 'Please send more profiles' });
-                setMessage(t('Agency notified.'));
-              } catch (err) {
-                setError(err.message);
-              }
-            }}
+            )}
           >
-            {t('Request more candidates')}
-          </button>
-        </SectionCard>
-
-        {interviewForm.submissionId ? (
-          <SectionCard title={t('Interview request')}>
-            <div className="form-grid">
-              <label>{t('Type')}
-                <select value={interviewForm.interviewType} onChange={(e) => setInterviewForm({ ...interviewForm, interviewType: e.target.value })}>
-                  <option value="online">Online</option>
-                  <option value="physical">Physical (our office)</option>
-                </select>
-              </label>
-              <label>{t('Preferred date')}<input type="date" value={interviewForm.preferredDate} onChange={(e) => setInterviewForm({ ...interviewForm, preferredDate: e.target.value })} /></label>
-              <label>{t('Preferred time')}<input type="time" value={interviewForm.preferredTime} onChange={(e) => setInterviewForm({ ...interviewForm, preferredTime: e.target.value })} /></label>
-              {interviewForm.interviewType === 'physical' ? (
-                <label>{t('Office address')}<input value={interviewForm.location} onChange={(e) => setInterviewForm({ ...interviewForm, location: e.target.value })} /></label>
-              ) : null}
-              <label>{t('Interviewer')}<input value={interviewForm.interviewerName} onChange={(e) => setInterviewForm({ ...interviewForm, interviewerName: e.target.value })} /></label>
-              <label>{t('Instructions')}<textarea rows={2} value={interviewForm.instructions} onChange={(e) => setInterviewForm({ ...interviewForm, instructions: e.target.value })} /></label>
-            </div>
-            <div className="form-actions">
-              <button
-                className="button"
-                type="button"
-                onClick={async () => {
-                  try {
-                    await api.createRecruitmentInterview({
-                      ...interviewForm,
-                      submissionId: Number(interviewForm.submissionId),
-                    });
-                    setInterviewForm({ ...interviewForm, submissionId: '' });
-                    setMessage(t('Interview requested.'));
-                    load();
-                  } catch (err) {
-                    setError(err.message);
-                  }
-                }}
-              >
-                {t('Submit interview request')}
-              </button>
-              <button className="button button-quiet" type="button" onClick={() => setInterviewForm({ ...interviewForm, submissionId: '' })}>{t('Cancel')}</button>
-            </div>
-          </SectionCard>
-        ) : null}
-
-        <SectionCard title={t('Interviews')}>
-          {!data.interviews?.length ? (
-            <p className="hint">{t('No interviews scheduled yet.')}</p>
-          ) : data.interviews.map((i) => (
-            <article key={i.id} className="client-candidate-card">
-              <div className="client-candidate-head">
-                <strong>{i.interviewReference}</strong>
-                <span className="pill">{String(i.attendanceStatus || i.interviewType || '').replace(/_/g, ' ')}</span>
+            {!data.submissions?.length ? (
+              <div className="empty-card" style={{ margin: 0 }}>
+                <p>{t('No profiles shared yet.')}</p>
+                <p className="hint">{t('EGBE will send anonymous profiles here once sourcing starts.')}</p>
               </div>
-              <div className="hint">{i.preferredDate} {i.preferredTime} · {i.location || i.meetingLink || i.interviewType}</div>
-              <div className="form-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
-                <button
-                  className="button button-quiet"
-                  type="button"
-                  onClick={async () => {
-                    await api.updateRecruitmentInterview(i.id, { clientConfirmation: 'confirmed' });
-                    load();
-                  }}
-                >
-                  {t('Confirm slot')}
-                </button>
-                <button
-                  className="button button-quiet"
-                  type="button"
-                  onClick={async () => {
-                    await api.updateRecruitmentInterview(i.id, { attendanceStatus: 'candidate_attended' });
-                    load();
-                  }}
-                >
-                  {t('Mark attended')}
-                </button>
+            ) : (
+              data.submissions.map((s) => {
+                const p = profile(s);
+                return (
+                  <article key={s.id} className="client-candidate-card">
+                    <div className="client-candidate-head">
+                      <h3>{s.anonymousCode}</h3>
+                      <span className={`pill ${requestStatusTone(s.clientStatus)}`}>
+                        {String(s.clientStatus || '').replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <div className="facts">
+                      <article className="fact"><span>{t('Summary')}</span><strong>{formatProfileField(p.summary || p.recruiterSummary)}</strong></article>
+                      <article className="fact"><span>{t('Skills')}</span><strong>{formatProfileField(p.skills)}</strong></article>
+                      <article className="fact"><span>{t('Experience')}</span><strong>{formatProfileField(p.experience)}</strong></article>
+                      <article className="fact"><span>{t('Education')}</span><strong>{formatProfileField(p.education)}</strong></article>
+                      <article className="fact"><span>{t('Projects')}</span><strong>{formatProfileField(p.projects)}</strong></article>
+                      <article className="fact"><span>{t('Expected salary')}</span><strong>{formatProfileField(p.expectedSalary)}</strong></article>
+                    </div>
+                    <div className="form-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      <button className="button button-quiet" type="button" onClick={async () => { await api.clientRecruitmentAction(s.id, { action: 'shortlist' }); load(); }}>{t('Shortlist')}</button>
+                      <button className="button button-quiet" type="button" onClick={async () => { await api.clientRecruitmentAction(s.id, { action: 'reject', reason: 'Not a fit' }); load(); }}>{t('Reject')}</button>
+                      <button
+                        className="button"
+                        type="button"
+                        onClick={() => {
+                          setInterviewForm({ ...interviewForm, submissionId: String(s.id) });
+                          setTab('interviews');
+                        }}
+                      >
+                        {t('Request interview')}
+                      </button>
+                      <button
+                        className="button"
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await api.clientRecruitmentAction(s.id, { action: 'select' });
+                            setMessage(t('Candidate selected.'));
+                            load();
+                          } catch (err) {
+                            setError(err.message);
+                          }
+                        }}
+                      >
+                        {t('Select')}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </SectionCard>
+        </div>
+      ) : null}
+
+      {tab === 'interviews' ? (
+        <div className="detail-grid">
+          {interviewForm.submissionId ? (
+            <SectionCard title={t('Interview request')}>
+              <div className="form-grid">
+                <label>{t('Type')}
+                  <select value={interviewForm.interviewType} onChange={(e) => setInterviewForm({ ...interviewForm, interviewType: e.target.value })}>
+                    <option value="online">Online</option>
+                    <option value="physical">Physical (our office)</option>
+                  </select>
+                </label>
+                <label>{t('Preferred date')}<input type="date" value={interviewForm.preferredDate} onChange={(e) => setInterviewForm({ ...interviewForm, preferredDate: e.target.value })} /></label>
+                <label>{t('Preferred time')}<input type="time" value={interviewForm.preferredTime} onChange={(e) => setInterviewForm({ ...interviewForm, preferredTime: e.target.value })} /></label>
+                {interviewForm.interviewType === 'physical' ? (
+                  <label>{t('Office address')}<input value={interviewForm.location} onChange={(e) => setInterviewForm({ ...interviewForm, location: e.target.value })} /></label>
+                ) : null}
+                <label>{t('Interviewer')}<input value={interviewForm.interviewerName} onChange={(e) => setInterviewForm({ ...interviewForm, interviewerName: e.target.value })} /></label>
+                <label>{t('Instructions')}<textarea rows={2} value={interviewForm.instructions} onChange={(e) => setInterviewForm({ ...interviewForm, instructions: e.target.value })} /></label>
+              </div>
+              <div className="form-actions">
                 <button
                   className="button"
                   type="button"
                   onClick={async () => {
                     try {
-                      await api.updateRecruitmentInterview(i.id, {
-                        attendanceStatus: 'completed',
-                        feedback: feedbackForm,
-                        result: feedbackForm.decision === 'selected' ? 'selected' : feedbackForm.decision === 'rejected' ? 'rejected' : 'further_interview',
+                      await api.createRecruitmentInterview({
+                        ...interviewForm,
+                        submissionId: Number(interviewForm.submissionId),
                       });
-                      setMessage(t('Feedback saved.'));
+                      setInterviewForm({ ...interviewForm, submissionId: '' });
+                      setMessage(t('Interview requested.'));
                       load();
                     } catch (err) {
                       setError(err.message);
                     }
                   }}
                 >
-                  {t('Save feedback')}
+                  {t('Submit interview request')}
                 </button>
+                <button className="button button-quiet" type="button" onClick={() => setInterviewForm({ ...interviewForm, submissionId: '' })}>{t('Cancel')}</button>
               </div>
-              <div className="form-grid">
-                <label>{t('Strengths')}<input value={feedbackForm.strengths} onChange={(e) => setFeedbackForm({ ...feedbackForm, strengths: e.target.value })} /></label>
-                <label>{t('Concerns')}<input value={feedbackForm.concerns} onChange={(e) => setFeedbackForm({ ...feedbackForm, concerns: e.target.value })} /></label>
-                <label>{t('Decision')}
-                  <select value={feedbackForm.decision} onChange={(e) => setFeedbackForm({ ...feedbackForm, decision: e.target.value })}>
-                    <option value="selected">Selected</option>
-                    <option value="rejected">Rejected</option>
-                    <option value="further_interview">Further interview</option>
-                  </select>
-                </label>
+            </SectionCard>
+          ) : null}
+          <SectionCard title={t('Interviews')}>
+            {!data.interviews?.length ? (
+              <div className="empty-card" style={{ margin: 0 }}>
+                <p>{t('No interviews scheduled yet.')}</p>
+                <p className="hint">{t('Request an interview from the Candidates tab.')}</p>
               </div>
-            </article>
-          ))}
-        </SectionCard>
+            ) : data.interviews.map((i) => (
+              <article key={i.id} className="client-candidate-card">
+                <div className="client-candidate-head">
+                  <strong>{i.interviewReference}</strong>
+                  <span className="pill">{String(i.attendanceStatus || i.interviewType || '').replace(/_/g, ' ')}</span>
+                </div>
+                <div className="hint">{i.preferredDate} {i.preferredTime} · {i.location || i.meetingLink || i.interviewType}</div>
+                <div className="form-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  <button className="button button-quiet" type="button" onClick={async () => { await api.updateRecruitmentInterview(i.id, { clientConfirmation: 'confirmed' }); load(); }}>{t('Confirm slot')}</button>
+                  <button className="button button-quiet" type="button" onClick={async () => { await api.updateRecruitmentInterview(i.id, { attendanceStatus: 'candidate_attended' }); load(); }}>{t('Mark attended')}</button>
+                  <button
+                    className="button"
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await api.updateRecruitmentInterview(i.id, {
+                          attendanceStatus: 'completed',
+                          feedback: feedbackForm,
+                          result: feedbackForm.decision === 'selected' ? 'selected' : feedbackForm.decision === 'rejected' ? 'rejected' : 'further_interview',
+                        });
+                        setMessage(t('Feedback saved.'));
+                        load();
+                      } catch (err) {
+                        setError(err.message);
+                      }
+                    }}
+                  >
+                    {t('Save feedback')}
+                  </button>
+                </div>
+                <div className="form-grid">
+                  <label>{t('Strengths')}<input value={feedbackForm.strengths} onChange={(e) => setFeedbackForm({ ...feedbackForm, strengths: e.target.value })} /></label>
+                  <label>{t('Concerns')}<input value={feedbackForm.concerns} onChange={(e) => setFeedbackForm({ ...feedbackForm, concerns: e.target.value })} /></label>
+                  <label>{t('Decision')}
+                    <select value={feedbackForm.decision} onChange={(e) => setFeedbackForm({ ...feedbackForm, decision: e.target.value })}>
+                      <option value="selected">Selected</option>
+                      <option value="rejected">Rejected</option>
+                      <option value="further_interview">Further interview</option>
+                    </select>
+                  </label>
+                </div>
+              </article>
+            ))}
+          </SectionCard>
+        </div>
+      ) : null}
 
-        <SectionCard title={t('Close without selection')}>
-          <button
-            className="button button-quiet"
-            type="button"
-            onClick={async () => {
-              try {
-                await api.closeRecruitmentNoSelection(id, { reason: 'No candidate selected after interview process' });
-                setMessage(t('Request closed. Refund will follow if advance terms apply.'));
-                load();
-              } catch (err) {
-                setError(err.message);
-              }
-            }}
-          >
-            {t('Confirm no selection')}
-          </button>
-        </SectionCard>
-      </div>
+      {tab === 'fees' ? (
+        <div className="detail-grid">
+          <SectionCard title={t('Agreement')}>
+            {!data.agreement ? (
+              <p className="hint">{t('No agreement linked yet.')}</p>
+            ) : (
+              <>
+                <p>{data.agreement.agreementReference} · {data.agreement.status}</p>
+                <p className="hint">{data.agreement.feeMethod} {data.agreement.feeValue} {data.agreement.currency}</p>
+                <p>{data.agreement.termsText}</p>
+                {data.agreement.status === 'pending_acceptance' ? (
+                  <button
+                    className="button"
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await api.acceptRecruitmentAgreement(data.agreement.id);
+                        setMessage(t('Agreement accepted.'));
+                        load();
+                      } catch (err) {
+                        setError(err.message);
+                      }
+                    }}
+                  >
+                    {t('Accept terms')}
+                  </button>
+                ) : null}
+              </>
+            )}
+          </SectionCard>
+          <SectionCard title={t('Fee invoices')} actions={<Link className="button button-quiet" to="/client/recruitment/finance">{t('All finance')}</Link>}>
+            {!data.invoices?.length ? (
+              <p className="hint">{t('No fee invoices for this request yet.')}</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('Reference')}</th>
+                      <th>{t('Type')}</th>
+                      <th>{t('Due')}</th>
+                      <th>{t('Status')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.invoices.map((row) => (
+                      <tr key={row.id}>
+                        <td>{row.invoiceReference}</td>
+                        <td>{row.invoiceType}</td>
+                        <td>{row.amountDue} {row.currency}</td>
+                        <td>{String(row.status || '').replace(/_/g, ' ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+        </div>
+      ) : null}
+
+      {tab === 'contracts' ? (
+        <div className="detail-grid">
+          <SectionCard title={t('Contracts')} actions={<Link className="button button-quiet" to="/client/contracts">{t('All contracts')}</Link>}>
+            {!data.contracts?.length ? (
+              <p className="hint">{t('No commercial contracts on your account yet.')}</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('Reference')}</th>
+                      <th>{t('Type')}</th>
+                      <th>{t('Status')}</th>
+                      <th>{t('Dates')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.contracts.map((row) => (
+                      <tr key={row.id}>
+                        <td><Link to={`/client/contracts/${row.id}`}>{row.reference || `#${row.id}`}</Link></td>
+                        <td>{row.type}</td>
+                        <td>{String(row.status || '').replace(/_/g, ' ')}</td>
+                        <td>{row.startDate} – {row.endDate || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+          <SectionCard title={t('Job orders')} actions={<Link className="button button-quiet" to="/client/job-orders">{t('All job orders')}</Link>}>
+            {!data.jobOrders?.length ? (
+              <p className="hint">{t('No job orders on your account yet.')}</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('Reference')}</th>
+                      <th>{t('Title')}</th>
+                      <th>{t('Headcount')}</th>
+                      <th>{t('Status')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.jobOrders.map((row) => (
+                      <tr key={row.id}>
+                        <td><Link to={`/client/job-orders/${row.id}`}>{row.reference || `#${row.id}`}</Link></td>
+                        <td>{row.title}</td>
+                        <td>{row.headcountNeeded}</td>
+                        <td>{String(row.status || '').replace(/_/g, ' ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+        </div>
+      ) : null}
     </DetailShell>
   );
 }

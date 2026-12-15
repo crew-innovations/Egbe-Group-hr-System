@@ -7,6 +7,55 @@ import { DetailShell, SectionCard } from '../components/DetailShell';
 import { ListShell } from '../components/ListShell';
 import { PageSkeleton } from './Skeleton';
 
+const PROFILE_TEXT_KEYS = [
+  'summary',
+  'skills',
+  'experience',
+  'education',
+  'projects',
+  'languages',
+  'certifications',
+  'yearsExperience',
+  'previousIndustries',
+  'location',
+  'availability',
+  'expectedSalary',
+  'recruiterSummary',
+];
+
+function asText(value) {
+  if (value == null) return '';
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        return [item.title, item.company, item.school, item.dates, ...(item.bullets || [])]
+          .filter(Boolean)
+          .join(' — ');
+      }
+      return String(item);
+    }).filter(Boolean).join('\n');
+  }
+  if (typeof value === 'object') return JSON.stringify(value, null, 2);
+  return String(value);
+}
+
+function CvScanLoader({ active, label }) {
+  const { t } = useT();
+  if (!active) return null;
+  return (
+    <div className="cv-scan-overlay" role="status" aria-live="polite">
+      <div className="cv-scan-panel">
+        <div className="cv-scan-slide">
+          <div className="cv-scan-beam" />
+        </div>
+        <p className="cv-scan-label">{label || t('Scanning CV…')}</p>
+        <p className="hint">{t('Extracting skills, experience, education and projects. Name and contact stay hidden.')}</p>
+      </div>
+    </div>
+  );
+}
+
 export function RecruitmentSubmissions() {
   const { user } = useAuth();
   const { t } = useT();
@@ -28,14 +77,27 @@ export function RecruitmentSubmissions() {
     return <p className="page">{t('You do not have access to this screen.')}</p>;
   }
 
+  const pending = rows.filter((r) => r.approvalStatus === 'pending_approval').length;
+  const shared = rows.filter((r) => r.approvalStatus === 'shared').length;
+
   return (
     <ListShell
       eyebrow={t('Recruitment')}
       title={t('Candidate submissions')}
-      lede={t('Anonymous profiles and redacted CVs prepared for clients.')}
+      lede={t('Scan CVs into anonymous profiles, review, and share with clients — no redacted PDF step.')}
+      stats={[
+        { key: 'all', label: 'Submissions', value: rows.length, tone: 'green' },
+        { key: 'pending', label: 'Awaiting approval', value: pending, tone: 'amber' },
+        { key: 'shared', label: 'Shared', value: shared, tone: 'blue' },
+      ]}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {!rows.length ? <p className="empty-card">{t('No submissions yet.')}</p> : (
+      {!rows.length ? (
+        <div className="empty-card">
+          <p>{t('No submissions yet.')}</p>
+          <p className="hint">{t('Create a submission from a recruitment request after candidates are sourced.')}</p>
+        </div>
+      ) : (
         <div className="table-wrap">
           <table>
             <thead>
@@ -44,7 +106,7 @@ export function RecruitmentSubmissions() {
                 <th>{t('Candidate')}</th>
                 <th>{t('Request')}</th>
                 <th>{t('Client')}</th>
-                <th>{t('Redaction')}</th>
+                <th>{t('Profile')}</th>
                 <th>{t('Approval')}</th>
                 <th>{t('Client status')}</th>
                 <th />
@@ -60,7 +122,7 @@ export function RecruitmentSubmissions() {
                   <td>{String(row.redactionStatus || '').replace(/_/g, ' ')}</td>
                   <td>{String(row.approvalStatus || '').replace(/_/g, ' ')}</td>
                   <td>{String(row.clientStatus || '').replace(/_/g, ' ')}</td>
-                  <td><Link to={`/hr/recruitment/submissions/${row.id}`}>{t('Open')}</Link></td>
+                  <td><Link className="button button-quiet" to={`/hr/recruitment/submissions/${row.id}`}>{t('Open')}</Link></td>
                 </tr>
               ))}
             </tbody>
@@ -79,19 +141,24 @@ export function RecruitmentSubmissionDetail() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [profile, setProfile] = useState({});
-  const [checklist, setChecklist] = useState({
-    nameRemoved: false,
-    contactsRemoved: false,
-    linksRemoved: false,
-    employersReviewed: false,
-    filenameSafe: false,
-  });
+  const [scanning, setScanning] = useState(false);
 
   function load() {
-    api.recruitmentSubmission(id)
+    return api.recruitmentSubmission(id)
       .then((payload) => {
         setData(payload);
-        setProfile(payload.submission?.anonymousProfile || {});
+        const anon = payload.submission?.anonymousProfile || {};
+        const next = { ...anon };
+        PROFILE_TEXT_KEYS.forEach((key) => {
+          if (key === 'skills' && anon.skillsList) next.skills = asText(anon.skillsList);
+          else if (key === 'experience' && anon.experienceList) next.experience = asText(anon.experienceList);
+          else if (key === 'education' && anon.educationList) next.education = asText(anon.educationList);
+          else if (key === 'projects' && anon.projects) next.projects = asText(anon.projects);
+          else if (key === 'languages' && anon.languages) next.languages = asText(anon.languages);
+          else if (key === 'certifications' && anon.certifications) next.certifications = asText(anon.certifications);
+          else next[key] = asText(anon[key]);
+        });
+        setProfile(next);
       })
       .catch((err) => setError(err.message));
   }
@@ -100,7 +167,21 @@ export function RecruitmentSubmissionDetail() {
 
   if (!data) return error ? <p className="page banner banner-bad">{error}</p> : <PageSkeleton />;
   const s = data.submission;
-  const checklistOk = Object.values(checklist).every(Boolean);
+
+  async function saveProfile() {
+    await api.updateRecruitmentSubmission(id, {
+      anonymousProfile: {
+        ...profile,
+        skills: profile.skills,
+        experience: profile.experience,
+        education: profile.education,
+        projects: profile.projects,
+        summary: profile.summary,
+        recruiterSummary: profile.recruiterSummary || profile.summary,
+      },
+      redactionStatus: 'not_required',
+    });
+  }
 
   return (
     <DetailShell
@@ -112,15 +193,16 @@ export function RecruitmentSubmissionDetail() {
       title={s.anonymousCode}
       subtitle={`${s.clientName} · ${s.requestReference}`}
       pills={[
-        { label: s.approvalStatus.replace(/_/g, ' ') },
-        { label: s.clientStatus.replace(/_/g, ' ') },
+        { label: String(s.approvalStatus || '').replace(/_/g, ' ') },
+        { label: String(s.clientStatus || '').replace(/_/g, ' ') },
       ]}
     >
+      <CvScanLoader active={scanning} />
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
 
       <div className="detail-grid">
-        <SectionCard title={t('Internal candidate')}>
+        <SectionCard title={t('Internal candidate')} lede={t('Office only — never shown to the client.')}>
           <p><strong>{s.candidateName}</strong> · {s.candidateReference}</p>
           <p className="hint">{s.candidateEmail} · {s.candidatePhone}</p>
           {s.originalCvStored ? (
@@ -134,12 +216,54 @@ export function RecruitmentSubmissionDetail() {
           ) : <p className="hint">{t('No original CV stored.')}</p>}
         </SectionCard>
 
-        <SectionCard title={t('Anonymous profile')}>
+        <SectionCard
+          title={t('Anonymous profile for client')}
+          lede={t('Scan the CV to fill fields, then edit. Name and contact are stripped automatically.')}
+          actions={user.caps.recruitmentWrite ? (
+            <button
+              className="button"
+              type="button"
+              disabled={scanning || !s.originalCvStored}
+              onClick={async () => {
+                setError('');
+                setMessage('');
+                setScanning(true);
+                try {
+                  const result = await api.parseRecruitmentCv(id);
+                  const parsed = result.parsed || {};
+                  setProfile({
+                    summary: asText(parsed.summary),
+                    skills: asText(parsed.skillsList || parsed.skills),
+                    experience: asText(parsed.experienceList || parsed.experience),
+                    education: asText(parsed.educationList || parsed.education),
+                    projects: asText(parsed.projects),
+                    languages: asText(parsed.languages),
+                    certifications: asText(parsed.certifications),
+                    yearsExperience: asText(parsed.yearsExperience),
+                    previousIndustries: asText(parsed.previousIndustries),
+                    location: asText(parsed.location),
+                    availability: asText(parsed.availability),
+                    expectedSalary: asText(parsed.expectedSalary),
+                    recruiterSummary: asText(parsed.recruiterSummary || parsed.summary),
+                  });
+                  setMessage(result.meta?.warning || t('CV scanned. Review fields, then submit for approval.'));
+                  await load();
+                } catch (err) {
+                  setError(err.message);
+                } finally {
+                  setScanning(false);
+                }
+              }}
+            >
+              {t('Scan CV')}
+            </button>
+          ) : null}
+        >
           <div className="form-grid">
-            {['experience', 'education', 'skills', 'previousIndustries', 'location', 'availability', 'expectedSalary', 'recruiterSummary'].map((key) => (
+            {PROFILE_TEXT_KEYS.map((key) => (
               <label key={key}>{t(key.replace(/([A-Z])/g, ' $1'))}
                 <textarea
-                  rows={key === 'recruiterSummary' || key === 'skills' ? 3 : 2}
+                  rows={key === 'summary' || key === 'recruiterSummary' || key === 'experience' || key === 'education' || key === 'projects' ? 4 : 2}
                   value={profile[key] || ''}
                   disabled={!user.caps.recruitmentWrite}
                   onChange={(e) => setProfile({ ...profile, [key]: e.target.value })}
@@ -148,87 +272,42 @@ export function RecruitmentSubmissionDetail() {
             ))}
           </div>
           {user.caps.recruitmentWrite ? (
-            <button
-              className="button"
-              type="button"
-              onClick={async () => {
-                try {
-                  await api.updateRecruitmentSubmission(id, { anonymousProfile: profile });
-                  setMessage(t('Profile saved.'));
-                  load();
-                } catch (err) {
-                  setError(err.message);
-                }
-              }}
-            >
-              {t('Save profile')}
-            </button>
-          ) : null}
-        </SectionCard>
-
-        <SectionCard title={t('Redacted CV (manual)')} lede={t('Upload a client-safe PDF. Automated redaction comes later.')}>
-          <div className="form-grid">
-            {Object.keys(checklist).map((key) => (
-              <label key={key} className="check-row">
-                <input
-                  type="checkbox"
-                  checked={checklist[key]}
-                  onChange={(e) => setChecklist({ ...checklist, [key]: e.target.checked })}
-                />
-                {t(key.replace(/([A-Z])/g, ' $1'))}
-              </label>
-            ))}
-          </div>
-          {user.caps.recruitmentWrite ? (
-            <label className="button button-quiet" style={{ display: 'inline-block' }}>
-              {t('Upload redacted CV')}
-              <input
-                type="file"
-                accept=".pdf,.doc,.docx"
-                hidden
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
+            <div className="form-actions">
+              <button
+                className="button button-quiet"
+                type="button"
+                onClick={async () => {
                   try {
-                    await api.uploadRedactedCv(id, file);
-                    setMessage(t('Redacted CV uploaded.'));
+                    await saveProfile();
+                    setMessage(t('Profile saved.'));
                     load();
                   } catch (err) {
                     setError(err.message);
                   }
                 }}
-              />
-            </label>
-          ) : null}
-          {s.redactedCvStored ? (
-            <button
-              className="button button-quiet"
-              type="button"
-              onClick={() => downloadAuthedFile(api.recruitmentRedactedCvUrl(s.id), s.redactedCvName || 'profile.pdf')}
-            >
-              {t('Preview redacted CV')}
-            </button>
-          ) : null}
-          {user.caps.recruitmentWrite ? (
-            <button
-              className="button"
-              type="button"
-              disabled={!checklistOk || !s.redactedCvStored}
-              onClick={async () => {
-                try {
-                  await api.updateRecruitmentSubmission(id, {
-                    approvalStatus: 'pending_approval',
-                    redactionStatus: 'ready_for_review',
-                  });
-                  setMessage(t('Submitted for admin approval.'));
-                  load();
-                } catch (err) {
-                  setError(err.message);
-                }
-              }}
-            >
-              {t('Submit for approval')}
-            </button>
+              >
+                {t('Save profile')}
+              </button>
+              <button
+                className="button"
+                type="button"
+                onClick={async () => {
+                  try {
+                    await saveProfile();
+                    await api.updateRecruitmentSubmission(id, {
+                      approvalStatus: 'pending_approval',
+                      redactionStatus: 'not_required',
+                    });
+                    setMessage(t('Submitted for admin approval.'));
+                    load();
+                  } catch (err) {
+                    setError(err.message);
+                  }
+                }}
+              >
+                {t('Submit for approval')}
+              </button>
+            </div>
           ) : null}
           {user.caps.recruitmentApprove ? (
             <div className="form-actions">
@@ -252,7 +331,7 @@ export function RecruitmentSubmissionDetail() {
                 type="button"
                 onClick={async () => {
                   try {
-                    await api.rejectRecruitmentSubmission(id, { reason: 'Needs more redaction' });
+                    await api.rejectRecruitmentSubmission(id, { reason: 'Needs profile updates' });
                     load();
                   } catch (err) {
                     setError(err.message);

@@ -153,6 +153,11 @@ export const api = {
     if (session?.token) setTabToken('hr', session.token);
     return session;
   },
+  clientRegister: async (body) => {
+    const session = await request('/client/register', { method: 'POST', body, portal: 'client' });
+    if (session?.token) setTabToken('client', session.token);
+    return session;
+  },
   setup: () => request('/auth/setup'),
   login: async (email, password, portal) => {
     const nextPortal = portal === 'me' || portal === 'client' ? portal : 'hr';
@@ -507,7 +512,9 @@ export const api = {
   contractRenewalReminders: () => request('/contracts/renewal-reminders', { method: 'POST', body: {} }),
   clientHome: () => request('/client/home'),
   clientProfile: () => request('/client/profile'),
+  clientHiringReady: () => request('/client/profile/hiring-ready'),
   updateClientProfile: (body) => request('/client/profile', { method: 'PATCH', body }),
+  verifyClientCompliance: (id) => request(`/clients/${id}/verify-compliance`, { method: 'POST', body: {} }),
   uploadClientProfileDocument: (body) => request('/client/profile/documents', { method: 'POST', body }),
   deleteClientProfileDocument: (docId) => request(`/client/profile/documents/${docId}`, { method: 'DELETE' }),
   clientProfileDocumentFileUrl: (docId) => `/api/client/profile/documents/${docId}/file`,
@@ -657,6 +664,7 @@ export const api = {
     bustGetCache();
     return data;
   },
+  parseRecruitmentCv: (id) => request(`/recruitment/submissions/${id}/parse-cv`, { method: 'POST', body: {} }),
   approveRecruitmentSubmission: (id, body) => request(`/recruitment/submissions/${id}/approve`, { method: 'POST', body: body || {} }),
   rejectRecruitmentSubmission: (id, body) => request(`/recruitment/submissions/${id}/reject-profile`, { method: 'POST', body }),
   recruitmentRedactedCvUrl: (id) => `/api/recruitment/submissions/${id}/redacted-cv`,

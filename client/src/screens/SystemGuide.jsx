@@ -7,6 +7,7 @@ const chapters = [
   { id: 'start', label: 'Start here' },
   { id: 'accounts', label: 'Staff accounts' },
   { id: 'hire', label: 'Hire people' },
+  { id: 'recruit', label: 'Client recruitment' },
   { id: 'clients', label: 'Clients & sites' },
   { id: 'ops', label: 'Daily operations' },
   { id: 'money', label: 'Pay & billing' },
@@ -137,7 +138,7 @@ export function SystemGuide() {
               </div>
               <div className="guide-portal">
                 <strong>{t('Client')}</strong>
-                <p>Customers review timesheets and invoices.</p>
+                <p>Customers request hires, review anonymous candidates, timesheets, and invoices.</p>
                 <code>/client/login</code>
               </div>
             </div>
@@ -167,9 +168,10 @@ export function SystemGuide() {
             <h3>{t('First-week checklist')}</h3>
             <Flow
               steps={[
-                { title: 'Create staff logins', body: 'Administrator opens Staff access and creates HR / ops / payroll accounts.', to: '/hr/staff', cta: 'Staff access' },
-                { title: 'Add a client + site', body: 'Legal name, KYC docs, then a map pin for the GPS fence.', to: '/hr/clients', cta: 'Clients' },
+                { title: 'Create staff logins', body: 'Administrator opens Staff access and creates HR / Recruiter / ops / payroll accounts.', to: '/hr/staff', cta: 'Staff access' },
+                { title: 'Add a client + site', body: 'Legal name, KYC docs, then a map pin for the GPS fence. Create a client login for /client.', to: '/hr/clients', cta: 'Clients' },
                 { title: 'Add or convert a worker', body: 'From Candidates or Workers, fill identity and documents.', to: '/hr/workers', cta: 'Workers' },
+                { title: 'Client recruitment (optional)', body: 'Fee agreement → client request → anonymous share → interview → placement → pay. See the Client recruitment chapter.', to: '/hr/recruitment', cta: 'Recruitment' },
                 { title: 'Assign a shift', body: 'Put the worker on a site date/time so they can clock in.', to: '/hr/board', cta: 'Board' },
               ]}
             />
@@ -205,7 +207,7 @@ export function SystemGuide() {
       {tab === 'hire' ? (
         <div className="guide-stack">
           <article className="section-card">
-            <h3>{t('Recruitment flow chart')}</h3>
+            <h3>{t('Own hiring flow chart')}</h3>
             <FlowChart
               title={t('Vacancy → Worker')}
               steps={[
@@ -218,9 +220,63 @@ export function SystemGuide() {
             />
             <Flow
               steps={[
-                { title: 'Publish a vacancy', body: 'Recruitment → Vacancies. WP_USER must be able to edit egbe_vacancy posts (Admin/Editor + Application Password).', to: '/hr/vacancies', cta: 'Vacancies' },
+                { title: 'Publish a vacancy', body: 'People → Vacancies. WP_USER must be able to edit egbe_vacancy posts (Admin/Editor + Application Password).', to: '/hr/vacancies', cta: 'Vacancies' },
                 { title: 'Review candidates', body: 'Needs EGBE HR Candidate Bridge plugin + Permalinks Save + WEBSITE_SYNC_KEY. Sync URL: /wp-json/egbe/v1/candidates.', to: '/hr/candidates', cta: 'Candidates' },
                 { title: 'Finish worker profile', body: 'Identity, immigration, optional pay, documents.', to: '/hr/workers', cta: 'Workers' },
+              ]}
+            />
+          </article>
+        </div>
+      ) : null}
+
+      {tab === 'recruit' ? (
+        <div className="guide-stack">
+          <article className="section-card">
+            <h3>{t('Client recruitment ATS (1A + 2C)')}</h3>
+            <p className="hint">
+              {t('Layered on existing candidates/vacancies. Clients never see original CVs — only anonymous codes and manually redacted profiles until hire.')}
+            </p>
+            <FlowChart
+              title={t('Request → Fee')}
+              steps={[
+                { label: t('Request'), hint: 'Client portal', tone: 'green' },
+                { label: t('Approve'), hint: 'Office', tone: 'gold' },
+                { label: t('Screen'), hint: 'Anonymous + CV', tone: 'green' },
+                { label: t('Interview'), hint: 'Online/office', tone: 'gold' },
+                { label: t('Place'), hint: 'Join + fee', tone: 'green' },
+              ]}
+            />
+            <Flow
+              steps={[
+                { title: 'Fee agreement first', body: 'Recruitment → Fees & refunds. Fixed or %. Optional advance (e.g. 50%). Client accepts in portal.', to: '/hr/recruitment/finance', cta: 'Fees' },
+                { title: 'Client submits request', body: 'Client signs in at /client/login → Recruitment → Request an employee. Office reviews under Recruitment → Requests.', to: '/hr/recruitment/requests', cta: 'Requests' },
+                { title: 'Approve & publish vacancy', body: 'Start review → Approve. Optionally publish an internal vacancy from the request detail.', to: '/hr/recruitment', cta: 'Overview' },
+                { title: 'Scan CV → anonymous profile', body: 'Recruiter opens the submission, scans the original CV (slide loader), edits skills/experience/education/projects (name and contact stripped), submits for approval. Admin/HR Approve & share. No redacted PDF required.', to: '/hr/recruitment/submissions', cta: 'Submissions' },
+                { title: 'Client reviews', body: 'Client opens the request hub: Candidates / Interviews / Fees / Contracts tabs. Structured anonymous profiles only — never name, contact, or original CV.', to: '/client/recruitment/requests', cta: 'Client requests' },
+                { title: 'Interviews & placement', body: 'Coordinate in Interviews; client saves feedback and Select. Advance placement statuses through join; balance invoice follows fee trigger.', to: '/hr/recruitment/interviews', cta: 'Interviews' },
+                { title: 'Payments & refunds', body: 'Record advance/balance payments. If client closes with no selection and advance was refundable, approve refund once.', to: '/hr/recruitment/finance', cta: 'Finance' },
+                { title: 'Reports', body: 'Counts by request/submission/interview/placement and fee status.', to: '/hr/recruitment/reports', cta: 'Reports' },
+              ]}
+            />
+          </article>
+          <article className="section-card">
+            <h3>{t('Client portal tabs')}</h3>
+            <Flow
+              steps={[
+                { title: 'Recruitment home', body: 'Counts for requests, candidates awaiting review, interviews, open fee invoices.', to: '/client/recruitment', cta: 'Open' },
+                { title: 'My requests', body: 'List and detail: requirement, agreement, anonymous candidates, interview actions, close without selection.', to: '/client/recruitment/requests', cta: 'Requests' },
+                { title: 'Agreements & invoices', body: 'Accept terms; see advance/final invoices and refunds.', to: '/client/recruitment/finance', cta: 'Finance' },
+                { title: 'Company & ops', body: 'Profile/KYC, people on site, job orders, contracts, timesheets, ops invoices are separate client tabs.', to: '/client/profile', cta: 'Profile' },
+              ]}
+            />
+          </article>
+          <article className="section-card">
+            <h3>{t('Who can do what')}</h3>
+            <Flow
+              steps={[
+                { title: 'Admin / HR', body: 'Approve requests, approve shared profiles, set fees, record payments, approve refunds, override client compliance.' },
+                { title: 'Recruiter', body: 'Screen candidates, prepare anonymous profiles, upload redacted CVs, coordinate interviews. Cannot change fees or approve refunds.' },
+                { title: 'Client', body: 'Request employees, review anonymous packs only, interview, select, accept agreements. Never sees another client or original CVs.' },
               ]}
             />
           </article>

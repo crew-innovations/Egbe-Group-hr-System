@@ -36,8 +36,9 @@ export function RecruitmentOverview() {
     <ListShell
       eyebrow={t('Recruitment')}
       title={t('Recruitment overview')}
-      lede={t('Requests, anonymous profiles, interviews, placements, and fees.')}
+      lede={t('Client hiring requests, CV scan → anonymous share, interviews, placements, and fees.')}
       primary={<Link className="button" to="/hr/recruitment/requests">{t('Open requests')}</Link>}
+      secondary={<Link className="button button-quiet" to="/hr/recruitment/submissions">{t('Submissions')}</Link>}
       stats={[
         { key: 'req', label: 'Active requests', value: sum(data.requests) - Number(data.requests?.completed || 0) - Number(data.requests?.cancelled || 0), to: '/hr/recruitment/requests', tone: 'green' },
         { key: 'appr', label: 'Profiles to approve', value: awaitingApproval, to: '/hr/recruitment/submissions?approvalStatus=pending_approval', tone: 'amber' },
@@ -47,15 +48,33 @@ export function RecruitmentOverview() {
         { key: 'ref', label: 'Refunds waiting', value: refunds, to: '/hr/recruitment/finance', tone: 'amber' },
       ]}
     >
-      <div className="facts">
+      <div className="client-home-grid">
+        <article className="section-card client-action-card">
+          <h3>{t('Client requests')}</h3>
+          <p className="hint">{t('Review hiring requests from the client portal.')}</p>
+          <div className="form-actions"><Link className="button" to="/hr/recruitment/requests">{t('Open')}</Link></div>
+        </article>
+        <article className="section-card client-action-card">
+          <h3>{t('Scan & share profiles')}</h3>
+          <p className="hint">{t('Parse CVs into anonymous fields, then approve for the client.')}</p>
+          <div className="form-actions"><Link className="button" to="/hr/recruitment/submissions">{t('Submissions')}</Link></div>
+        </article>
+        <article className="section-card client-action-card">
+          <h3>{t('Fees & reports')}</h3>
+          <p className="hint">{t('Agreements, advances, refunds, and performance counts.')}</p>
+          <div className="form-actions">
+            <Link className="button button-quiet" to="/hr/recruitment/finance">{t('Finance')}</Link>
+            <Link className="button button-quiet" to="/hr/recruitment/reports">{t('Reports')}</Link>
+          </div>
+        </article>
+      </div>
+      <div className="facts" style={{ marginTop: '1rem' }}>
         <article className="fact">
-          <span>{t('Quick links')}</span>
-          <p><Link to="/hr/recruitment/requests">{t('Client requests')}</Link></p>
-          <p><Link to="/hr/recruitment/submissions">{t('Candidate submissions')}</Link></p>
+          <span>{t('Also')}</span>
           <p><Link to="/hr/recruitment/interviews">{t('Interviews')}</Link></p>
           <p><Link to="/hr/recruitment/placements">{t('Placements')}</Link></p>
-          <p><Link to="/hr/recruitment/finance">{t('Agreements & fees')}</Link></p>
-          <p><Link to="/hr/recruitment/reports">{t('Reports')}</Link></p>
+          <p><Link to="/hr/candidates">{t('Candidates')}</Link></p>
+          <p><Link to="/hr/vacancies">{t('Vacancies')}</Link></p>
         </article>
         <article className="fact">
           <span>{t('Invoice status')}</span>

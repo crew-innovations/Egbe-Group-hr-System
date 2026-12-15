@@ -6,6 +6,7 @@ import { query } from './db.js';
 import { writeAudit } from './audit.js';
 import { createNotification, notifyOfficeCap } from './notify.js';
 import { money, moneyText } from './settings.js';
+import { parseCvFile, toAnonymousShareProfile } from './cvParse.js';
 
 const REQUEST_STATUSES = [
   'draft', 'submitted', 'under_review', 'changes_requested', 'approved', 'rejected',
@@ -947,8 +948,23 @@ export function registerRecruitmentRoutes(app, ctx) {
       sets.push(`redaction_status = $${params.length}`);
     }
     if (req.body.approvalStatus === 'pending_approval') {
-      if (!current.redacted_cv_stored && req.body.redactionStatus !== 'not_required') {
-        throw new HttpError(400, 'Upload a redacted CV and mark redaction ready before submitting for approval.');
+      const profile = asJson(req.body.anonymousProfile !== undefined ? req.body.anonymousProfile : current.anonymous_profile);
+      const hasContent = Boolean(
+        profile.summary
+        || profile.recruiterSummary
+        || profile.skills
+        || profile.skillsText
+        || (Array.isArray(profile.skills) && profile.skills.length)
+        || profile.experience
+        || profile.experienceText
+        || (Array.isArray(profile.experience) && profile.experience.length),
+      );
+      if (!hasContent) {
+        throw new HttpError(400, 'Fill the anonymous profile (or scan the CV) before submitting for approval.');
+      }
+      if (!sets.some((s) => s.startsWith('redaction_status'))) {
+        params.push('not_required');
+        sets.push(`redaction_status = $${params.length}`);
       }
       params.push('pending_approval');
       sets.push(`approval_status = $${params.length}`);
@@ -990,11 +1006,77 @@ export function registerRecruitmentRoutes(app, ctx) {
     res.json({ submission: mapSubmissionOffice(full) });
   });
 
+  app.post('/api/recruitment/submissions/:id/parse-cv', async (req, res) => {
+    requireRecruitmentWrite(req.user);
+    const current = await getSubmissionOr404(req.params.id);
+    const stored = current.cv_stored || '';
+    if (!stored) throw new HttpError(400, 'No original CV is available to scan.');
+    const filePath = path.join(uploadDir, stored);
+    if (!fs.existsSync(filePath)) throw new HttpError(404, 'CV file is missing on the server.');
+    let parsed;
+    try {
+      parsed = await parseCvFile(filePath);
+    } catch (err) {
+      throw new HttpError(400, err.message || 'Could not scan this CV.');
+    }
+    const existing = asJson(current.anonymous_profile);
+    const merged = toAnonymousShareProfile(parsed.profile, {
+      location: existing.location || '',
+      availability: existing.availability || '',
+      expectedSalary: existing.expectedSalary || '',
+      previousIndustries: existing.previousIndustries || '',
+      recruiterSummary: existing.recruiterSummary || parsed.profile.summary || '',
+      // Keep legacy string fields for older forms
+      experience: parsed.profile.experienceText || existing.experience || '',
+      education: parsed.profile.educationText || existing.education || '',
+      skills: parsed.profile.skillsText || (Array.isArray(parsed.profile.skills) ? parsed.profile.skills.join(', ') : existing.skills || ''),
+    });
+    // Prefer structured arrays on the saved profile while retaining string fallbacks.
+    merged.skillsList = parsed.profile.skills;
+    merged.experienceList = parsed.profile.experience;
+    merged.educationList = parsed.profile.education;
+    merged.projects = parsed.profile.projects;
+    merged.languages = parsed.profile.languages;
+    merged.certifications = parsed.profile.certifications;
+    merged.yearsExperience = parsed.profile.yearsExperience;
+    merged.summary = parsed.profile.summary || merged.summary;
+    await query(
+      `UPDATE recruitment_submissions
+       SET anonymous_profile = $2::jsonb, redaction_status = 'not_required', updated_at = now()
+       WHERE id = $1`,
+      [current.id, JSON.stringify(merged)],
+    );
+    await logActivity({
+      actorUserId: req.user.id,
+      clientId: current.client_id,
+      entityType: 'recruitment_submission',
+      entityId: current.id,
+      action: 'cv_parse',
+      newValue: { chars: parsed.meta.chars, warning: parsed.meta.warning || '' },
+    });
+    const full = await getSubmissionOr404(current.id);
+    res.json({
+      submission: mapSubmissionOffice(full),
+      parsed: merged,
+      meta: parsed.meta,
+    });
+  });
+
   app.post('/api/recruitment/submissions/:id/approve', async (req, res) => {
     requireRecruitmentApprove(req.user);
     const current = await getSubmissionOr404(req.params.id);
-    if (!current.redacted_cv_stored && current.redaction_status !== 'not_required') {
-      throw new HttpError(400, 'A redacted CV must be uploaded and reviewed before sharing.');
+    const profile = asJson(current.anonymous_profile);
+    const hasContent = Boolean(
+      profile.summary
+      || profile.recruiterSummary
+      || profile.skills
+      || (Array.isArray(profile.skills) && profile.skills.length)
+      || profile.experience
+      || (Array.isArray(profile.experience) && profile.experience.length)
+      || current.redacted_cv_stored,
+    );
+    if (!hasContent) {
+      throw new HttpError(400, 'Anonymous profile is empty. Scan the CV or fill fields before sharing.');
     }
     const agreement = await loadAgreementForRequest(current.recruitment_request_id, current.client_id);
     if (!agreement) {
@@ -1016,7 +1098,9 @@ export function registerRecruitmentRoutes(app, ctx) {
     );
     await query(
       `UPDATE recruitment_submissions
-       SET approval_status = 'shared', redaction_status = 'approved', approved_by = $2, approved_at = now(),
+       SET approval_status = 'shared',
+           redaction_status = CASE WHEN redacted_cv_stored IS NULL OR redacted_cv_stored = '' THEN 'not_required' ELSE 'approved' END,
+           approved_by = $2, approved_at = now(),
            shared_at = now(), client_status = 'awaiting_review', updated_at = now()
        WHERE id = $1`,
       [current.id, req.user.id],
@@ -1787,6 +1871,28 @@ export function registerRecruitmentRoutes(app, ctx) {
 
   app.post('/api/client/recruitment/requests', async (req, res) => {
     requireClientUser(req.user);
+    const clientRow = await query('SELECT * FROM clients WHERE id = $1', [req.user.clientId]);
+    if (!clientRow.rowCount) throw new HttpError(404, 'Your company profile was not found.');
+    const docs = await query(
+      `SELECT * FROM client_documents WHERE client_id = $1 ORDER BY created_at DESC, id DESC`,
+      [req.user.clientId],
+    );
+    const client = clientRow.rows[0];
+    const verified = (client.compliance_status || '') === 'verified';
+    const fieldsOk = Boolean(
+      String(client.owner_name || '').trim()
+      && String(client.trade_licence || '').trim()
+      && String(client.trn || '').trim()
+      && String(client.registered_address || client.address || '').trim(),
+    );
+    const types = new Set(docs.rows.map((doc) => doc.type));
+    const docsOk = types.has('trade_licence') && types.has('trn_certificate');
+    if (!verified && !(fieldsOk && docsOk)) {
+      throw new HttpError(
+        403,
+        'Complete your company profile and KYC documents (or wait for EGBE verification) before submitting a hiring request.',
+      );
+    }
     const title = String(req.body.title || req.body.jobTitle || '').trim();
     if (!title) throw new HttpError(400, 'Enter a request title.');
     const status = req.body.submit ? 'submitted' : 'draft';
@@ -1864,6 +1970,22 @@ export function registerRecruitmentRoutes(app, ctx) {
       [row.id, req.user.clientId],
     );
     const agreement = await loadAgreementForRequest(row.id, row.client_id);
+    const invoices = await query(
+      `SELECT * FROM recruitment_invoices
+       WHERE client_id = $1 AND (recruitment_request_id = $2 OR recruitment_request_id IS NULL)
+       ORDER BY id DESC LIMIT 50`,
+      [row.client_id, row.id],
+    );
+    const contracts = await query(
+      `SELECT id, type, reference, status, start_date, end_date, headcount
+       FROM contracts WHERE client_id = $1 ORDER BY id DESC LIMIT 20`,
+      [row.client_id],
+    );
+    const jobOrders = await query(
+      `SELECT id, trade, status, headcount, site_id, start_date, request_ref, day_count
+       FROM job_orders WHERE client_id = $1 ORDER BY id DESC LIMIT 20`,
+      [row.client_id],
+    );
     const mapped = mapRequest(row);
     delete mapped.internalNotes;
     res.json({
@@ -1871,6 +1993,26 @@ export function registerRecruitmentRoutes(app, ctx) {
       submissions: submissions.rows.map(mapSubmissionClient),
       interviews: interviews.rows.map((i) => mapInterview(i)),
       agreement: agreement ? mapAgreement(agreement) : null,
+      invoices: invoices.rows.map(mapInvoice),
+      contracts: contracts.rows.map((c) => ({
+        id: c.id,
+        type: c.type || '',
+        reference: c.reference || '',
+        status: c.status || '',
+        startDate: c.start_date || '',
+        endDate: c.end_date || '',
+        headcount: c.headcount,
+      })),
+      jobOrders: jobOrders.rows.map((j) => ({
+        id: j.id,
+        reference: j.request_ref || `JO-${String(j.id).padStart(5, '0')}`,
+        title: j.trade || '',
+        status: j.status || '',
+        headcountNeeded: j.headcount,
+        siteId: j.site_id,
+        startDate: j.start_date || '',
+        endDate: '',
+      })),
     });
   });
 

@@ -38,9 +38,23 @@ export function RecruitmentPlacements() {
       eyebrow={t('Recruitment')}
       title={t('Placements')}
       lede={t('Selection, offer, joining, and fee trigger — separate from ops worker placements.')}
+      stats={[
+        { key: 'all', label: 'Placements', value: rows.length, tone: 'green' },
+        {
+          key: 'open',
+          label: 'In progress',
+          value: rows.filter((r) => !['completed', 'cancelled', 'failed'].includes(String(r.status || ''))).length,
+          tone: 'amber',
+        },
+      ]}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {!rows.length ? <p className="empty-card">{t('No recruitment placements yet.')}</p> : (
+      {!rows.length ? (
+        <div className="empty-card">
+          <p>{t('No recruitment placements yet.')}</p>
+          <p className="hint">{t('Placements appear after a client selects a shared candidate.')}</p>
+        </div>
+      ) : (
         <div className="table-wrap">
           <table>
             <thead>

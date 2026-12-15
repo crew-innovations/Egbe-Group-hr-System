@@ -33,9 +33,23 @@ export function RecruitmentInterviews() {
       eyebrow={t('Recruitment')}
       title={t('Interviews')}
       lede={t('Online and physical interviews — confirmations, attendance, and feedback.')}
+      stats={[
+        { key: 'all', label: 'Interviews', value: rows.length, tone: 'green' },
+        {
+          key: 'open',
+          label: 'Open',
+          value: rows.filter((r) => !['completed', 'cancelled', 'no_show'].includes(String(r.attendanceStatus || ''))).length,
+          tone: 'amber',
+        },
+      ]}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {!rows.length ? <p className="empty-card">{t('No interviews scheduled.')}</p> : (
+      {!rows.length ? (
+        <div className="empty-card">
+          <p>{t('No interviews scheduled.')}</p>
+          <p className="hint">{t('Clients request interviews from shared candidate profiles.')}</p>
+        </div>
+      ) : (
         <div className="table-wrap">
           <table>
             <thead>

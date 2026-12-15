@@ -43,6 +43,13 @@ export function Client() {
   const [tab, setTab] = useState('details');
   const [jobOrders, setJobOrders] = useState([]);
   const canInvoice = user.caps.clientWrite || user.caps.workerEditPay;
+  const canVerify = Boolean(
+    user.caps.clientWrite
+    || user.caps.recruitmentApprove
+    || user.role === 'recruiter'
+    || user.role === 'administrator'
+    || user.role === 'hr',
+  );
 
   function load() {
     api.client(id).then(setClient).catch((err) => setError(err.message));
@@ -157,6 +164,25 @@ export function Client() {
               <option value="expired">{t('Expired')}</option>
             </select>
           </label>
+          {canVerify && !verified ? (
+            <div className="actions" style={{ alignSelf: 'end' }}>
+              <button
+                className="button button-quiet"
+                type="button"
+                onClick={async () => {
+                  try {
+                    const saved = await api.verifyClientCompliance(client.id);
+                    setClient({ ...client, ...saved });
+                    setMessage(t('Client marked verified for hiring.'));
+                  } catch (err) {
+                    setError(err.message);
+                  }
+                }}
+              >
+                {t('Verify for hiring')}
+              </button>
+            </div>
+          ) : null}
           <label>{t('Owner / signatory')}<input disabled={!user.caps.clientWrite} value={client.ownerName || ''} onChange={(e) => setClient({ ...client, ownerName: e.target.value })} /></label>
           <label>{t('Owner ID / passport')}<input disabled={!user.caps.clientWrite} value={client.ownerIdRef || ''} onChange={(e) => setClient({ ...client, ownerIdRef: e.target.value })} /></label>
           <label>{t('Contact person')}<input disabled={!user.caps.clientWrite} value={client.contactPerson || ''} onChange={(e) => setClient({ ...client, contactPerson: e.target.value })} /></label>

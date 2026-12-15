@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, downloadAuthedFile } from '../api';
 import { useT } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
@@ -22,16 +22,25 @@ function complianceLabel(status) {
 
 export function ClientProfile() {
   const { t } = useT();
+  const [searchParams] = useSearchParams();
   const [client, setClient] = useState(null);
+  const [hiringReady, setHiringReady] = useState(null);
   const [docDraft, setDocDraft] = useState(blankDoc);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('details');
+  const hiringIntent = searchParams.get('hiring') === '1';
 
   function load() {
-    return api.clientProfile()
-      .then(setClient)
+    return Promise.all([
+      api.clientProfile(),
+      api.clientHiringReady().catch(() => null),
+    ])
+      .then(([profile, ready]) => {
+        setClient(profile);
+        setHiringReady(ready);
+      })
       .catch((err) => setError(err.message));
   }
 
@@ -41,6 +50,7 @@ export function ClientProfile() {
   if (!client) return <PageSkeleton />;
 
   const verified = client.complianceStatus === 'verified';
+  const canHire = Boolean(hiringReady?.ready);
 
   async function save(event) {
     event.preventDefault();
@@ -117,6 +127,17 @@ export function ClientProfile() {
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner">{message}</p> : null}
+      {hiringIntent || !canHire ? (
+        <p className={`banner ${canHire ? '' : 'banner-bad'}`}>
+          {canHire
+            ? t('Profile ready. You can submit a hiring request.')
+            : t('Complete company details and upload trade licence + TRN certificate before requesting employees. EGBE admin/HR/recruiter can also verify your account.')}
+          {' '}
+          {canHire ? (
+            <Link className="button button-quiet" to="/client/recruitment/requests/new">{t('Request an employee')}</Link>
+          ) : null}
+        </p>
+      ) : null}
 
       {tab === 'details' ? (
         <SectionCard title={t('Company details')} lede={t('Commercial status, credit, and verification stay with EGBE. You can update company and contact information.')}>

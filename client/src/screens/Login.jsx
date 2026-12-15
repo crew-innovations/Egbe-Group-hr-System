@@ -80,6 +80,12 @@ export function Login({ portal }) {
           {office && needsAdmin === false ? <p className="hint">{t('login.staffHint')}</p> : null}
           {!office && !client ? <p className="hint">{t('login.workerHint')}</p> : null}
           {client ? <p className="hint">{t('login.clientHint')}</p> : null}
+          {client ? (
+            <p className="hint">
+              {t('Need a hiring account?')}{' '}
+              <Link to="/client/register">{t('Create client account')}</Link>
+            </p>
+          ) : null}
           <p className="hint">{office ? <Link to="/me/login">{t('login.gotoWorker')}</Link> : <Link to="/hr/login">{t('login.gotoStaff')}</Link>}</p>
         </form>
       </section>
