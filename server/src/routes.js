@@ -363,13 +363,16 @@ async function insertOnboardingSteps(runner, workerId, steps) {
 
 async function openSession(userId, portal) {
   const token = randomBytes(24).toString('hex');
-  // Allow several concurrent tab/device sessions per portal (Bearer + sessionStorage).
+  // Concurrent sessions: same account on multiple devices/tabs (Bearer in sessionStorage).
+  // Cap at 8 per user+portal; oldest sessions are dropped. Different portals (hr/client/me)
+  // and different accounts in other tabs are independent.
+  const maxSessionsPerPortal = 8;
   const existing = await query(
     `SELECT token FROM sessions WHERE user_id = $1 AND portal = $2 ORDER BY created_at ASC, token ASC`,
     [userId, portal],
   );
-  if (existing.rowCount >= 8) {
-    const dropTokens = existing.rows.slice(0, existing.rowCount - 7).map((row) => row.token);
+  if (existing.rowCount >= maxSessionsPerPortal) {
+    const dropTokens = existing.rows.slice(0, existing.rowCount - (maxSessionsPerPortal - 1)).map((row) => row.token);
     await query(`DELETE FROM sessions WHERE token IN (${inPlaceholders(dropTokens.length)})`, [...dropTokens]);
   }
   await query('INSERT INTO sessions (token, user_id, portal) VALUES ($1, $2, $3)', [token, userId, portal]);
@@ -1490,7 +1493,8 @@ export function registerRoutes(app) {
 
   app.use('/api', async (req, res, next) => {
     const session = await sessionFromRequest(req);
-    req.user = session?.user || null;
+    // Attach portal onto user so client/me/hr route guards (req.user.portal) work.
+    req.user = session ? { ...session.user, portal: session.portal } : null;
     req.portal = session?.portal || '';
     next();
   });

@@ -142,7 +142,7 @@ export function SystemGuide() {
               </div>
             </div>
             <p className="hint" style={{ marginTop: '0.75rem' }}>
-              You can stay signed in on <strong>two devices/browsers</strong> for the same account.
+              The same account can stay signed in on <strong>multiple devices/browsers</strong> at once (up to eight sessions per portal). On one computer you can also keep <strong>Office, Client, and Worker</strong> portals signed in together, and use different accounts in different browser tabs.
               Office, worker, and client sessions are separate — open them in different tabs without kicking each other out.
             </p>
           </article>
