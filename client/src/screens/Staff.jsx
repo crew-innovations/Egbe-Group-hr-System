@@ -76,7 +76,8 @@ export function Staff() {
       </form>
       <form className="panel form-card" onSubmit={async (event) => {
         event.preventDefault();
-        const form = new FormData(event.currentTarget);
+        const formEl = event.currentTarget;
+        const form = new FormData(formEl);
         setError('');
         try {
           await api.createClientLogin({
@@ -86,7 +87,7 @@ export function Staff() {
             password: String(form.get('clientPassword') || ''),
           });
           setMessage('Client login created. They sign in at /client/login.');
-          event.currentTarget.reset();
+          formEl.reset();
         } catch (err) {
           setError(err.message);
         }
