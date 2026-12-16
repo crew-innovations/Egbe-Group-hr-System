@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { LangToggle, useT } from '../i18n';
+import { ThemeToggle } from '../theme';
 import { BootSkeleton } from './Skeleton';
 
 export function ClientRegister() {
@@ -50,7 +51,10 @@ export function ClientRegister() {
         <form className="auth-card" onSubmit={onSubmit}>
           <div className="auth-card-top">
             <p className="eyebrow">{t('Hiring request')}</p>
-            <LangToggle />
+            <div className="auth-prefs">
+              <LangToggle />
+              <ThemeToggle />
+            </div>
           </div>
           <h2>{t('Create client account')}</h2>
           {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}

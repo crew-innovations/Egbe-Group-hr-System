@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { DetailShell, SectionCard } from '../components/DetailShell';
+import { PremiumDrawer } from '../components/PremiumDrawer';
 import { PageSkeleton } from './Skeleton';
 import { PdfPreviewModal } from './PdfPreviewModal';
 
@@ -182,10 +183,11 @@ export function ClientRecruitmentRequestNew() {
         secondary={<Link className="button button-quiet" to="/client/recruitment/requests">{t('Back to requests')}</Link>}
       >
         <p className="banner banner-bad">
-          {t('Your profile or KYC documents are incomplete. Finish them (or wait for EGBE verification) before submitting a hiring request.')}
+          {t('Your company must be verified by EGBE before you can submit a hiring request.')}
         </p>
         <div className="form-actions">
-          <Link className="button" to="/client/profile?hiring=1">{t('Complete company profile')}</Link>
+          <Link className="button" to="/client/kyc">{t('Company documents')}</Link>
+          <Link className="button button-quiet" to="/client/profile?hiring=1">{t('Company profile')}</Link>
         </div>
       </ListShell>
     );
@@ -517,11 +519,6 @@ export function ClientRecruitmentRequestDetail() {
             <div className="dossier-list">
               {data.submissions.map((s, index) => {
                 const p = profile(s);
-                const open = openCandidateId === s.id;
-                const skills = profileSkills(p.skills || p.skillsList);
-                const experience = profileBlocks(p.experienceList || p.experience);
-                const education = profileBlocks(p.educationList || p.education);
-                const summary = shortText(p.summary || p.recruiterSummary, 420);
                 const salary = formatProfileField(p.expectedSalary);
                 const years = formatProfileField(p.yearsExperience);
                 const location = formatProfileField(p.location);
@@ -531,7 +528,7 @@ export function ClientRecruitmentRequestDetail() {
                   salary && salary !== '—' ? salary : null,
                 ].filter(Boolean);
                 return (
-                  <article key={s.id} className={`dossier-row ${open ? 'dossier-row-open' : ''}`}>
+                  <article key={s.id} className={`dossier-row${openCandidateId === s.id ? ' is-selected' : ''}`}>
                     <header className="dossier-row-head">
                       <div className="dossier-identity">
                         <span className="dossier-index">{t('Profile')} {index + 1}</span>
@@ -545,146 +542,93 @@ export function ClientRecruitmentRequestDetail() {
                           {String(s.clientStatus || '').replace(/_/g, ' ')}
                         </span>
                         <button
-                          className="button button-quiet"
+                          className="button"
                           type="button"
-                          onClick={() => setOpenCandidateId(open ? null : s.id)}
+                          onClick={() => setOpenCandidateId(s.id)}
                         >
-                          {open ? t('Close') : t('Open')}
+                          {t('Review')}
                         </button>
                       </div>
                     </header>
-
-                    {open ? (
-                      <>
-                        <div className="dossier-body">
-                          <section className="dossier-section">
-                            <h4>{t('About')}</h4>
-                            <p>{summary || t('No summary shared yet.')}</p>
-                          </section>
-                          <section className="dossier-section">
-                            <h4>{t('Experience')}</h4>
-                            {!experience.length ? (
-                              <p className="hint">{t('No experience listed.')}</p>
-                            ) : (
-                              <ul className="dossier-entries">
-                                {experience.map((row, i) => (
-                                  <li key={`${s.id}-exp-${i}`}>
-                                    <strong>{row.title}</strong>
-                                    {row.meta ? <span className="dossier-entry-meta">{row.meta}</span> : null}
-                                    {row.bullets?.length ? (
-                                      <ul className="dossier-bullets">
-                                        {row.bullets.map((bullet, bi) => (
-                                          <li key={`${s.id}-exp-${i}-b-${bi}`}>{bullet}</li>
-                                        ))}
-                                      </ul>
-                                    ) : null}
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </section>
-                          <section className="dossier-section">
-                            <h4>{t('Education')}</h4>
-                            {!education.length ? (
-                              <p className="hint">{t('No education listed.')}</p>
-                            ) : (
-                              <ul className="dossier-entries">
-                                {education.map((row, i) => (
-                                  <li key={`${s.id}-edu-${i}`}>
-                                    <strong>{row.title}</strong>
-                                    {row.meta ? <span className="dossier-entry-meta">{row.meta}</span> : null}
-                                    {row.bullets?.length ? (
-                                      <ul className="dossier-bullets">
-                                        {row.bullets.map((bullet, bi) => (
-                                          <li key={`${s.id}-edu-${i}-b-${bi}`}>{bullet}</li>
-                                        ))}
-                                      </ul>
-                                    ) : null}
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </section>
-                          <section className="dossier-section">
-                            <h4>{t('Skills')}</h4>
-                            {!skills.length ? (
-                              <p className="hint">{t('No skills listed.')}</p>
-                            ) : (
-                              <div className="dossier-skills">
-                                {skills.map((skill) => (
-                                  <span key={`${s.id}-${skill}`}>{skill}</span>
-                                ))}
-                              </div>
-                            )}
-                          </section>
-                        </div>
-                        {clientDecisionLocked(s.clientStatus) ? (
-                          <footer className="dossier-actions dossier-actions-locked">
-                            <p className="hint" style={{ margin: 0 }}>
-                              {String(s.clientStatus) === 'selected'
-                                ? t('This candidate is selected. No further review actions are available.')
-                                : t('This candidate decision is final. No further review actions are available.')}
-                            </p>
-                          </footer>
-                        ) : (
-                          <footer className="dossier-actions">
-                            <button
-                              className="button button-quiet"
-                              type="button"
-                              onClick={async () => {
-                                await api.clientRecruitmentAction(s.id, { action: 'shortlist' });
-                                setMessage(t('Candidate shortlisted.'));
-                                load();
-                              }}
-                            >
-                              {t('Shortlist')}
-                            </button>
-                            <button
-                              className="button button-quiet"
-                              type="button"
-                              onClick={async () => {
-                                await api.clientRecruitmentAction(s.id, { action: 'reject', reason: 'Not a fit' });
-                                setMessage(t('Candidate rejected.'));
-                                load();
-                              }}
-                            >
-                              {t('Reject')}
-                            </button>
-                            <button
-                              className="button button-quiet"
-                              type="button"
-                              onClick={() => {
-                                setInterviewForm({ ...EMPTY_INTERVIEW, submissionId: String(s.id) });
-                                setOpenCandidateId(null);
-                                setTab('interviews');
-                              }}
-                            >
-                              {t('Interview')}
-                            </button>
-                            <button
-                              className="button"
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await api.clientRecruitmentAction(s.id, { action: 'select' });
-                                  setMessage(t('Candidate selected.'));
-                                  load();
-                                } catch (err) {
-                                  setError(err.message);
-                                }
-                              }}
-                            >
-                              {t('Select')}
-                            </button>
-                          </footer>
-                        )}
-                      </>
-                    ) : null}
                   </article>
                 );
               })}
             </div>
           )}
+
+          {(() => {
+            const s = (data.submissions || []).find((row) => row.id === openCandidateId);
+            if (!s) return null;
+            const p = profile(s);
+            const skills = profileSkills(p.skills || p.skillsList);
+            const experience = profileBlocks(p.experienceList || p.experience);
+            const education = profileBlocks(p.educationList || p.education);
+            const summary = shortText(p.summary || p.recruiterSummary, 420);
+            const locked = clientDecisionLocked(s.clientStatus);
+            return (
+              <PremiumDrawer
+                open
+                wide
+                title={s.anonymousCode}
+                subtitle={t('Candidate profile')}
+                onClose={() => setOpenCandidateId(null)}
+                footer={locked ? (
+                  <p className="hint" style={{ margin: 0 }}>
+                    {String(s.clientStatus) === 'selected'
+                      ? t('This candidate is selected. No further review actions are available.')
+                      : t('This candidate decision is final. No further review actions are available.')}
+                  </p>
+                ) : (
+                  <div className="dossier-actions">
+                    <button className="button button-quiet" type="button" onClick={async () => { await api.clientRecruitmentAction(s.id, { action: 'shortlist' }); setMessage(t('Candidate shortlisted.')); load(); }}>{t('Shortlist')}</button>
+                    <button className="button button-quiet" type="button" onClick={async () => { await api.clientRecruitmentAction(s.id, { action: 'reject', reason: 'Not a fit' }); setMessage(t('Candidate rejected.')); setOpenCandidateId(null); load(); }}>{t('Reject')}</button>
+                    <button className="button button-quiet" type="button" onClick={() => { setInterviewForm({ ...EMPTY_INTERVIEW, submissionId: String(s.id) }); setOpenCandidateId(null); setTab('interviews'); }}>{t('Interview')}</button>
+                    <button className="button" type="button" onClick={async () => { try { await api.clientRecruitmentAction(s.id, { action: 'select' }); setMessage(t('Candidate selected.')); setOpenCandidateId(null); load(); } catch (err) { setError(err.message); } }}>{t('Select')}</button>
+                  </div>
+                )}
+              >
+                <div className="dossier-body">
+                  <section className="dossier-section">
+                    <h4>{t('About')}</h4>
+                    <p>{summary || t('No summary shared yet.')}</p>
+                  </section>
+                  <section className="dossier-section">
+                    <h4>{t('Experience')}</h4>
+                    {!experience.length ? <p className="hint">{t('No experience listed.')}</p> : (
+                      <ul className="dossier-entries">
+                        {experience.map((row, i) => (
+                          <li key={`${s.id}-exp-${i}`}>
+                            <strong>{row.title}</strong>
+                            {row.meta ? <span className="dossier-entry-meta">{row.meta}</span> : null}
+                            {row.bullets?.length ? <ul className="dossier-bullets">{row.bullets.map((b, bi) => <li key={bi}>{b}</li>)}</ul> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                  <section className="dossier-section">
+                    <h4>{t('Education')}</h4>
+                    {!education.length ? <p className="hint">{t('No education listed.')}</p> : (
+                      <ul className="dossier-entries">
+                        {education.map((row, i) => (
+                          <li key={`${s.id}-edu-${i}`}>
+                            <strong>{row.title}</strong>
+                            {row.meta ? <span className="dossier-entry-meta">{row.meta}</span> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                  <section className="dossier-section">
+                    <h4>{t('Skills')}</h4>
+                    {!skills.length ? <p className="hint">{t('No skills listed.')}</p> : (
+                      <div className="dossier-skills">{skills.map((skill) => <span key={skill}>{skill}</span>)}</div>
+                    )}
+                  </section>
+                </div>
+              </PremiumDrawer>
+            );
+          })()}
         </div>
       ) : null}
 
@@ -762,13 +706,12 @@ export function ClientRecruitmentRequestDetail() {
           ) : (
             <div className="schedule-list">
               {data.interviews.map((i) => {
-                const open = openInterviewId === i.id;
                 const status = String(i.attendanceStatus || i.interviewType || '').replace(/_/g, ' ');
                 const linked = (data.submissions || []).find((s) => s.id === i.submissionId);
                 const decisionDone = clientDecisionLocked(linked?.clientStatus)
                   || ['selected', 'rejected'].includes(String(i.result || ''));
                 return (
-                  <article key={i.id} className={`schedule-row ${open ? 'schedule-row-open' : ''}`}>
+                  <article key={i.id} className={`schedule-row${openInterviewId === i.id ? ' is-selected' : ''}`}>
                     <div className="schedule-rail" aria-hidden="true" />
                     <div className="schedule-body">
                       <header className="schedule-row-head">
@@ -782,94 +725,91 @@ export function ClientRecruitmentRequestDetail() {
                         </div>
                         <div className="dossier-row-tools">
                           <span className="pill">{status}</span>
-                          {!decisionDone ? (
+                          {decisionDone ? (
+                            <span className="hint">{t('Closed')}</span>
+                          ) : (
                             <button
-                              className="button button-quiet"
+                              className="button"
                               type="button"
                               onClick={() => {
-                                setOpenInterviewId(open ? null : i.id);
-                                if (!open) setFeedbackForm(EMPTY_FEEDBACK);
+                                setOpenInterviewId(i.id);
+                                setFeedbackForm(EMPTY_FEEDBACK);
                               }}
                             >
-                              {open ? t('Close') : t('Feedback')}
+                              {t('Manage')}
                             </button>
-                          ) : null}
+                          )}
                         </div>
                       </header>
-                      {decisionDone ? (
-                        <p className="hint">
-                          {String(linked?.clientStatus || i.result) === 'selected'
-                            ? t('Candidate selected — interview actions are closed.')
-                            : t('Decision recorded — interview actions are closed.')}
-                        </p>
-                      ) : (
-                        <>
-                          <div className="schedule-compact-actions">
-                            <button
-                              className="button button-quiet"
-                              type="button"
-                              onClick={async () => {
-                                await api.updateRecruitmentInterview(i.id, { clientConfirmation: 'confirmed' });
-                                setMessage(t('Slot confirmed.'));
-                                load();
-                              }}
-                            >
-                              {t('Confirm slot')}
-                            </button>
-                            <button
-                              className="button button-quiet"
-                              type="button"
-                              onClick={async () => {
-                                await api.updateRecruitmentInterview(i.id, { attendanceStatus: 'candidate_attended' });
-                                setMessage(t('Attendance marked.'));
-                                load();
-                              }}
-                            >
-                              {t('Mark attended')}
-                            </button>
-                          </div>
-                          {open ? (
-                            <form
-                              className="form-grid schedule-feedback"
-                              onSubmit={async (event) => {
-                                event.preventDefault();
-                                try {
-                                  await api.updateRecruitmentInterview(i.id, {
-                                    attendanceStatus: 'completed',
-                                    feedback: feedbackForm,
-                                    result: feedbackForm.decision === 'selected' ? 'selected' : feedbackForm.decision === 'rejected' ? 'rejected' : 'further_interview',
-                                  });
-                                  setFeedbackForm(EMPTY_FEEDBACK);
-                                  setOpenInterviewId(null);
-                                  setMessage(t('Feedback saved. Form cleared.'));
-                                  load();
-                                } catch (err) {
-                                  setError(err.message);
-                                }
-                              }}
-                            >
-                              <label>{t('Strengths')}<input value={feedbackForm.strengths} onChange={(e) => setFeedbackForm({ ...feedbackForm, strengths: e.target.value })} /></label>
-                              <label>{t('Concerns')}<input value={feedbackForm.concerns} onChange={(e) => setFeedbackForm({ ...feedbackForm, concerns: e.target.value })} /></label>
-                              <label>{t('Decision')}
-                                <select value={feedbackForm.decision} onChange={(e) => setFeedbackForm({ ...feedbackForm, decision: e.target.value })}>
-                                  <option value="selected">Selected</option>
-                                  <option value="rejected">Rejected</option>
-                                  <option value="further_interview">Further interview</option>
-                                </select>
-                              </label>
-                              <div className="form-actions recruit-form-span">
-                                <button className="button" type="submit">{t('Save feedback')}</button>
-                              </div>
-                            </form>
-                          ) : null}
-                        </>
-                      )}
                     </div>
                   </article>
                 );
               })}
             </div>
           )}
+
+          {(() => {
+            const i = (data.interviews || []).find((row) => row.id === openInterviewId);
+            if (!i) return null;
+            const linked = (data.submissions || []).find((s) => s.id === i.submissionId);
+            const decisionDone = clientDecisionLocked(linked?.clientStatus)
+              || ['selected', 'rejected'].includes(String(i.result || ''));
+            return (
+              <PremiumDrawer
+                open
+                title={i.interviewReference}
+                subtitle={t('Interview')}
+                onClose={() => setOpenInterviewId(null)}
+              >
+                {decisionDone ? (
+                  <p className="hint">
+                    {String(linked?.clientStatus || i.result) === 'selected'
+                      ? t('Candidate selected — interview actions are closed.')
+                      : t('Decision recorded — interview actions are closed.')}
+                  </p>
+                ) : (
+                  <>
+                    <div className="schedule-compact-actions" style={{ marginBottom: '1rem' }}>
+                      <button className="button button-quiet" type="button" onClick={async () => { await api.updateRecruitmentInterview(i.id, { clientConfirmation: 'confirmed' }); setMessage(t('Slot confirmed.')); load(); }}>{t('Confirm slot')}</button>
+                      <button className="button button-quiet" type="button" onClick={async () => { await api.updateRecruitmentInterview(i.id, { attendanceStatus: 'candidate_attended' }); setMessage(t('Attendance marked.')); load(); }}>{t('Mark attended')}</button>
+                    </div>
+                    <form
+                      className="form-grid schedule-feedback"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        try {
+                          await api.updateRecruitmentInterview(i.id, {
+                            attendanceStatus: 'completed',
+                            feedback: feedbackForm,
+                            result: feedbackForm.decision === 'selected' ? 'selected' : feedbackForm.decision === 'rejected' ? 'rejected' : 'further_interview',
+                          });
+                          setFeedbackForm(EMPTY_FEEDBACK);
+                          setOpenInterviewId(null);
+                          setMessage(t('Feedback saved.'));
+                          load();
+                        } catch (err) {
+                          setError(err.message);
+                        }
+                      }}
+                    >
+                      <label>{t('Strengths')}<input value={feedbackForm.strengths} onChange={(e) => setFeedbackForm({ ...feedbackForm, strengths: e.target.value })} /></label>
+                      <label>{t('Concerns')}<input value={feedbackForm.concerns} onChange={(e) => setFeedbackForm({ ...feedbackForm, concerns: e.target.value })} /></label>
+                      <label>{t('Decision')}
+                        <select value={feedbackForm.decision} onChange={(e) => setFeedbackForm({ ...feedbackForm, decision: e.target.value })}>
+                          <option value="selected">Selected</option>
+                          <option value="rejected">Rejected</option>
+                          <option value="further_interview">Further interview</option>
+                        </select>
+                      </label>
+                      <div className="form-actions recruit-form-span">
+                        <button className="button" type="submit">{t('Save feedback')}</button>
+                      </div>
+                    </form>
+                  </>
+                )}
+              </PremiumDrawer>
+            );
+          })()}
         </div>
       ) : null}
 

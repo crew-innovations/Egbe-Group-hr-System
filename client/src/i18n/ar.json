@@ -49,6 +49,8 @@
   "nav.guide": "دليل النظام",
   "nav.signOut": "تسجيل الخروج",
   "nav.language": "اللغة",
+  "theme.useDark": "التبديل إلى الوضع الداكن",
+  "theme.useLight": "التبديل إلى الوضع الفاتح",
   "nav.expand": "توسيع",
   "nav.collapse": "طي",
   "nav.openMenu": "فتح القائمة",

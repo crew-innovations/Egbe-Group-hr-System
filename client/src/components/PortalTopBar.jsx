@@ -1,5 +1,6 @@
 import { useAuth } from '../auth';
 import { LangToggle, useT } from '../i18n';
+import { ThemeToggle } from '../theme';
 import { Icon } from '../icons';
 import { NotificationsBell } from '../screens/NotificationsBell';
 
@@ -37,6 +38,7 @@ export function PortalTopBar({
       </div>
       <div className="top-actions portal-top-actions">
         <LangToggle />
+        <ThemeToggle />
         <NotificationsBell />
         <button
           className="button button-quiet portal-top-signout"

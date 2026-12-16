@@ -27,7 +27,8 @@ export function RecruitmentOverview() {
   if (error) return <p className="page banner banner-bad">{error}</p>;
   if (!data) return <PageSkeleton cards={6} />;
 
-  const awaitingApproval = Number(data.submissionsByApproval?.pending_approval || 0);
+  const awaitingShare = Number(data.submissionsByApproval?.draft || 0)
+    + Number(data.submissionsByApproval?.pending_approval || 0);
   const shared = Number(data.submissionsByApproval?.shared || 0);
   const interviews = sum(data.interviews);
   const refunds = Number(data.refunds?.requested || 0) + Number(data.refunds?.under_review || 0);
@@ -37,13 +38,13 @@ export function RecruitmentOverview() {
   }).format(new Date());
 
   const attention = [
-    { count: awaitingApproval, label: t('profiles to approve'), to: '/hr/recruitment/submissions?approvalStatus=pending_approval' },
+    { count: awaitingShare, label: t('profiles to share'), to: '/hr/recruitment/submissions?approvalStatus=draft' },
     { count: refunds, label: t('refunds waiting'), to: '/hr/recruitment/finance' },
   ].filter((row) => row.count > 0);
 
   const todayCards = [
     { key: 'req', label: t('Active requests'), value: activeRequests, to: '/hr/recruitment/requests', tone: 'green' },
-    { key: 'appr', label: t('Profiles to approve'), value: awaitingApproval, to: '/hr/recruitment/submissions?approvalStatus=pending_approval', tone: awaitingApproval ? 'amber' : 'green' },
+    { key: 'appr', label: t('Ready to share'), value: awaitingShare, to: '/hr/recruitment/submissions?approvalStatus=draft', tone: awaitingShare ? 'amber' : 'green' },
     { key: 'shared', label: t('Shared with clients'), value: shared, to: '/hr/recruitment/submissions?approvalStatus=shared', tone: 'green' },
     { key: 'int', label: t('Interviews'), value: interviews, to: '/hr/recruitment/interviews', tone: 'blue' },
   ];
@@ -86,8 +87,8 @@ export function RecruitmentOverview() {
             </li>
             <li>
               <Link to="/hr/recruitment/submissions">
-                <span className={awaitingApproval ? 'needs-action' : undefined}>{t('Scan & share')}</span>
-                <strong className={awaitingApproval ? 'needs-action' : undefined}>{awaitingApproval}</strong>
+                <span className={awaitingShare ? 'needs-action' : undefined}>{t('Scan & share')}</span>
+                <strong className={awaitingShare ? 'needs-action' : undefined}>{awaitingShare}</strong>
               </Link>
             </li>
             <li>

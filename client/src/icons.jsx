@@ -22,6 +22,8 @@ function Paths({ name }) {
   if (name === 'reopen') return <><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /></>;
   if (name === 'menu') return <><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h10" /></>;
   if (name === 'signout') return <><path d="M9 6H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h4" /><path d="M14 16l4-4-4-4" /><path d="M8 12h10" /></>;
+  if (name === 'sun') return <><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></>;
+  if (name === 'moon') return <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z" />;
   if (name === 'bell') return <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>;
   return null;
 }

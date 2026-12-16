@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { LangToggle, useT } from '../i18n';
+import { ThemeToggle } from '../theme';
 
 export function ForgotPassword({ portal }) {
   const { t } = useT();
@@ -73,7 +74,10 @@ export function ForgotPassword({ portal }) {
             <p className="eyebrow">
               {office ? t('login.officeEyebrow') : client ? t('login.clientEyebrow') : t('login.workerEyebrow')}
             </p>
-            <LangToggle />
+            <div className="auth-prefs">
+              <LangToggle />
+              <ThemeToggle />
+            </div>
           </div>
           <h2>{t('forgot.title')}</h2>
           {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}

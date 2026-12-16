@@ -129,17 +129,17 @@ export function RecruitmentSubmissions() {
     return <p className="page">{t('You do not have access to this screen.')}</p>;
   }
 
-  const pending = rows.filter((r) => r.approvalStatus === 'pending_approval').length;
+  const draft = rows.filter((r) => r.approvalStatus === 'draft' || r.approvalStatus === 'pending_approval').length;
   const shared = rows.filter((r) => r.approvalStatus === 'shared').length;
 
   return (
     <ListShell
       eyebrow={t('Recruitment')}
       title={t('Candidate submissions')}
-      lede={t('Scan CVs into anonymous profiles, review, and share with clients — no redacted PDF step.')}
+      lede={t('Scan CVs into anonymous profiles and share with clients in one step.')}
       stats={[
         { key: 'all', label: 'Submissions', value: rows.length, tone: 'green' },
-        { key: 'pending', label: 'Awaiting approval', value: pending, tone: 'amber' },
+        { key: 'draft', label: 'Not shared yet', value: draft, tone: 'amber' },
         { key: 'shared', label: 'Shared', value: shared, tone: 'blue' },
       ]}
     >
@@ -194,7 +194,7 @@ export function RecruitmentSubmissionDetail() {
   const [message, setMessage] = useState('');
   const [profile, setProfile] = useState({});
   const [scanning, setScanning] = useState(false);
-  const [editingDecision, setEditingDecision] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   function load() {
     return api.recruitmentSubmission(id)
@@ -309,7 +309,7 @@ export function RecruitmentSubmissionDetail() {
                     expectedSalary: asText(parsed.expectedSalary),
                     recruiterSummary: asText(parsed.recruiterSummary || parsed.summary),
                   });
-                  setMessage(result.meta?.warning || t('CV scanned. Review fields, then submit for approval.'));
+                  setMessage(result.meta?.warning || t('CV scanned. Review fields, then share with the client.'));
                   await load();
                 } catch (err) {
                   setError(err.message);
@@ -339,8 +339,18 @@ export function RecruitmentSubmissionDetail() {
               </label>
             ))}
           </div>
+          <div className="recruit-status-panel">
+            <div>
+              <span className="hint">{t('Share status')}</span>
+              <strong className="recruit-status-value">{String(s.approvalStatus || '—').replace(/_/g, ' ')}</strong>
+            </div>
+            <div>
+              <span className="hint">{t('Client')}</span>
+              <strong>{String(s.clientStatus || '—').replace(/_/g, ' ')}</strong>
+            </div>
+          </div>
           {user.caps.recruitmentWrite ? (
-            <div className="form-actions">
+            <div className="form-actions recruit-action-bar">
               <button
                 className="button button-quiet"
                 type="button"
@@ -356,84 +366,48 @@ export function RecruitmentSubmissionDetail() {
               >
                 {t('Save profile')}
               </button>
-              <button
-                className="button"
-                type="button"
-                onClick={async () => {
-                  try {
-                    await saveProfile();
-                    await api.updateRecruitmentSubmission(id, {
-                      approvalStatus: 'pending_approval',
-                      redactionStatus: 'not_required',
-                    });
-                    setMessage(t('Submitted for admin approval.'));
-                    load();
-                  } catch (err) {
-                    setError(err.message);
-                  }
-                }}
-              >
-                {t('Submit for approval')}
-              </button>
-            </div>
-          ) : null}
-          {user.caps.recruitmentApprove ? (
-            <div className="recruit-decision-block">
-              <div className="recruit-status-panel">
-                <div>
-                  <span className="hint">{t('Approval')}</span>
-                  <strong className="recruit-status-value">{String(s.approvalStatus || '—').replace(/_/g, ' ')}</strong>
-                </div>
-                <div>
-                  <span className="hint">{t('Client')}</span>
-                  <strong>{String(s.clientStatus || '—').replace(/_/g, ' ')}</strong>
-                </div>
+              {s.approvalStatus !== 'shared' ? (
+                <button
+                  className="button"
+                  type="button"
+                  disabled={sharing}
+                  onClick={async () => {
+                    setSharing(true);
+                    setError('');
+                    try {
+                      await saveProfile();
+                      await api.approveRecruitmentSubmission(id);
+                      setMessage(t('Shared with client.'));
+                      load();
+                    } catch (err) {
+                      setError(err.message);
+                    } finally {
+                      setSharing(false);
+                    }
+                  }}
+                >
+                  {t('Share with client')}
+                </button>
+              ) : (
+                <span className="hint">{t('Already shared with the client.')}</span>
+              )}
+              {user.caps.recruitmentApprove && s.approvalStatus !== 'rejected' ? (
                 <button
                   className="button button-quiet"
                   type="button"
-                  onClick={() => setEditingDecision((v) => !v)}
+                  onClick={async () => {
+                    try {
+                      await api.rejectRecruitmentSubmission(id, { reason: 'Needs profile updates' });
+                      setMessage(t('Profile rejected.'));
+                      load();
+                    } catch (err) {
+                      setError(err.message);
+                    }
+                  }}
                 >
-                  {editingDecision ? t('Done') : t('Edit')}
+                  {t('Reject profile')}
                 </button>
-              </div>
-              {editingDecision ? (
-                <div className="recruit-action-bar">
-                  <button
-                    className="button"
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await api.approveRecruitmentSubmission(id);
-                        setEditingDecision(false);
-                        setMessage(t('Shared with client.'));
-                        load();
-                      } catch (err) {
-                        setError(err.message);
-                      }
-                    }}
-                  >
-                    {t('Approve & share')}
-                  </button>
-                  <button
-                    className="button button-quiet"
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await api.rejectRecruitmentSubmission(id, { reason: 'Needs profile updates' });
-                        setEditingDecision(false);
-                        setMessage(t('Profile rejected.'));
-                        load();
-                      } catch (err) {
-                        setError(err.message);
-                      }
-                    }}
-                  >
-                    {t('Reject profile')}
-                  </button>
-                </div>
-              ) : (
-                <p className="hint recruit-edit-hint">{t('Click Edit to approve & share or reject this profile.')}</p>
-              )}
+              ) : null}
             </div>
           ) : null}
         </SectionCard>

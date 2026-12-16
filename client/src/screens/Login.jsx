@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { LangToggle, useT } from '../i18n';
+import { ThemeToggle } from '../theme';
 import { BootSkeleton } from './Skeleton';
 
 export function Login({ portal }) {
@@ -66,7 +67,10 @@ export function Login({ portal }) {
             <p className="eyebrow">
               {office ? t('login.officeEyebrow') : client ? t('login.clientEyebrow') : t('login.workerEyebrow')}
             </p>
-            <LangToggle />
+            <div className="auth-prefs">
+              <LangToggle />
+              <ThemeToggle />
+            </div>
           </div>
           <h2>{office ? t('login.staff') : client ? t('login.client') : t('login.worker')}</h2>
           {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}

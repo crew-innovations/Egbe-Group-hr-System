@@ -507,7 +507,13 @@ function clientHiringReady(row, docs) {
   if (missing.length) {
     return { ready: false, reason: 'profile_incomplete', missing };
   }
-  return { ready: true, reason: 'profile_complete', missing: [] };
+  // Profile + docs complete, but portal/hiring stay blocked until EGBE verifies.
+  const status = row.compliance_status || 'docs_pending';
+  return {
+    ready: false,
+    reason: status === 'under_review' ? 'under_review' : 'awaiting_verification',
+    missing: [],
+  };
 }
 
 function computeComplianceStatus(row, docs, preferred, { forcePreferred = false } = {}) {
@@ -6757,10 +6763,53 @@ export function registerRoutes(app) {
     if (!found.rowCount) throw new HttpError(404, 'Your company profile was not found.');
     const docs = await loadClientDocuments(clientId);
     const readiness = clientHiringReady(found.rows[0], docs);
+    const types = new Set(docs.map((d) => d.type));
+    const hasRequiredDocs = types.has('trade_licence') && types.has('trn_certificate');
+    const complianceStatus = found.rows[0].compliance_status || 'docs_pending';
     res.json({
       ...readiness,
-      complianceStatus: found.rows[0].compliance_status || 'docs_pending',
+      complianceStatus,
       profileComplete: clientProfileComplete(found.rows[0], docs),
+      hasRequiredDocs,
+      // Portal unlock only after EGBE verifies.
+      portalUnlocked: complianceStatus === 'verified',
+      needsKyc: complianceStatus !== 'verified',
+    });
+  });
+
+  app.post('/api/client/profile/submit-kyc', async (req, res) => {
+    const clientId = requireClientUser(req.user);
+    const found = await query('SELECT * FROM clients WHERE id = $1', [clientId]);
+    if (!found.rowCount) throw new HttpError(404, 'Your company profile was not found.');
+    if (found.rows[0].compliance_status === 'verified') {
+      return res.json({
+        ok: true,
+        complianceStatus: 'verified',
+        portalUnlocked: true,
+        needsKyc: false,
+      });
+    }
+    const docs = await loadClientDocuments(clientId);
+    const types = new Set(docs.map((d) => d.type));
+    if (!types.has('trade_licence') || !types.has('trn_certificate')) {
+      throw new HttpError(400, 'Upload trade licence and TRN certificate (2 documents) before submitting.');
+    }
+    await query(
+      `UPDATE clients SET compliance_status = 'under_review' WHERE id = $1`,
+      [clientId],
+    );
+    await notifyOfficeCap('clientWrite', {
+      title: 'Client KYC submitted',
+      body: found.rows[0].legal_name || `Client #${clientId}`,
+      link: `/hr/clients/${clientId}`,
+      kind: 'request',
+    }).catch(() => {});
+    res.json({
+      ok: true,
+      complianceStatus: 'under_review',
+      portalUnlocked: false,
+      needsKyc: true,
+      hasRequiredDocs: true,
     });
   });
 
@@ -6864,7 +6913,13 @@ export function registerRoutes(app) {
     const clientId = requireClientUser(req.user);
     const found = await query('SELECT * FROM clients WHERE id = $1', [clientId]);
     if (!found.rowCount) throw new HttpError(404, 'Your company profile was not found.');
-    const type = CLIENT_DOC_TYPES.has(req.body.type) ? req.body.type : 'other';
+    const allowedKyc = new Set(['trade_licence', 'trn_certificate']);
+    const type = allowedKyc.has(req.body.type) ? req.body.type : '';
+    if (!type) throw new HttpError(400, 'Only trade licence and TRN certificate are accepted (max 2 documents).');
+    const existing = await loadClientDocuments(clientId);
+    if (existing.some((d) => d.type === type)) {
+      throw new HttpError(400, 'That document type is already uploaded. Remove it first to replace.');
+    }
     const storedName = storeDocFile(req.body.fileName, req.body.fileData);
     if (!storedName && !req.body.fileName) throw new HttpError(400, 'Attach a document file.');
     const created = await query(
@@ -6880,9 +6935,13 @@ export function registerRoutes(app) {
       ],
     );
     const docs = await loadClientDocuments(clientId);
-    const preferred = found.rows[0].compliance_status === 'verified' ? 'verified' : 'under_review';
-    const compliance = computeComplianceStatus(found.rows[0], docs, preferred);
-    await query('UPDATE clients SET compliance_status = $2 WHERE id = $1', [clientId, compliance]);
+    // Keep docs_pending until the client explicitly submits KYC for review.
+    const compliance = found.rows[0].compliance_status === 'verified'
+      ? 'verified'
+      : (found.rows[0].compliance_status === 'under_review' ? 'under_review' : 'docs_pending');
+    if (compliance !== found.rows[0].compliance_status) {
+      await query('UPDATE clients SET compliance_status = $2 WHERE id = $1', [clientId, compliance]);
+    }
     res.status(201).json({
       document: mapClientDocument(created.rows[0]),
       complianceStatus: compliance,

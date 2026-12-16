@@ -1,52 +1,106 @@
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
-import { DetailShell, SectionCard } from '../components/DetailShell';
+import { DetailShell } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
 
 const EMPTY_SUBMIT = { candidateId: '', recruiterSummary: '' };
 const EMPTY_VACANCY = { visibility: 'internal', applicationDeadline: '' };
 
-/** Manual pipeline statuses available in Status & decisions. */
-const MANUAL_STATUS_OPTIONS = [
-  { value: 'submitted', label: 'Submitted' },
-  { value: 'under_review', label: 'Under review' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'sourcing', label: 'Sourcing' },
-  { value: 'candidates_submitted', label: 'Candidates submitted' },
-  { value: 'interviews', label: 'Interviews' },
-  { value: 'candidate_selected', label: 'Candidate selected' },
-  { value: 'placement_in_progress', label: 'Placement in progress' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'on_hold', label: 'On hold' },
-  { value: 'changes_requested', label: 'Changes requested' },
-  { value: 'rejected', label: 'Rejected' },
-  { value: 'closed_no_selection', label: 'Closed — no selection' },
-  { value: 'cancelled', label: 'Cancelled' },
+const STEPS = [
+  { id: 'review', label: 'Review' },
+  { id: 'agreement', label: 'Agreement' },
+  { id: 'vacancy', label: 'Vacancy' },
+  { id: 'candidates', label: 'Candidates' },
+  { id: 'progress', label: 'Progress' },
 ];
 
 function statusLabel(value) {
   return String(value || '—').replace(/_/g, ' ');
 }
 
+function computeNextStep(request, data) {
+  const status = String(request?.status || '');
+  const submissions = data?.submissions || [];
+  const selected = submissions.filter((s) => s.clientStatus === 'selected').length;
+  const openings = Math.max(1, Number(request?.numberOfOpenings) || 1);
+  const shared = submissions.filter((s) => s.approvalStatus === 'shared').length;
+
+  if (['completed', 'closed_no_selection', 'cancelled', 'rejected', 'refunded'].includes(status)) {
+    return {
+      id: 'progress',
+      title: 'Request complete',
+      body: 'No further hiring steps on this request.',
+      cta: null,
+    };
+  }
+  if (['submitted', 'under_review', 'changes_requested', 'draft'].includes(status)) {
+    return {
+      id: 'review',
+      title: 'Approve this request',
+      body: 'Review the requirement, then approve so vacancy and sourcing can continue.',
+      cta: 'approve',
+    };
+  }
+  if (selected >= openings) {
+    return {
+      id: 'progress',
+      title: 'Openings filled',
+      body: 'Required openings are selected. Status will show completed.',
+      cta: null,
+    };
+  }
+  if (!shared) {
+    return {
+      id: 'candidates',
+      title: 'Share a candidate',
+      body: 'Submit a candidate profile — it goes straight to the client (agreement optional).',
+      cta: 'candidates',
+    };
+  }
+  if (!data?.agreement) {
+    return {
+      id: 'agreement',
+      title: 'Optional: fee agreement',
+      body: 'Agreement is optional for sharing. Add terms when you are ready to bill.',
+      cta: 'agreement',
+    };
+  }
+  if (!request?.vacancyId && ['approved', 'vacancy_published', 'sourcing', 'candidates_submitted', 'interviews', 'candidate_selected', 'placement_in_progress'].includes(status)) {
+    return {
+      id: 'vacancy',
+      title: 'Optional: publish vacancy',
+      body: 'Post a vacancy if you still need more applicants — not required to share profiles.',
+      cta: 'vacancy',
+    };
+  }
+  return {
+    id: 'progress',
+    title: 'Track client decisions',
+    body: 'Watch interviews and selections until openings are filled.',
+    cta: 'progress',
+  };
+}
+
 export function RecruitmentRequestDetail() {
   const { id } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { t } = useT();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [tab, setTab] = useState('overview');
   const [notes, setNotes] = useState('');
-  const [editingStatus, setEditingStatus] = useState(false);
   const [vacancyForm, setVacancyForm] = useState(EMPTY_VACANCY);
   const [candidates, setCandidates] = useState([]);
   const [submitForm, setSubmitForm] = useState(EMPTY_SUBMIT);
   const [lastSubmission, setLastSubmission] = useState(null);
   const [lastVacancy, setLastVacancy] = useState(null);
   const [busy, setBusy] = useState(false);
+
+  const activeStep = searchParams.get('step') || 'review';
 
   function load() {
     return api.recruitmentRequest(id)
@@ -64,6 +118,20 @@ export function RecruitmentRequestDetail() {
     }
   }, [id, user]);
 
+  const nextStep = useMemo(
+    () => (data ? computeNextStep(data.request, data) : null),
+    [data],
+  );
+
+  useEffect(() => {
+    if (!nextStep?.id || searchParams.get('step')) return;
+    setSearchParams({ step: nextStep.id }, { replace: true });
+  }, [nextStep?.id]);
+
+  function goStep(stepId) {
+    setSearchParams({ step: stepId }, { replace: true });
+  }
+
   async function setStatus(status) {
     setError('');
     setMessage('');
@@ -71,7 +139,21 @@ export function RecruitmentRequestDetail() {
     try {
       await api.updateRecruitmentRequest(id, { status, statusNotes: notes, internalNotes: notes });
       setMessage(t('Request updated.'));
-      setEditingStatus(false);
+      await load();
+      if (status === 'approved') goStep('candidates');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNotes() {
+    setBusy(true);
+    setError('');
+    try {
+      await api.updateRecruitmentRequest(id, { internalNotes: notes });
+      setMessage(t('Notes saved.'));
       await load();
     } catch (err) {
       setError(err.message);
@@ -84,7 +166,9 @@ export function RecruitmentRequestDetail() {
   const request = data.request;
   const canWrite = user.caps.recruitmentWrite;
   const canApprove = user.caps.recruitmentApprove;
-  const vacancyReady = ['approved', 'vacancy_published', 'sourcing', 'candidates_submitted', 'interviews'].includes(request.status);
+  const vacancyReady = ['approved', 'vacancy_published', 'sourcing', 'candidates_submitted', 'interviews', 'candidate_selected', 'placement_in_progress'].includes(request.status);
+  const selectedCount = (data.submissions || []).filter((s) => s.clientStatus === 'selected').length;
+  const openings = Math.max(1, Number(request.numberOfOpenings) || 1);
 
   return (
     <DetailShell
@@ -98,311 +182,253 @@ export function RecruitmentRequestDetail() {
       pills={[
         { label: statusLabel(request.status) },
         { label: request.priority },
+        { label: `${selectedCount}/${openings} ${t('selected')}` },
       ]}
-      primaryAction={canApprove && request.status === 'submitted' && !editingStatus ? (
-        <button className="button" type="button" disabled={busy} onClick={() => setStatus('under_review')}>
-          {t('Start review')}
+      primaryAction={canApprove && ['submitted', 'under_review', 'changes_requested'].includes(request.status) ? (
+        <button className="button" type="button" disabled={busy} onClick={() => setStatus('approved')}>
+          {t('Approve')}
         </button>
       ) : null}
-      tabs={[
-        { value: 'overview', label: t('Overview') },
-        { value: 'workflow', label: t('Workflow') },
-        { value: 'candidates', label: t('Candidates'), count: (data.submissions || []).length },
-        { value: 'vacancy', label: t('Vacancy') },
-        { value: 'agreement', label: t('Agreement') },
-      ]}
-      tab={tab}
-      onTab={(next) => {
-        setTab(next);
-        setEditingStatus(false);
-        setError('');
-      }}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
       {message ? <p className="banner banner-ok">{message}</p> : null}
 
-      {tab === 'overview' ? (
-        <div className="detail-grid recruit-detail-grid">
-          <SectionCard title={t('Requirement')} lede={t('What the client asked EGBE to fill.')}>
-            <div className="facts">
-              <article className="fact"><span>{t('Job title')}</span><strong>{request.jobTitle || '—'}</strong></article>
-              <article className="fact"><span>{t('Openings')}</span><strong>{request.numberOfOpenings}</strong></article>
-              <article className="fact"><span>{t('Location')}</span><strong>{request.location || '—'}</strong></article>
-              <article className="fact"><span>{t('Employment')}</span><strong>{request.employmentType || '—'}</strong></article>
-              <article className="fact"><span>{t('Salary')}</span><strong>{[request.salaryMin, request.salaryMax].filter(Boolean).join(' – ') || '—'} {request.currency}</strong></article>
-              <article className="fact"><span>{t('Join by')}</span><strong>{request.requiredJoiningDate || '—'}</strong></article>
-            </div>
-            <div className="recruit-prose">
-              <p><strong>{t('Skills')}</strong><br />{request.requiredSkills || '—'}</p>
-              <p><strong>{t('Description')}</strong><br />{request.jobDescription || request.responsibilities || '—'}</p>
-              {request.additionalRequirements ? <p><strong>{t('Additional')}</strong><br />{request.additionalRequirements}</p> : null}
-            </div>
-          </SectionCard>
+      <div className="guide-desk">
+        <section className="guide-next premium-panel">
+          <div>
+            <p className="eyebrow">{t('Do next')}</p>
+            <h2>{t(nextStep?.title || 'Continue')}</h2>
+            <p className="hint">{t(nextStep?.body || '')}</p>
+          </div>
+          <div className="guide-next-actions">
+            {nextStep?.cta === 'approve' && canApprove ? (
+              <button className="button" type="button" disabled={busy} onClick={() => setStatus('approved')}>{t('Approve')}</button>
+            ) : null}
+            {nextStep?.cta && nextStep.cta !== 'approve' ? (
+              <button className="button" type="button" onClick={() => goStep(nextStep.cta)}>{t('Go there')}</button>
+            ) : null}
+          </div>
+        </section>
 
-          <SectionCard title={t('At a glance')} lede={t('Pipeline snapshot for this request.')}>
-            <div className="facts">
-              <article className="fact"><span>{t('Status')}</span><strong>{statusLabel(request.status)}</strong></article>
-              <article className="fact"><span>{t('Submissions')}</span><strong>{(data.submissions || []).length}</strong></article>
-              <article className="fact"><span>{t('Vacancy')}</span><strong>{request.vacancyId ? `#${request.vacancyId}` : t('Not published')}</strong></article>
-              <article className="fact"><span>{t('Agreement')}</span><strong>{data.agreement ? data.agreement.status : t('None')}</strong></article>
-            </div>
-            <div className="form-actions">
-              <button className="button button-quiet" type="button" onClick={() => setTab('workflow')}>{t('Open workflow')}</button>
-              <button className="button button-quiet" type="button" onClick={() => setTab('candidates')}>{t('Open candidates')}</button>
-            </div>
-          </SectionCard>
-        </div>
-      ) : null}
+        <nav className="guide-steps" aria-label={t('Steps')}>
+          {STEPS.map((step) => (
+            <button
+              key={step.id}
+              type="button"
+              className={`guide-step${activeStep === step.id ? ' is-active' : ''}${nextStep?.id === step.id ? ' is-next' : ''}`}
+              onClick={() => goStep(step.id)}
+            >
+              {t(step.label)}
+            </button>
+          ))}
+        </nav>
 
-      {tab === 'workflow' ? (
-        <div className="detail-grid recruit-detail-grid">
-          <SectionCard
-            title={t('Status & decisions')}
-            lede={t('Status advances automatically when progress is fulfilled (candidates, interviews, selection, placement). Edit to change it manually.')}
-            actions={(
-              (canApprove || canWrite) ? (
-                <button
-                  className="button button-quiet"
-                  type="button"
-                  onClick={() => setEditingStatus((v) => !v)}
-                >
-                  {editingStatus ? t('Done') : t('Edit')}
-                </button>
-              ) : null
-            )}
-          >
-            <div className="recruit-status-panel">
-              <div>
-                <span className="hint">{t('Current status')}</span>
+        {activeStep === 'review' ? (
+          <section className="review-desk guide-section is-active" id="step-review">
+            <div className="review-decision premium-panel">
+              <div className="review-decision-main">
+                <p className="eyebrow">{t('Status')}</p>
                 <strong className="recruit-status-value">{statusLabel(request.status)}</strong>
               </div>
-              {request.priority ? (
-                <div>
-                  <span className="hint">{t('Priority')}</span>
-                  <strong>{request.priority}</strong>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="recruit-pipeline-pills" aria-label={t('Pipeline')}>
-              {['submitted', 'interviews', 'candidate_selected', 'completed'].map((step) => (
-                <span
-                  key={step}
-                  className={`pill${request.status === step ? ' pill-ok' : ''}`}
-                >
-                  {statusLabel(step)}
-                </span>
-              ))}
-            </div>
-
-            {canWrite ? (
-              <label className="recruit-notes-field">{t('Internal notes')}
-                <textarea
-                  rows={4}
-                  value={notes}
-                  disabled={!editingStatus}
-                  onChange={(e) => setNotes(e.target.value)}
-                />
-              </label>
-            ) : null}
-
-            {editingStatus ? (
-              <div className="recruit-action-stack">
-                {(canWrite || canApprove) ? (
-                  <label className="recruit-status-select">{t('Set status')}
-                    <select
-                      value={request.status}
-                      disabled={busy}
-                      onChange={(e) => setStatus(e.target.value)}
+              <div className="review-decision-actions" role="group" aria-label={t('Status actions')}>
+                {canApprove ? (
+                  <div className="review-primary-actions">
+                    <button
+                      className={`button${request.status === 'approved' ? ' is-current' : ''}`}
+                      type="button"
+                      disabled={busy || request.status === 'approved'}
+                      onClick={() => setStatus('approved')}
                     >
-                      {!MANUAL_STATUS_OPTIONS.some((o) => o.value === request.status) ? (
-                        <option value={request.status}>{statusLabel(request.status)}</option>
-                      ) : null}
-                      {MANUAL_STATUS_OPTIONS
-                        .filter((opt) => {
-                          if (['approved', 'rejected', 'changes_requested'].includes(opt.value)) return canApprove;
-                          return canWrite || canApprove;
-                        })
-                        .map((opt) => (
-                          <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
-                        ))}
-                    </select>
-                  </label>
+                      {t('Approve')}
+                    </button>
+                    <button
+                      className={`button button-quiet${request.status === 'changes_requested' ? ' is-current' : ''}`}
+                      type="button"
+                      disabled={busy || request.status === 'changes_requested'}
+                      onClick={() => setStatus('changes_requested')}
+                    >
+                      {t('Request changes')}
+                    </button>
+                    <button
+                      className={`button button-quiet${request.status === 'rejected' ? ' is-current' : ''}`}
+                      type="button"
+                      disabled={busy || request.status === 'rejected'}
+                      onClick={() => setStatus('rejected')}
+                    >
+                      {t('Reject')}
+                    </button>
+                  </div>
+                ) : null}
+                {canWrite ? (
+                  <div className="review-more-actions">
+                    <button
+                      className={`button button-quiet${request.status === 'interviews' ? ' is-current' : ''}`}
+                      type="button"
+                      disabled={busy || request.status === 'interviews'}
+                      onClick={() => setStatus('interviews')}
+                    >
+                      {t('Interviews')}
+                    </button>
+                    <button
+                      className={`button button-quiet${request.status === 'completed' ? ' is-current' : ''}`}
+                      type="button"
+                      disabled={busy || request.status === 'completed'}
+                      onClick={() => setStatus('completed')}
+                    >
+                      {t('Completed')}
+                    </button>
+                    <button
+                      className={`button button-quiet${request.status === 'on_hold' ? ' is-current' : ''}`}
+                      type="button"
+                      disabled={busy || request.status === 'on_hold'}
+                      onClick={() => setStatus('on_hold')}
+                    >
+                      {t('Hold')}
+                    </button>
+                    <button
+                      className={`button button-quiet${request.status === 'closed_no_selection' ? ' is-current' : ''}`}
+                      type="button"
+                      disabled={busy || request.status === 'closed_no_selection'}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await api.closeRecruitmentNoSelection(id, { reason: 'Closed with no selection' });
+                          setMessage(t('Request closed.'));
+                          await load();
+                        } catch (err) {
+                          setError(err.message);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      {t('Close — no selection')}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="review-body">
+              <article className="premium-panel review-brief">
+                <header className="premium-panel-head">
+                  <div>
+                    <p className="eyebrow">{t('Requirement')}</p>
+                    <h3>{request.jobTitle || request.title || t('Role')}</h3>
+                  </div>
+                  <span className="pill">{statusLabel(request.status)}</span>
+                </header>
+                <div className="review-metric-grid">
+                  <div><span>{t('Openings')}</span><strong>{request.numberOfOpenings}</strong></div>
+                  <div><span>{t('Location')}</span><strong>{request.location || '—'}</strong></div>
+                  <div><span>{t('Employment')}</span><strong>{request.employmentType || '—'}</strong></div>
+                  <div><span>{t('Salary')}</span><strong>{[request.salaryMin, request.salaryMax].filter(Boolean).join(' – ') || '—'}{request.currency ? ` ${request.currency}` : ''}</strong></div>
+                  <div><span>{t('Join by')}</span><strong>{request.requiredJoiningDate || '—'}</strong></div>
+                  <div><span>{t('Selected')}</span><strong>{selectedCount} / {openings}</strong></div>
+                </div>
+                <div className="review-copy">
+                  <div>
+                    <h4>{t('Skills')}</h4>
+                    <p>{request.requiredSkills || '—'}</p>
+                  </div>
+                  <div>
+                    <h4>{t('Description')}</h4>
+                    <p>{request.jobDescription || request.responsibilities || '—'}</p>
+                  </div>
+                </div>
+              </article>
+
+              <aside className="review-side">
+                {canWrite ? (
+                  <div className="premium-panel">
+                    <header className="premium-panel-head">
+                      <div>
+                        <p className="eyebrow">{t('Internal')}</p>
+                        <h3>{t('Notes')}</h3>
+                      </div>
+                    </header>
+                    <label className="recruit-notes-field">
+                      <textarea rows={5} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t('Internal notes')} />
+                      <button className="button button-quiet" type="button" disabled={busy} onClick={saveNotes}>{t('Save notes')}</button>
+                    </label>
+                  </div>
                 ) : null}
 
-                <div className="recruit-action-bar">
-                  {canApprove ? (
-                    <>
-                      <button className="button" type="button" disabled={busy} onClick={() => setStatus('approved')}>{t('Approve')}</button>
-                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('changes_requested')}>{t('Request changes')}</button>
-                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('rejected')}>{t('Reject')}</button>
-                    </>
-                  ) : null}
-                  {canWrite ? (
-                    <>
-                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('submitted')}>{t('Submitted')}</button>
-                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('interviews')}>{t('Interviews')}</button>
-                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('completed')}>{t('Completed')}</button>
-                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('on_hold')}>{t('Hold')}</button>
-                      <button
-                        className="button button-quiet"
-                        type="button"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          setError('');
-                          try {
-                            await api.closeRecruitmentNoSelection(id, { reason: 'Closed with no selection' });
-                            setMessage(t('Request closed.'));
-                            setEditingStatus(false);
-                            await load();
-                          } catch (err) {
-                            setError(err.message);
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        {t('Close — no selection')}
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            ) : (
-              <p className="hint recruit-edit-hint">{t('Click Edit to set status manually (Submitted, Interviews, Completed, and more).')}</p>
-            )}
-          </SectionCard>
-
-          <SectionCard title={t('Status history')}>
-            {!data.history?.length ? <p className="hint">—</p> : (
-              <ol className="recruit-timeline">
-                {data.history.map((h) => (
-                  <li key={h.id}>
-                    <strong>{statusLabel(h.toStatus)}</strong>
-                    <span className="hint"> · {h.actorName || 'System'} · {String(h.createdAt || '').slice(0, 16)}</span>
-                    {h.notes ? <div className="hint">{h.notes}</div> : null}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </SectionCard>
-        </div>
-      ) : null}
-
-      {tab === 'candidates' ? (
-        <div className="detail-grid recruit-detail-grid">
-          {canWrite ? (
-            <SectionCard title={t('Submit candidate for client')} lede={t('Creates an anonymous submission. Scan the CV on the next screen.')}>
-              <form
-                className="form-grid"
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  setError('');
-                  setMessage('');
-                  setBusy(true);
-                  try {
-                    const created = await api.createRecruitmentSubmission({
-                      recruitmentRequestId: Number(id),
-                      candidateId: Number(submitForm.candidateId),
-                      recruiterSummary: submitForm.recruiterSummary,
-                    });
-                    setLastSubmission(created.submission);
-                    setSubmitForm(EMPTY_SUBMIT);
-                    setMessage(t('Submission created. Form cleared — open it below to scan the CV.'));
-                    await load();
-                  } catch (err) {
-                    setError(err.message);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                <label>{t('Candidate')}
-                  <select required value={submitForm.candidateId} onChange={(e) => setSubmitForm({ ...submitForm, candidateId: e.target.value })}>
-                    <option value="">{t('Select…')}</option>
-                    {(Array.isArray(candidates) ? candidates : []).map((c) => (
-                      <option key={c.id} value={c.id}>{c.reference || c.id} — {c.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>{t('Recruiter summary')}
-                  <textarea rows={3} value={submitForm.recruiterSummary} onChange={(e) => setSubmitForm({ ...submitForm, recruiterSummary: e.target.value })} />
-                </label>
-                <div className="form-actions recruit-form-span">
-                  <button className="button" type="submit" disabled={busy || !submitForm.candidateId}>{t('Create anonymous submission')}</button>
-                </div>
-              </form>
-              {lastSubmission ? (
-                <div className="recruit-result-panel">
-                  <div>
-                    <strong>{lastSubmission.anonymousCode || t('Submission created')}</strong>
-                    <p className="hint">{t('Ready for CV scan and client share.')}</p>
+                {data.history?.length ? (
+                  <div className="premium-panel">
+                    <header className="premium-panel-head">
+                      <div>
+                        <p className="eyebrow">{t('Activity')}</p>
+                        <h3>{t('Status history')}</h3>
+                      </div>
+                    </header>
+                    <ol className="recruit-timeline review-timeline">
+                      {data.history.slice(0, 5).map((h) => (
+                        <li key={h.id}>
+                          <strong>{statusLabel(h.toStatus)}</strong>
+                          <span className="hint">{h.actorName || 'System'} · {String(h.createdAt || '').slice(0, 16)}</span>
+                        </li>
+                      ))}
+                    </ol>
                   </div>
-                  <Link className="button" to={`/hr/recruitment/submissions/${lastSubmission.id}`}>{t('Open submission')}</Link>
-                </div>
-              ) : null}
-            </SectionCard>
-          ) : null}
+                ) : null}
+              </aside>
+            </div>
+          </section>
+        ) : null}
 
-          <SectionCard title={t('Submissions')} lede={t('All candidates linked to this request.')}>
-            {!data.submissions?.length ? (
-              <div className="empty-card" style={{ margin: 0 }}>
-                <p>{t('No candidates submitted yet.')}</p>
+        {activeStep === 'agreement' ? (
+          <section className="premium-panel guide-section is-active" id="step-agreement">
+            <header className="premium-panel-head">
+              <div>
+                <p className="eyebrow">{t('Step 2 · Optional')}</p>
+                <h3>{t('Agreement')}</h3>
+                <p className="hint">{t('Not required to share candidates. Use when you need fee terms.')}</p>
+              </div>
+              <Link className="button button-quiet" to="/hr/recruitment/finance">{t('Fees & refunds')}</Link>
+            </header>
+            {data.agreement ? (
+              <div className="facts">
+                <article className="fact"><span>{t('Reference')}</span><strong>{data.agreement.agreementReference}</strong></article>
+                <article className="fact"><span>{t('Status')}</span><strong>{statusLabel(data.agreement.status)}</strong></article>
+                <article className="fact"><span>{t('Fee')}</span><strong>{data.agreement.feeMethod} {data.agreement.feeValue} {data.agreement.currency}</strong></article>
               </div>
             ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>{t('Code')}</th>
-                      <th>{t('Candidate')}</th>
-                      <th>{t('Screening')}</th>
-                      <th>{t('Approval')}</th>
-                      <th>{t('Client')}</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.submissions.map((s) => (
-                      <tr key={s.id}>
-                        <td><strong>{s.anonymousCode}</strong></td>
-                        <td>{s.candidateName}</td>
-                        <td>{statusLabel(s.screeningStatus)}</td>
-                        <td>{statusLabel(s.approvalStatus)}</td>
-                        <td>{statusLabel(s.clientStatus)}</td>
-                        <td><Link className="button button-quiet" to={`/hr/recruitment/submissions/${s.id}`}>{t('Open')}</Link></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="empty-card" style={{ margin: 0 }}>
+                <p>{t('No agreement yet — you can still share profiles.')}</p>
+                <Link className="button" to="/hr/recruitment/finance">{t('Create agreement')}</Link>
               </div>
             )}
-          </SectionCard>
-        </div>
-      ) : null}
+          </section>
+        ) : null}
 
-      {tab === 'vacancy' ? (
-        <div className="detail-grid recruit-detail-grid">
-          <SectionCard
-            title={t('Publish vacancy')}
-            lede={vacancyReady
-              ? t('Create a vacancy from this approved request.')
-              : t('Approve the request in Workflow before publishing a vacancy.')}
-          >
+        {activeStep === 'vacancy' ? (
+          <section className="premium-panel guide-section is-active" id="step-vacancy">
+            <header className="premium-panel-head">
+              <div>
+                <p className="eyebrow">{t('Step 3 · Optional')}</p>
+                <h3>{t('Vacancy')}</h3>
+                <p className="hint">
+                  {vacancyReady
+                    ? t('Publish if you need more applicants. Not required to share candidates.')
+                    : t('Approve the request first to publish a vacancy.')}
+                </p>
+              </div>
+            </header>
             {canWrite && vacancyReady ? (
               <form
                 className="form-grid"
                 onSubmit={async (event) => {
                   event.preventDefault();
-                  setError('');
                   setBusy(true);
+                  setError('');
                   try {
                     const result = await api.createRecruitmentVacancy(id, vacancyForm);
                     setLastVacancy(result.vacancy || { id: result.vacancyId || request.vacancyId });
                     setVacancyForm(EMPTY_VACANCY);
-                    setMessage(t('Vacancy created. Form cleared.'));
+                    setMessage(t('Vacancy created.'));
                     await load();
+                    goStep('candidates');
                   } catch (err) {
                     setError(err.message);
                   } finally {
@@ -425,49 +451,122 @@ export function RecruitmentRequestDetail() {
                 </div>
               </form>
             ) : null}
-
             {request.vacancyId || lastVacancy?.id ? (
               <div className="recruit-result-panel">
-                <div>
-                  <strong>{t('Linked vacancy')} #{request.vacancyId || lastVacancy?.id}</strong>
-                  <p className="hint">{t('Manage listings from Vacancies.')}</p>
-                </div>
+                <strong>{t('Linked vacancy')} #{request.vacancyId || lastVacancy?.id}</strong>
                 <Link className="button button-quiet" to="/hr/vacancies">{t('Vacancies')}</Link>
               </div>
-            ) : (
-              <p className="hint">{t('No vacancy linked yet.')}</p>
-            )}
-          </SectionCard>
-        </div>
-      ) : null}
+            ) : null}
+          </section>
+        ) : null}
 
-      {tab === 'agreement' ? (
-        <div className="detail-grid recruit-detail-grid">
-          {data.agreement ? (
-            <SectionCard title={t('Agreement')}>
-              <div className="facts">
-                <article className="fact"><span>{t('Reference')}</span><strong>{data.agreement.agreementReference}</strong></article>
-                <article className="fact"><span>{t('Status')}</span><strong>{statusLabel(data.agreement.status)}</strong></article>
-                <article className="fact"><span>{t('Fee')}</span><strong>{data.agreement.feeMethod} {data.agreement.feeValue} {data.agreement.currency}</strong></article>
-                <article className="fact"><span>{t('Trigger')}</span><strong>{data.agreement.feeTrigger}</strong></article>
+        {activeStep === 'candidates' ? (
+          <section className="premium-panel guide-section is-active" id="step-candidates">
+            <header className="premium-panel-head">
+              <div>
+                <p className="eyebrow">{t('Step 4')}</p>
+                <h3>{t('Candidates')}</h3>
+                <p className="hint">{t('Create a submission, scan the CV, then Share with client — no separate approval step.')}</p>
               </div>
-              <p className="hint">{data.agreement.advanceEnabled ? `Advance ${data.agreement.advancePercentage}%` : t('Standard payment')}</p>
-              <div className="form-actions">
-                <Link className="button button-quiet" to="/hr/recruitment/finance">{t('Open finance')}</Link>
-              </div>
-            </SectionCard>
-          ) : (
-            <SectionCard title={t('Agreement')} lede={t('No accepted agreement yet.')}>
-              <div className="empty-card" style={{ margin: 0 }}>
-                <p>{t('Create fee terms before sharing billable profiles.')}</p>
-                <div className="form-actions">
-                  <Link className="button" to="/hr/recruitment/finance">{t('Create agreement')}</Link>
+            </header>
+
+            {canWrite ? (
+              <form
+                className="form-grid"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  setBusy(true);
+                  setError('');
+                  try {
+                    const created = await api.createRecruitmentSubmission({
+                      recruitmentRequestId: Number(id),
+                      candidateId: Number(submitForm.candidateId),
+                      recruiterSummary: submitForm.recruiterSummary,
+                    });
+                    setLastSubmission(created.submission);
+                    setSubmitForm(EMPTY_SUBMIT);
+                    setMessage(t('Submission created — open it to share with the client.'));
+                    await load();
+                  } catch (err) {
+                    setError(err.message);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <label>{t('Candidate')}
+                  <select required value={submitForm.candidateId} onChange={(e) => setSubmitForm({ ...submitForm, candidateId: e.target.value })}>
+                    <option value="">{t('Select…')}</option>
+                    {(Array.isArray(candidates) ? candidates : []).map((c) => (
+                      <option key={c.id} value={c.id}>{c.reference || c.id} — {c.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>{t('Recruiter summary')}
+                  <textarea rows={2} value={submitForm.recruiterSummary} onChange={(e) => setSubmitForm({ ...submitForm, recruiterSummary: e.target.value })} />
+                </label>
+                <div className="form-actions recruit-form-span">
+                  <button className="button" type="submit" disabled={busy || !submitForm.candidateId}>{t('Create submission')}</button>
                 </div>
+              </form>
+            ) : null}
+
+            {lastSubmission ? (
+              <div className="recruit-result-panel">
+                <strong>{lastSubmission.anonymousCode}</strong>
+                <Link className="button" to={`/hr/recruitment/submissions/${lastSubmission.id}`}>{t('Open & share')}</Link>
               </div>
-            </SectionCard>
-          )}
-        </div>
-      ) : null}
+            ) : null}
+
+            {!data.submissions?.length ? (
+              <p className="hint">{t('No candidates submitted yet.')}</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('Code')}</th>
+                      <th>{t('Candidate')}</th>
+                      <th>{t('Share')}</th>
+                      <th>{t('Client')}</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.submissions.map((s) => (
+                      <tr key={s.id}>
+                        <td><strong>{s.anonymousCode}</strong></td>
+                        <td>{s.candidateName}</td>
+                        <td>{statusLabel(s.approvalStatus)}</td>
+                        <td>{statusLabel(s.clientStatus)}</td>
+                        <td><Link className="button button-quiet" to={`/hr/recruitment/submissions/${s.id}`}>{t('Open')}</Link></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {activeStep === 'progress' ? (
+          <section className="premium-panel guide-section is-active" id="step-progress">
+            <header className="premium-panel-head">
+              <div>
+                <p className="eyebrow">{t('Step 5')}</p>
+                <h3>{t('Progress')}</h3>
+                <p className="hint">{t('When selected candidates reach the opening count, this request completes automatically.')}</p>
+              </div>
+              <Link className="button button-quiet" to="/hr/recruitment/interviews">{t('Interviews')}</Link>
+            </header>
+            <div className="facts">
+              <article className="fact"><span>{t('Shared')}</span><strong>{(data.submissions || []).filter((s) => s.approvalStatus === 'shared').length}</strong></article>
+              <article className="fact"><span>{t('Selected')}</span><strong>{selectedCount} / {openings}</strong></article>
+              <article className="fact"><span>{t('Status')}</span><strong>{statusLabel(request.status)}</strong></article>
+            </div>
+          </section>
+        ) : null}
+      </div>
     </DetailShell>
   );
 }

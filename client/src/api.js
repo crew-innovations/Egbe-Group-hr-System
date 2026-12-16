@@ -517,6 +517,7 @@ export const api = {
   clientHome: () => request('/client/home'),
   clientProfile: () => request('/client/profile'),
   clientHiringReady: () => request('/client/profile/hiring-ready'),
+  submitClientKyc: () => request('/client/profile/submit-kyc', { method: 'POST', body: {} }),
   updateClientProfile: (body) => request('/client/profile', { method: 'PATCH', body }),
   verifyClientCompliance: (id) => request(`/clients/${id}/verify-compliance`, { method: 'POST', body: {} }),
   uploadClientProfileDocument: (body) => request('/client/profile/documents', { method: 'POST', body }),

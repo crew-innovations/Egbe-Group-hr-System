@@ -152,7 +152,8 @@ async function syncRequestStatusFromProgress(requestId, actorUserId = null) {
   const selectedSubs = subs.rows.filter((s) => String(s.client_status) === 'selected').length;
 
   let inferred = null;
-  if (completedPlacements >= openings) inferred = 'completed';
+  // Openings fulfilled by selection alone → completed (placements can continue in parallel).
+  if (selectedSubs >= openings || completedPlacements >= openings) inferred = 'completed';
   else if (activePlacements > 0 || completedPlacements > 0) inferred = 'placement_in_progress';
   else if (selectedSubs > 0) inferred = 'candidate_selected';
   else if (ints.rowCount > 0) inferred = 'interviews';
@@ -1175,7 +1176,11 @@ export function registerRecruitmentRoutes(app, ctx) {
       params.push(String(req.body.redactionStatus));
       sets.push(`redaction_status = $${params.length}`);
     }
-    if (req.body.approvalStatus === 'pending_approval') {
+    // Legacy clients may still send pending_approval — treat as share-with-client.
+    const wantShare = req.body.approvalStatus === 'pending_approval'
+      || req.body.approvalStatus === 'shared'
+      || req.body.shareWithClient === true;
+    if (wantShare) {
       const profile = asJson(req.body.anonymousProfile !== undefined ? req.body.anonymousProfile : current.anonymous_profile);
       const hasContent = Boolean(
         profile.summary
@@ -1185,27 +1190,37 @@ export function registerRecruitmentRoutes(app, ctx) {
         || (Array.isArray(profile.skills) && profile.skills.length)
         || profile.experience
         || profile.experienceText
-        || (Array.isArray(profile.experience) && profile.experience.length),
+        || (Array.isArray(profile.experience) && profile.experience.length)
+        || current.redacted_cv_stored,
       );
       if (!hasContent) {
-        throw new HttpError(400, 'Fill the anonymous profile (or scan the CV) before submitting for approval.');
+        throw new HttpError(400, 'Fill the anonymous profile (or scan the CV) before sharing with the client.');
       }
       if (!sets.some((s) => s.startsWith('redaction_status'))) {
         params.push('not_required');
         sets.push(`redaction_status = $${params.length}`);
       }
-      params.push('pending_approval');
+      params.push('shared');
       sets.push(`approval_status = $${params.length}`);
-      await notifyOfficeCap('recruitmentApprove', {
-        title: 'Profile awaiting approval',
-        body: current.anonymous_code,
-        link: `/hr/recruitment/submissions/${current.id}`,
-        kind: 'request',
-      }).catch(() => {});
+      params.push(req.user.id);
+      sets.push(`approved_by = $${params.length}`);
+      sets.push('approved_at = now()');
+      sets.push('shared_at = now()');
+      params.push('awaiting_review');
+      sets.push(`client_status = $${params.length}`);
     }
     if (sets.length) {
       sets.push('updated_at = now()');
       await query(`UPDATE recruitment_submissions SET ${sets.join(', ')} WHERE id = $1`, params);
+    }
+    if (wantShare && current.approval_status !== 'shared') {
+      await notifyClientUsers(current.client_id, {
+        title: 'New candidate profile shared',
+        body: `${current.anonymous_code}`,
+        link: `/client/recruitment/requests/${current.recruitment_request_id}`,
+        kind: 'request',
+      }).catch(() => {});
+      await syncRequestStatusFromProgress(current.recruitment_request_id, req.user.id).catch(() => {});
     }
     const full = await getSubmissionOr404(current.id);
     res.json({ submission: mapSubmissionOffice(full) });
@@ -1295,7 +1310,8 @@ export function registerRecruitmentRoutes(app, ctx) {
   });
 
   app.post('/api/recruitment/submissions/:id/approve', async (req, res) => {
-    requireRecruitmentApprove(req.user);
+    // Share with client — no agreement gate; recruitment write or approve may share.
+    requireRecruitmentWrite(req.user);
     const current = await getSubmissionOr404(req.params.id);
     const profile = asJson(current.anonymous_profile);
     const hasContent = Boolean(
@@ -1309,10 +1325,6 @@ export function registerRecruitmentRoutes(app, ctx) {
     );
     if (!hasContent) {
       throw new HttpError(400, 'Anonymous profile is empty. Scan the CV or fill fields before sharing.');
-    }
-    const agreement = await loadAgreementForRequest(current.recruitment_request_id, current.client_id);
-    if (!agreement) {
-      throw new HttpError(400, 'Client must accept a recruitment agreement before profiles are shared.');
     }
     const versionCount = await query(
       `SELECT COALESCE(MAX(version), 0)::int AS v FROM recruitment_profile_versions WHERE submission_id = $1`,
@@ -1350,6 +1362,7 @@ export function registerRecruitmentRoutes(app, ctx) {
       entityId: current.id,
       after: { anonymousCode: current.anonymous_code },
     });
+    await syncRequestStatusFromProgress(current.recruitment_request_id, req.user.id).catch(() => {});
     const full = await getSubmissionOr404(current.id);
     res.json({ submission: mapSubmissionOffice(full) });
   });
@@ -1730,6 +1743,7 @@ export function registerRecruitmentRoutes(app, ctx) {
         );
       }
       await pushRequestStatus(row.recruitment_request_id, 'candidate_selected', req.user.id, row.anonymous_code);
+      await syncRequestStatusFromProgress(row.recruitment_request_id, req.user.id).catch(() => {});
     }
     const full = await getSubmissionOr404(row.id, { clientId: req.user.clientId, sharedOnly: true });
     res.json({ submission: mapSubmissionClient(full) });

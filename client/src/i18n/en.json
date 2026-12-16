@@ -49,6 +49,8 @@
   "nav.guide": "System guide",
   "nav.signOut": "Sign out",
   "nav.language": "Language",
+  "theme.useDark": "Switch to dark theme",
+  "theme.useLight": "Switch to light theme",
   "nav.expand": "Expand",
   "nav.collapse": "Collapse",
   "nav.openMenu": "Open menu",

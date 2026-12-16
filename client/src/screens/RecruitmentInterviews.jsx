@@ -3,7 +3,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
-import { SectionCard } from '../components/DetailShell';
+import { PremiumDrawer } from '../components/PremiumDrawer';
 
 export function RecruitmentInterviews() {
   const { user } = useAuth();
@@ -110,7 +110,7 @@ export function RecruitmentInterviews() {
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.id}>
+                <tr key={row.id} className={selected?.id === row.id ? 'is-selected' : ''}>
                   <td><strong>{row.interviewReference}</strong><div className="hint">R{row.roundNumber}</div></td>
                   <td>
                     {row.candidateName || row.anonymousCode}
@@ -130,7 +130,7 @@ export function RecruitmentInterviews() {
                   <td>{row.result || '—'}</td>
                   <td>
                     <button
-                      className="button button-quiet"
+                      className="button"
                       type="button"
                       onClick={() => {
                         setSelected(row);
@@ -159,97 +159,105 @@ export function RecruitmentInterviews() {
         </div>
       )}
 
-      {selected ? (
-        <SectionCard title={`${t('Coordinate')} ${selected.interviewReference}`}>
-          <p className="hint">
-            {selected.candidateName || selected.anonymousCode}
-            {selected.candidateEmail ? ` · ${selected.candidateEmail}` : ` · ${t('Add an email on the candidate profile before sending an invite.')}`}
-            {selected.candidateNotifiedAt ? ` · ${t('Last emailed')} ${String(selected.candidateNotifiedAt).slice(0, 16)}` : ''}
-          </p>
-          <div className="form-grid">
-            <label>{t('Scheduled at')}
-              <input type="datetime-local" value={form.scheduledAt || ''} onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })} />
-            </label>
-            <label>{t('Location / office')}
-              <input value={form.location || ''} onChange={(e) => setForm({ ...form, location: e.target.value })} />
-            </label>
-            <label>{t('Meeting platform')}
-              <input value={form.meetingPlatform || ''} onChange={(e) => setForm({ ...form, meetingPlatform: e.target.value })} />
-            </label>
-            <label>{t('Meeting link')}
-              <input value={form.meetingLink || ''} onChange={(e) => setForm({ ...form, meetingLink: e.target.value })} />
-            </label>
-            <label>{t('Interviewer')}
-              <input value={form.interviewerName || ''} onChange={(e) => setForm({ ...form, interviewerName: e.target.value })} />
-            </label>
-            <label>{t('Instructions')}
-              <textarea rows={2} value={form.instructions || ''} onChange={(e) => setForm({ ...form, instructions: e.target.value })} />
-            </label>
-            <label>{t('Candidate confirmation')}
-              <select value={form.candidateConfirmation} onChange={(e) => setForm({ ...form, candidateConfirmation: e.target.value })}>
-                <option value="awaiting">Awaiting</option>
-                <option value="confirmed">Confirmed</option>
-                <option value="declined">Declined</option>
-              </select>
-            </label>
-            <label>{t('Client confirmation')}
-              <select value={form.clientConfirmation} onChange={(e) => setForm({ ...form, clientConfirmation: e.target.value })}>
-                <option value="awaiting">Awaiting</option>
-                <option value="confirmed">Confirmed</option>
-                <option value="declined">Declined</option>
-              </select>
-            </label>
-            <label>{t('Attendance')}
-              <select value={form.attendanceStatus} onChange={(e) => setForm({ ...form, attendanceStatus: e.target.value })}>
-                <option value="awaiting_confirmation">Awaiting confirmation</option>
-                <option value="both_confirmed">Both confirmed</option>
-                <option value="candidate_attended">Candidate attended</option>
-                <option value="candidate_did_not_attend">Did not attend</option>
-                <option value="client_cancelled">Client cancelled</option>
-                <option value="candidate_cancelled">Candidate cancelled</option>
-                <option value="rescheduled">Rescheduled</option>
-                <option value="completed">Completed</option>
-              </select>
-            </label>
-            <label>{t('Internal notes')}
-              <textarea rows={3} value={form.internalNotes || ''} onChange={(e) => setForm({ ...form, internalNotes: e.target.value })} />
-            </label>
-          </div>
-          <div className="form-actions">
-            {canWrite ? (
-              <>
-                <button
-                  className="button"
-                  type="button"
-                  disabled={saving}
-                  onClick={() => saveInterview({ notifyCandidate: true })}
-                >
-                  {t('Save & email candidate')}
-                </button>
-                <button
-                  className="button button-quiet"
-                  type="button"
-                  disabled={saving}
-                  onClick={() => saveInterview({ notifyCandidate: false })}
-                >
-                  {t('Save')}
-                </button>
-                {selected.scheduledAt || form.scheduledAt ? (
-                  <button
-                    className="button button-quiet"
-                    type="button"
-                    disabled={saving || !selected.candidateEmail}
-                    onClick={emailOnly}
-                  >
-                    {t('Email candidate again')}
-                  </button>
-                ) : null}
-              </>
+      <PremiumDrawer
+        open={Boolean(selected)}
+        wide
+        title={selected ? `${t('Coordinate')} ${selected.interviewReference}` : t('Interview')}
+        subtitle={selected ? (selected.candidateName || selected.anonymousCode) : ''}
+        onClose={() => setSelected(null)}
+        footer={selected && canWrite ? (
+          <div className="dossier-actions">
+            <button
+              className="button"
+              type="button"
+              disabled={saving}
+              onClick={() => saveInterview({ notifyCandidate: true })}
+            >
+              {t('Save & email candidate')}
+            </button>
+            <button
+              className="button button-quiet"
+              type="button"
+              disabled={saving}
+              onClick={() => saveInterview({ notifyCandidate: false })}
+            >
+              {t('Save')}
+            </button>
+            {selected.scheduledAt || form.scheduledAt ? (
+              <button
+                className="button button-quiet"
+                type="button"
+                disabled={saving || !selected.candidateEmail}
+                onClick={emailOnly}
+              >
+                {t('Email candidate again')}
+              </button>
             ) : null}
-            <button className="button button-quiet" type="button" onClick={() => setSelected(null)}>{t('Close')}</button>
           </div>
-        </SectionCard>
-      ) : null}
+        ) : null}
+      >
+        {selected ? (
+          <>
+            <p className="hint">
+              {selected.candidateEmail
+                ? selected.candidateEmail
+                : t('Add an email on the candidate profile before sending an invite.')}
+              {selected.candidateNotifiedAt
+                ? ` · ${t('Last emailed')} ${String(selected.candidateNotifiedAt).slice(0, 16)}`
+                : ''}
+            </p>
+            <div className="form-grid">
+              <label>{t('Scheduled at')}
+                <input type="datetime-local" value={form.scheduledAt || ''} onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })} />
+              </label>
+              <label>{t('Location / office')}
+                <input value={form.location || ''} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+              </label>
+              <label>{t('Meeting platform')}
+                <input value={form.meetingPlatform || ''} onChange={(e) => setForm({ ...form, meetingPlatform: e.target.value })} />
+              </label>
+              <label>{t('Meeting link')}
+                <input value={form.meetingLink || ''} onChange={(e) => setForm({ ...form, meetingLink: e.target.value })} />
+              </label>
+              <label>{t('Interviewer')}
+                <input value={form.interviewerName || ''} onChange={(e) => setForm({ ...form, interviewerName: e.target.value })} />
+              </label>
+              <label>{t('Instructions')}
+                <textarea rows={2} value={form.instructions || ''} onChange={(e) => setForm({ ...form, instructions: e.target.value })} />
+              </label>
+              <label>{t('Candidate confirmation')}
+                <select value={form.candidateConfirmation} onChange={(e) => setForm({ ...form, candidateConfirmation: e.target.value })}>
+                  <option value="awaiting">Awaiting</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="declined">Declined</option>
+                </select>
+              </label>
+              <label>{t('Client confirmation')}
+                <select value={form.clientConfirmation} onChange={(e) => setForm({ ...form, clientConfirmation: e.target.value })}>
+                  <option value="awaiting">Awaiting</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="declined">Declined</option>
+                </select>
+              </label>
+              <label>{t('Attendance')}
+                <select value={form.attendanceStatus} onChange={(e) => setForm({ ...form, attendanceStatus: e.target.value })}>
+                  <option value="awaiting_confirmation">Awaiting confirmation</option>
+                  <option value="both_confirmed">Both confirmed</option>
+                  <option value="candidate_attended">Candidate attended</option>
+                  <option value="candidate_did_not_attend">Did not attend</option>
+                  <option value="client_cancelled">Client cancelled</option>
+                  <option value="candidate_cancelled">Candidate cancelled</option>
+                  <option value="rescheduled">Rescheduled</option>
+                  <option value="completed">Completed</option>
+                </select>
+              </label>
+              <label className="recruit-form-span">{t('Internal notes')}
+                <textarea rows={3} value={form.internalNotes || ''} onChange={(e) => setForm({ ...form, internalNotes: e.target.value })} />
+              </label>
+            </div>
+          </>
+        ) : null}
+      </PremiumDrawer>
     </ListShell>
   );
 }

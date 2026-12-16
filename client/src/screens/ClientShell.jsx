@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { Icon } from '../icons';
 import { PortalTopBar } from '../components/PortalTopBar';
+import { PageSkeleton } from './Skeleton';
 
 const MOBILE_BREAKPOINT = 980;
 
@@ -52,6 +53,20 @@ export function ClientShell() {
     typeof window !== 'undefined' ? window.innerWidth <= MOBILE_BREAKPOINT : false
   ));
   const [counts, setCounts] = useState(null);
+  const [kyc, setKyc] = useState(null);
+  const [kycError, setKycError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    api.clientHiringReady()
+      .then((ready) => {
+        if (!cancelled) setKyc(ready);
+      })
+      .catch((err) => {
+        if (!cancelled) setKycError(err.message || 'Unable to check company verification.');
+      });
+    return () => { cancelled = true; };
+  }, [location.pathname]);
 
   useEffect(() => {
     const node = shellRef.current;
@@ -70,6 +85,7 @@ export function ClientShell() {
   }, []);
 
   useEffect(() => {
+    if (kyc?.needsKyc) return undefined;
     const refresh = () => api.statsNav().then(setCounts).catch(() => {});
     refresh();
     window.addEventListener('egbe-queues', refresh);
@@ -78,11 +94,12 @@ export function ClientShell() {
       window.removeEventListener('egbe-queues', refresh);
       clearInterval(timer);
     };
-  }, []);
+  }, [kyc?.needsKyc]);
 
   useEffect(() => {
+    if (kyc?.needsKyc) return undefined;
     const keys = clientSeenKeysForPath(location.pathname);
-    if (!keys.length) return;
+    if (!keys.length) return undefined;
     let cancelled = false;
     setCounts((current) => {
       if (!current) return current;
@@ -96,11 +113,34 @@ export function ClientShell() {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [location.pathname]);
+  }, [location.pathname, kyc?.needsKyc]);
 
   useEffect(() => {
     setMobileNavOpen(false);
   }, [location.pathname]);
+
+  const onKycRoute = location.pathname === '/client/kyc' || location.pathname.startsWith('/client/kyc/');
+  const needsKyc = Boolean(kyc?.needsKyc);
+
+  if (!kyc && !kycError) {
+    return <PageSkeleton cards={2} />;
+  }
+
+  if (needsKyc && !onKycRoute) {
+    return <Navigate to="/client/kyc" replace />;
+  }
+
+  if (needsKyc && onKycRoute) {
+    return (
+      <div className="shell client-shell client-shell-kyc" ref={shellRef}>
+        <div className="main">
+          <PortalTopBar title={t('app.portalClient')} showMenu={false} />
+          {kycError ? <p className="banner banner-bad page">{kycError}</p> : null}
+          <Outlet />
+        </div>
+      </div>
+    );
+  }
 
   const shellClass = [
     'shell',
@@ -160,6 +200,7 @@ export function ClientShell() {
           menuOpen={mobileNavOpen}
           onOpenMenu={() => setMobileNavOpen(true)}
         />
+        {kycError ? <p className="banner banner-bad">{kycError}</p> : null}
         <Outlet />
       </div>
     </div>

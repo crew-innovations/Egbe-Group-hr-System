@@ -27,6 +27,7 @@ const ClientPeople = lazy(() => import('./screens/ClientOps').then((m) => ({ def
 const Clients = lazy(() => import('./screens/Clients').then((m) => ({ default: m.Clients })));
 const ClientRequests = lazy(() => import('./screens/ClientRequests').then((m) => ({ default: m.ClientRequests })));
 const ClientShell = lazy(() => import('./screens/ClientShell').then((m) => ({ default: m.ClientShell })));
+const ClientKyc = lazy(() => import('./screens/ClientKyc').then((m) => ({ default: m.ClientKyc })));
 const ClientTimesheets = lazy(() => import('./screens/ClientTimesheets').then((m) => ({ default: m.ClientTimesheets })));
 const Contract = lazy(() => import('./screens/Contract').then((m) => ({ default: m.Contract })));
 const Contracts = lazy(() => import('./screens/Contracts').then((m) => ({ default: m.Contracts })));
@@ -190,6 +191,7 @@ export function App() {
         </Route>
         <Route path="/client" element={<Gate portal="client"><ClientShell /></Gate>}>
           <Route index element={<ClientHome />} />
+          <Route path="kyc" element={<ClientKyc />} />
           <Route path="profile" element={<ClientProfile />} />
           <Route path="people" element={<ClientPeople />} />
           <Route path="job-orders" element={<ClientJobOrders />} />

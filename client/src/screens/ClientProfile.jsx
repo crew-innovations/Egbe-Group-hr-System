@@ -9,9 +9,6 @@ import { PageSkeleton } from './Skeleton';
 const docTypes = [
   { value: 'trade_licence', label: 'Trade licence' },
   { value: 'trn_certificate', label: 'TRN certificate' },
-  { value: 'trade_name', label: 'Trade name' },
-  { value: 'mou', label: 'MOU' },
-  { value: 'other', label: 'Other' },
 ];
 
 const blankDoc = { type: 'trade_licence', number: '', expiry: '', fileName: '', fileData: '' };
