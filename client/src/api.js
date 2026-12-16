@@ -182,6 +182,10 @@ export const api = {
   resetPassword: (body) => request('/auth/reset', { method: 'POST', body, portal: body?.portal }),
   stats: () => request('/stats', { cache: true }),
   statsNav: () => request('/stats/nav', { cache: true }),
+  markNavSeen: (keys) => request('/stats/nav/seen', {
+    method: 'POST',
+    body: { keys: Array.isArray(keys) ? keys : [keys] },
+  }),
   onboarding: (params) => {
     const query = new URLSearchParams();
     Object.entries(params || {}).forEach(([key, value]) => {
@@ -672,6 +676,7 @@ export const api = {
   recruitmentInterviews: () => request('/recruitment/interviews'),
   createRecruitmentInterview: (body) => request('/recruitment/interviews', { method: 'POST', body }),
   updateRecruitmentInterview: (id, body) => request(`/recruitment/interviews/${id}`, { method: 'PATCH', body }),
+  emailRecruitmentInterviewCandidate: (id) => request(`/recruitment/interviews/${id}/email-candidate`, { method: 'POST', body: {} }),
   recruitmentPlacements: () => request('/recruitment/placements'),
   updateRecruitmentPlacement: (id, body) => request(`/recruitment/placements/${id}`, { method: 'PATCH', body }),
   recruitmentAgreements: () => request('/recruitment/agreements'),

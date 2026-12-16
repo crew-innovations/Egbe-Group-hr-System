@@ -6,6 +6,7 @@ import { query } from './db.js';
 import { writeAudit } from './audit.js';
 import { createNotification, notifyOfficeCap } from './notify.js';
 import { companyFromSettings, getSettings, money, moneyText } from './settings.js';
+import { sendMailSafe } from './mail.js';
 import { parseCvFile, toAnonymousShareProfile } from './cvParse.js';
 import {
   buildRecruitmentAgreementPdf,
@@ -217,9 +218,145 @@ function mapInterview(row, { internal = false } = {}) {
     updatedAt: row.updated_at,
     requestReference: row.request_reference || '',
     clientName: row.client_name || '',
+    jobTitle: row.job_title || row.request_title || '',
+    requestTitle: row.request_title || '',
   };
-  if (internal) base.internalNotes = row.internal_notes || '';
+  if (internal) {
+    base.internalNotes = row.internal_notes || '';
+    base.candidateId = row.candidate_id || null;
+    base.candidateName = row.candidate_name || '';
+    base.candidateEmail = row.candidate_email || '';
+    base.candidateNotifiedAt = row.candidate_notified_at || null;
+  }
   return base;
+}
+
+function formatInterviewWhen(row) {
+  if (row.scheduled_at || row.scheduledAt) {
+    const raw = row.scheduled_at || row.scheduledAt;
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleString('en-GB', {
+        weekday: 'short',
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+    return String(raw).slice(0, 16).replace('T', ' ');
+  }
+  const date = row.preferred_date || row.preferredDate || '';
+  const time = row.preferred_time || row.preferredTime || '';
+  return [date, time].filter(Boolean).join(' ') || 'To be confirmed';
+}
+
+async function emailCandidateInterviewInvite({ interview, candidate, request, notifyClient = true }) {
+  const to = String(candidate?.email || '').trim();
+  if (!to) {
+    const err = new Error('This candidate has no email on their profile. Add an email under Candidates first.');
+    err.code = 'NO_CANDIDATE_EMAIL';
+    throw err;
+  }
+  const settings = await getSettings().catch(() => ({}));
+  const company = companyFromSettings(settings);
+  const brand = company.name || company.legal || 'EGBE';
+  const role = request?.job_title || request?.title || interview.jobTitle || 'the open role';
+  const typeLabel = String(interview.interview_type || interview.interviewType || 'online').replace(/_/g, ' ');
+  const when = formatInterviewWhen(interview);
+  const tz = interview.timezone || 'Asia/Dubai';
+  const location = interview.location || '';
+  const platform = interview.meeting_platform || interview.meetingPlatform || '';
+  const link = interview.meeting_link || interview.meetingLink || '';
+  const interviewer = [interview.interviewer_name || interview.interviewerName, interview.interviewer_designation || interview.interviewerDesignation]
+    .filter(Boolean)
+    .join(', ');
+  const instructions = interview.instructions || '';
+  const ref = interview.interview_reference || interview.interviewReference || '';
+  const candidateName = candidate.name || 'Candidate';
+
+  const lines = [
+    `Hello ${candidateName},`,
+    '',
+    `${brand} has scheduled an interview with you for: ${role}.`,
+    '',
+    `Reference: ${ref}`,
+    `Type: ${typeLabel}`,
+    `When: ${when} (${tz})`,
+  ];
+  if (location) lines.push(`Location / office: ${location}`);
+  if (platform) lines.push(`Platform: ${platform}`);
+  if (link) lines.push(`Meeting link: ${link}`);
+  if (interviewer) lines.push(`Interviewer: ${interviewer}`);
+  if (instructions) {
+    lines.push('', 'Instructions:', instructions);
+  }
+  lines.push(
+    '',
+    'Please reply to confirm you can attend, or tell us if you need to reschedule.',
+    '',
+    `Regards,`,
+    brand,
+  );
+  const text = lines.join('\n');
+  const html = `<p>Hello ${escapeHtml(candidateName)},</p>
+<p><strong>${escapeHtml(brand)}</strong> has scheduled an interview with you for: <strong>${escapeHtml(role)}</strong>.</p>
+<ul>
+<li><strong>Reference:</strong> ${escapeHtml(ref)}</li>
+<li><strong>Type:</strong> ${escapeHtml(typeLabel)}</li>
+<li><strong>When:</strong> ${escapeHtml(when)} (${escapeHtml(tz)})</li>
+${location ? `<li><strong>Location / office:</strong> ${escapeHtml(location)}</li>` : ''}
+${platform ? `<li><strong>Platform:</strong> ${escapeHtml(platform)}</li>` : ''}
+${link ? `<li><strong>Meeting link:</strong> <a href="${escapeHtml(link)}">${escapeHtml(link)}</a></li>` : ''}
+${interviewer ? `<li><strong>Interviewer:</strong> ${escapeHtml(interviewer)}</li>` : ''}
+</ul>
+${instructions ? `<p><strong>Instructions</strong><br/>${escapeHtml(instructions).replace(/\n/g, '<br/>')}</p>` : ''}
+<p>Please reply to confirm you can attend, or tell us if you need to reschedule.</p>
+<p>Regards,<br/>${escapeHtml(brand)}</p>`;
+
+  const mailed = await sendMailSafe({
+    to,
+    subject: `Interview invitation — ${role} (${ref})`,
+    text,
+    html,
+  });
+  if (mailed.skipped) {
+    const err = new Error('Email is not configured. Open Settings and enter SMTP host, user, and password.');
+    err.code = 'SMTP_NOT_CONFIGURED';
+    throw err;
+  }
+  if (!mailed.ok) {
+    const err = new Error(mailed.error || 'Could not send the interview email.');
+    err.code = 'MAIL_FAILED';
+    throw err;
+  }
+
+  await query(
+    `UPDATE recruitment_interviews SET candidate_notified_at = now(), updated_at = now() WHERE id = $1`,
+    [interview.id],
+  );
+
+  if (notifyClient && (interview.client_id || request?.client_id)) {
+    const clientId = interview.client_id || request.client_id;
+    const requestId = interview.recruitment_request_id || request?.id;
+    await notifyClientUsers(clientId, {
+      title: 'Interview scheduled with candidate',
+      body: `${ref} · ${when}`,
+      link: requestId ? `/client/recruitment/requests/${requestId}` : '/client/recruitment/finance',
+      kind: 'request',
+    }).catch(() => {});
+  }
+
+  return { ok: true, to };
+}
+
+function escapeHtml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function mapAgreement(row) {
@@ -1180,13 +1317,33 @@ export function registerRecruitmentRoutes(app, ctx) {
     res.download(filePath, row.cv_name || 'cv.pdf');
   });
 
+  async function loadInterviewDetail(id) {
+    const result = await query(
+      `SELECT i.*, s.anonymous_code, s.candidate_id, s.client_id, s.recruitment_request_id,
+              c.name AS candidate_name, c.email AS candidate_email,
+              r.request_reference, r.job_title AS request_title, r.title AS job_title,
+              cl.legal_name AS client_name
+       FROM recruitment_interviews i
+       JOIN recruitment_submissions s ON s.id = i.submission_id
+       JOIN candidates c ON c.id = s.candidate_id
+       JOIN recruitment_requests r ON r.id = s.recruitment_request_id
+       JOIN clients cl ON cl.id = s.client_id
+       WHERE i.id = $1`,
+      [id],
+    );
+    return result.rows[0] || null;
+  }
+
   // ─── Interviews ──────────────────────────────────────────────
   app.get('/api/recruitment/interviews', async (req, res) => {
     requireRecruitmentRead(req.user);
     const result = await query(
-      `SELECT i.*, s.anonymous_code, r.request_reference, cl.legal_name AS client_name
+      `SELECT i.*, s.anonymous_code, s.candidate_id, c.name AS candidate_name, c.email AS candidate_email,
+              r.request_reference, r.job_title AS request_title, r.title AS job_title,
+              cl.legal_name AS client_name
        FROM recruitment_interviews i
        JOIN recruitment_submissions s ON s.id = i.submission_id
+       JOIN candidates c ON c.id = s.candidate_id
        JOIN recruitment_requests r ON r.id = s.recruitment_request_id
        JOIN clients cl ON cl.id = s.client_id
        ORDER BY COALESCE(i.scheduled_at, i.created_at) DESC
@@ -1264,18 +1421,15 @@ export function registerRecruitmentRoutes(app, ctx) {
         kind: 'request',
       });
     }
-    const full = await query(
-      `SELECT i.*, s.anonymous_code FROM recruitment_interviews i
-       JOIN recruitment_submissions s ON s.id = i.submission_id WHERE i.id = $1`,
-      [row.id],
-    );
-    res.status(201).json({ interview: mapInterview(full.rows[0], { internal: !isClient }) });
+    const full = await loadInterviewDetail(row.id);
+    res.status(201).json({ interview: mapInterview(full, { internal: !isClient }) });
   });
 
   app.patch('/api/recruitment/interviews/:id', async (req, res) => {
     const isClient = req.user?.portal === 'client';
     const found = await query(
-      `SELECT i.*, s.client_id, s.anonymous_code, s.recruitment_request_id, s.id AS submission_id
+      `SELECT i.*, s.client_id, s.anonymous_code, s.recruitment_request_id, s.id AS submission_id,
+              s.candidate_id
        FROM recruitment_interviews i
        JOIN recruitment_submissions s ON s.id = i.submission_id
        WHERE i.id = $1`,
@@ -1324,16 +1478,6 @@ export function registerRecruitmentRoutes(app, ctx) {
       params.push(JSON.stringify(asJson(req.body.feedback)));
       sets.push(`feedback = $${params.length}::jsonb`);
     }
-    if (req.body.scheduledAt !== undefined && req.body.scheduledAt) {
-      params[params.length - (sets[sets.length - 1]?.includes('scheduled_at') ? 1 : 0)];
-    }
-    // Fix scheduledAt as datetime when provided as ISO
-    if (req.body.scheduledAt !== undefined) {
-      const idx = sets.findIndex((s) => s.startsWith('scheduled_at'));
-      if (idx >= 0) {
-        // already pushed as string; OK for MySQL DATETIME via adapter
-      }
-    }
 
     if (req.body.clientConfirmation === 'confirmed' || req.body.candidateConfirmation === 'confirmed') {
       const clientConf = req.body.clientConfirmation || current.client_confirmation;
@@ -1366,12 +1510,77 @@ export function registerRecruitmentRoutes(app, ctx) {
       );
     }
 
-    const updated = await query(
-      `SELECT i.*, s.anonymous_code FROM recruitment_interviews i
-       JOIN recruitment_submissions s ON s.id = i.submission_id WHERE i.id = $1`,
-      [current.id],
+    const notifyCandidate = !isClient && (
+      req.body.notifyCandidate === true
+      || req.body.notifyCandidate === '1'
+      || req.body.notifyCandidate === 'true'
     );
-    res.json({ interview: mapInterview(updated.rows[0], { internal: !isClient }) });
+
+    let mailMeta = null;
+    if (notifyCandidate) {
+      const detail = await loadInterviewDetail(current.id);
+      if (!detail) throw new HttpError(404, 'That interview was not found.');
+      if (!detail.scheduled_at && !(req.body.scheduledAt || detail.preferred_date)) {
+        throw new HttpError(400, 'Set a scheduled date/time before emailing the candidate.');
+      }
+      try {
+        mailMeta = await emailCandidateInterviewInvite({
+          interview: detail,
+          candidate: { name: detail.candidate_name, email: detail.candidate_email },
+          request: {
+            id: detail.recruitment_request_id,
+            client_id: detail.client_id,
+            job_title: detail.request_title || detail.job_title,
+            title: detail.job_title,
+          },
+        });
+      } catch (err) {
+        if (err.code === 'NO_CANDIDATE_EMAIL' || err.code === 'SMTP_NOT_CONFIGURED' || err.code === 'MAIL_FAILED') {
+          throw new HttpError(400, err.message);
+        }
+        throw err;
+      }
+    }
+
+    const updated = await loadInterviewDetail(current.id);
+    res.json({
+      interview: mapInterview(updated, { internal: !isClient }),
+      candidateEmailed: Boolean(mailMeta?.ok),
+      candidateEmail: mailMeta?.to || null,
+    });
+  });
+
+  app.post('/api/recruitment/interviews/:id/email-candidate', async (req, res) => {
+    requireRecruitmentWrite(req.user);
+    if (req.user.portal === 'client') throw new HttpError(403, 'Only office staff can email candidates.');
+    const detail = await loadInterviewDetail(req.params.id);
+    if (!detail) throw new HttpError(404, 'That interview was not found.');
+    if (!detail.scheduled_at && !detail.preferred_date) {
+      throw new HttpError(400, 'Set a scheduled date/time before emailing the candidate.');
+    }
+    try {
+      const mailed = await emailCandidateInterviewInvite({
+        interview: detail,
+        candidate: { name: detail.candidate_name, email: detail.candidate_email },
+        request: {
+          id: detail.recruitment_request_id,
+          client_id: detail.client_id,
+          job_title: detail.request_title || detail.job_title,
+          title: detail.job_title,
+        },
+      });
+      const updated = await loadInterviewDetail(detail.id);
+      res.json({
+        ok: true,
+        candidateEmail: mailed.to,
+        interview: mapInterview(updated, { internal: true }),
+      });
+    } catch (err) {
+      if (err.code === 'NO_CANDIDATE_EMAIL' || err.code === 'SMTP_NOT_CONFIGURED' || err.code === 'MAIL_FAILED') {
+        throw new HttpError(400, err.message);
+      }
+      throw err;
+    }
   });
 
   // ─── Client review actions ───────────────────────────────────

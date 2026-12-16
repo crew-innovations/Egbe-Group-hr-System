@@ -12,6 +12,7 @@ export function RecruitmentInterviews() {
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
   const [form, setForm] = useState({});
+  const [saving, setSaving] = useState(false);
 
   function load() {
     api.recruitmentInterviews()
@@ -24,21 +25,64 @@ export function RecruitmentInterviews() {
     load();
   }, [user]);
 
+  async function saveInterview({ notifyCandidate = false } = {}) {
+    setSaving(true);
+    setError('');
+    try {
+      const result = await api.updateRecruitmentInterview(selected.id, {
+        ...form,
+        notifyCandidate,
+      });
+      if (notifyCandidate && result.candidateEmailed) {
+        setError('');
+      }
+      setSelected(null);
+      load();
+      window.dispatchEvent(new Event('egbe-queues'));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function emailOnly() {
+    setSaving(true);
+    setError('');
+    try {
+      await api.emailRecruitmentInterviewCandidate(selected.id);
+      load();
+      const refreshed = await api.recruitmentInterviews();
+      const next = (refreshed.interviews || []).find((row) => row.id === selected.id);
+      if (next) {
+        setSelected(next);
+        setForm((current) => ({ ...current }));
+      }
+      window.dispatchEvent(new Event('egbe-queues'));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (!user.caps.recruitmentRead && !user.caps.candidateRead) {
     return <p className="page">{t('You do not have access to this screen.')}</p>;
   }
+
+  const canWrite = Boolean(user.caps.recruitmentWrite);
 
   return (
     <ListShell
       eyebrow={t('Recruitment')}
       title={t('Interviews')}
-      lede={t('Online and physical interviews — confirmations, attendance, and feedback.')}
+      lede={t('Schedule client interview requests and email the candidate at the address on their profile.')}
       stats={[
         { key: 'all', label: 'Interviews', value: rows.length, tone: 'green' },
         {
           key: 'open',
-          label: 'Open',
-          value: rows.filter((r) => !['completed', 'cancelled', 'no_show'].includes(String(r.attendanceStatus || ''))).length,
+          label: 'Need schedule',
+          value: rows.filter((r) => !r.scheduledAt).length,
           tone: 'amber',
         },
       ]}
@@ -58,6 +102,7 @@ export function RecruitmentInterviews() {
                 <th>{t('Candidate')}</th>
                 <th>{t('Type')}</th>
                 <th>{t('When')}</th>
+                <th>{t('Email')}</th>
                 <th>{t('Attendance')}</th>
                 <th>{t('Result')}</th>
                 <th />
@@ -67,9 +112,20 @@ export function RecruitmentInterviews() {
               {rows.map((row) => (
                 <tr key={row.id}>
                   <td><strong>{row.interviewReference}</strong><div className="hint">R{row.roundNumber}</div></td>
-                  <td>{row.anonymousCode}<div className="hint">{row.clientName}</div></td>
+                  <td>
+                    {row.candidateName || row.anonymousCode}
+                    <div className="hint">{row.clientName}</div>
+                    {row.candidateEmail ? <div className="hint">{row.candidateEmail}</div> : (
+                      <div className="hint">{t('No email on candidate profile')}</div>
+                    )}
+                  </td>
                   <td>{row.interviewType}</td>
-                  <td>{row.scheduledAt ? String(row.scheduledAt).slice(0, 16) : `${row.preferredDate} ${row.preferredTime}`}</td>
+                  <td>{row.scheduledAt ? String(row.scheduledAt).slice(0, 16) : `${row.preferredDate || ''} ${row.preferredTime || ''}`.trim() || '—'}</td>
+                  <td>
+                    {row.candidateNotifiedAt
+                      ? <span className="hint">{t('Sent')} {String(row.candidateNotifiedAt).slice(0, 16)}</span>
+                      : <span className="hint">{t('Not sent')}</span>}
+                  </td>
                   <td>{String(row.attendanceStatus || '').replace(/_/g, ' ')}</td>
                   <td>{row.result || '—'}</td>
                   <td>
@@ -78,11 +134,14 @@ export function RecruitmentInterviews() {
                       type="button"
                       onClick={() => {
                         setSelected(row);
+                        setError('');
                         setForm({
                           scheduledAt: row.scheduledAt ? String(row.scheduledAt).slice(0, 16) : '',
                           location: row.location || '',
                           meetingLink: row.meetingLink || '',
                           meetingPlatform: row.meetingPlatform || '',
+                          interviewerName: row.interviewerName || '',
+                          instructions: row.instructions || '',
                           candidateConfirmation: row.candidateConfirmation || 'awaiting',
                           clientConfirmation: row.clientConfirmation || 'awaiting',
                           attendanceStatus: row.attendanceStatus || 'awaiting_confirmation',
@@ -102,6 +161,11 @@ export function RecruitmentInterviews() {
 
       {selected ? (
         <SectionCard title={`${t('Coordinate')} ${selected.interviewReference}`}>
+          <p className="hint">
+            {selected.candidateName || selected.anonymousCode}
+            {selected.candidateEmail ? ` · ${selected.candidateEmail}` : ` · ${t('Add an email on the candidate profile before sending an invite.')}`}
+            {selected.candidateNotifiedAt ? ` · ${t('Last emailed')} ${String(selected.candidateNotifiedAt).slice(0, 16)}` : ''}
+          </p>
           <div className="form-grid">
             <label>{t('Scheduled at')}
               <input type="datetime-local" value={form.scheduledAt || ''} onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })} />
@@ -114,6 +178,12 @@ export function RecruitmentInterviews() {
             </label>
             <label>{t('Meeting link')}
               <input value={form.meetingLink || ''} onChange={(e) => setForm({ ...form, meetingLink: e.target.value })} />
+            </label>
+            <label>{t('Interviewer')}
+              <input value={form.interviewerName || ''} onChange={(e) => setForm({ ...form, interviewerName: e.target.value })} />
+            </label>
+            <label>{t('Instructions')}
+              <textarea rows={2} value={form.instructions || ''} onChange={(e) => setForm({ ...form, instructions: e.target.value })} />
             </label>
             <label>{t('Candidate confirmation')}
               <select value={form.candidateConfirmation} onChange={(e) => setForm({ ...form, candidateConfirmation: e.target.value })}>
@@ -146,21 +216,36 @@ export function RecruitmentInterviews() {
             </label>
           </div>
           <div className="form-actions">
-            <button
-              className="button"
-              type="button"
-              onClick={async () => {
-                try {
-                  await api.updateRecruitmentInterview(selected.id, form);
-                  setSelected(null);
-                  load();
-                } catch (err) {
-                  setError(err.message);
-                }
-              }}
-            >
-              {t('Save')}
-            </button>
+            {canWrite ? (
+              <>
+                <button
+                  className="button"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => saveInterview({ notifyCandidate: true })}
+                >
+                  {t('Save & email candidate')}
+                </button>
+                <button
+                  className="button button-quiet"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => saveInterview({ notifyCandidate: false })}
+                >
+                  {t('Save')}
+                </button>
+                {selected.scheduledAt || form.scheduledAt ? (
+                  <button
+                    className="button button-quiet"
+                    type="button"
+                    disabled={saving || !selected.candidateEmail}
+                    onClick={emailOnly}
+                  >
+                    {t('Email candidate again')}
+                  </button>
+                ) : null}
+              </>
+            ) : null}
             <button className="button button-quiet" type="button" onClick={() => setSelected(null)}>{t('Close')}</button>
           </div>
         </SectionCard>

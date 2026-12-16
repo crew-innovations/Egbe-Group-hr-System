@@ -303,18 +303,40 @@ function profileSkills(value) {
 function profileBlocks(value) {
   if (!value) return [];
   if (Array.isArray(value)) {
-    return value.slice(0, 4).map((item) => {
-      if (typeof item === 'string') return { title: item, meta: '', detail: '' };
+    return value.slice(0, 12).map((item) => {
+      if (typeof item === 'string') return { title: item, meta: '', bullets: [] };
       return {
         title: item.title || item.degree || item.name || '—',
         meta: [item.company || item.school, item.dates].filter(Boolean).join(' · '),
-        detail: Array.isArray(item.bullets) ? item.bullets.slice(0, 2).join(' · ') : '',
+        bullets: Array.isArray(item.bullets)
+          ? item.bullets.map((b) => String(b || '').trim()).filter(Boolean).slice(0, 10)
+          : [],
       };
     });
   }
   const text = String(value).trim();
   if (!text) return [];
-  return text.split(/\n+/).filter(Boolean).slice(0, 4).map((line) => ({ title: line, meta: '', detail: '' }));
+  return text.split(/\n{2,}/).map((chunk) => chunk.trim()).filter(Boolean).slice(0, 12).map((chunk) => {
+    const lines = chunk.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return { title: '—', meta: '', bullets: [] };
+    let title = lines[0];
+    let meta = '';
+    let bulletStart = 1;
+    const headParts = title.split(/\s+[—–-]\s+/).map((p) => p.trim()).filter(Boolean);
+    if (headParts.length >= 2 && !/^[-*•]/.test(lines[0])) {
+      title = headParts[0];
+      meta = headParts.slice(1).join(' · ');
+    }
+    if (lines[1] && /\b((?:19|20)\d{2}|present|current)\b/i.test(lines[1]) && lines[1].length < 60 && !/^[-*•]/.test(lines[1])) {
+      meta = [meta, lines[1]].filter(Boolean).join(' · ');
+      bulletStart = 2;
+    }
+    const bullets = lines.slice(bulletStart)
+      .map((line) => line.replace(/^[-*•·]+\s*/, '').trim())
+      .filter(Boolean)
+      .slice(0, 10);
+    return { title, meta, bullets };
+  });
 }
 
 function shortText(value, max = 220) {
@@ -340,7 +362,12 @@ export function ClientRecruitmentRequestDetail() {
   const [payingId, setPayingId] = useState(null);
 
   function load() {
-    return api.clientRecruitmentRequest(id).then(setData).catch((err) => setError(err.message));
+    return api.clientRecruitmentRequest(id)
+      .then((payload) => {
+        setData(payload);
+        window.dispatchEvent(new Event('egbe-queues'));
+      })
+      .catch((err) => setError(err.message));
   }
 
   useEffect(() => { load(); }, [id]);
@@ -538,8 +565,14 @@ export function ClientRecruitmentRequestDetail() {
                                 {experience.map((row, i) => (
                                   <li key={`${s.id}-exp-${i}`}>
                                     <strong>{row.title}</strong>
-                                    {row.meta ? <span>{row.meta}</span> : null}
-                                    {row.detail ? <span className="hint">{row.detail}</span> : null}
+                                    {row.meta ? <span className="dossier-entry-meta">{row.meta}</span> : null}
+                                    {row.bullets?.length ? (
+                                      <ul className="dossier-bullets">
+                                        {row.bullets.map((bullet, bi) => (
+                                          <li key={`${s.id}-exp-${i}-b-${bi}`}>{bullet}</li>
+                                        ))}
+                                      </ul>
+                                    ) : null}
                                   </li>
                                 ))}
                               </ul>
@@ -554,7 +587,14 @@ export function ClientRecruitmentRequestDetail() {
                                 {education.map((row, i) => (
                                   <li key={`${s.id}-edu-${i}`}>
                                     <strong>{row.title}</strong>
-                                    {row.meta ? <span>{row.meta}</span> : null}
+                                    {row.meta ? <span className="dossier-entry-meta">{row.meta}</span> : null}
+                                    {row.bullets?.length ? (
+                                      <ul className="dossier-bullets">
+                                        {row.bullets.map((bullet, bi) => (
+                                          <li key={`${s.id}-edu-${i}-b-${bi}`}>{bullet}</li>
+                                        ))}
+                                      </ul>
+                                    ) : null}
                                   </li>
                                 ))}
                               </ul>

@@ -333,7 +333,7 @@ function parseDatedBlocks(lines, { educationMode = false } = {}) {
     const title = stripContactNoise(current.title);
     const company = stripContactNoise(current.company);
     const dates = stripContactNoise(current.dates);
-    const bullets = (current.bullets || []).map(stripContactNoise).filter(Boolean).slice(0, 10);
+    const bullets = (current.bullets || []).map(stripContactNoise).filter(Boolean).slice(0, 14);
     if (!title && !company && !bullets.length) return;
     blocks.push({
       title: title || company || (educationMode ? 'Education' : 'Role'),
@@ -437,13 +437,68 @@ function heuristicBlocks(lines, mode) {
   return parseDatedBlocks(picked, { educationMode: mode === 'education' });
 }
 
-function formatBlocksAsText(blocks) {
+/** Format structured blocks like a CV: heading lines + bullet points. */
+export function formatBlocksAsText(blocks) {
   return (blocks || [])
-    .map((item) => [item.title, item.company || item.school, item.dates, ...(item.bullets || [])]
-      .filter(Boolean)
-      .join(' — '))
+    .map((item) => {
+      const title = String(item.title || item.degree || item.name || '').trim();
+      const org = String(item.company || item.school || '').trim();
+      const dates = String(item.dates || '').trim();
+      const heading = [title, org].filter(Boolean).join(' — ');
+      const lines = [];
+      if (heading) lines.push(heading);
+      if (dates) lines.push(dates);
+      const bullets = Array.isArray(item.bullets) ? item.bullets : [];
+      for (const bullet of bullets) {
+        const text = String(bullet || '').trim();
+        if (!text) continue;
+        lines.push(text.startsWith('•') || text.startsWith('-') || text.startsWith('*')
+          ? text.replace(/^[-*•·]\s*/, '• ')
+          : `• ${text}`);
+      }
+      return lines.join('\n');
+    })
     .filter(Boolean)
-    .join('\n');
+    .join('\n\n');
+}
+
+/**
+ * Parse CV-style textarea text back into structured blocks
+ * (heading, optional dates line, bullet lines).
+ */
+export function parseBlocksFromText(text) {
+  const raw = String(text || '').replace(/\r/g, '\n').trim();
+  if (!raw) return [];
+  const chunks = raw.split(/\n{2,}/).map((c) => c.trim()).filter(Boolean);
+  const blocks = [];
+  for (const chunk of chunks) {
+    const lines = chunk.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) continue;
+    let title = lines[0];
+    let company = '';
+    let dates = '';
+    let bulletStart = 1;
+    const headParts = title.split(/\s+[—–-]\s+/).map((p) => p.trim()).filter(Boolean);
+    if (headParts.length >= 2 && !/^[-*•]/.test(lines[0])) {
+      title = headParts[0];
+      company = headParts.slice(1).join(' — ');
+    }
+    if (lines[1] && DATE_TOKEN_RE.test(lines[1]) && lines[1].length < 60 && !/^[-*•]/.test(lines[1])) {
+      dates = lines[1];
+      bulletStart = 2;
+    }
+    const bullets = lines.slice(bulletStart)
+      .map((line) => line.replace(/^[-*•·]+\s*/, '').trim())
+      .filter(Boolean);
+    blocks.push({
+      title: title.replace(/^[-*•·]+\s*/, ''),
+      company,
+      school: company,
+      dates,
+      bullets,
+    });
+  }
+  return blocks.slice(0, 16);
 }
 
 async function extractTextFromFile(filePath) {
@@ -525,10 +580,12 @@ export function parseCvText(rawText) {
     if (projectLines.length) projects = parseDatedBlocks(projectLines);
   }
 
-  const summary = bulletsFrom(summarySource)
+  const summaryLines = bulletsFrom(summarySource)
     .filter((line) => !looksLikeJobOrEduHeader(line) || summarySource === sections.summary)
-    .slice(0, 8)
-    .join(' ');
+    .slice(0, 8);
+  const summary = summaryLines.length > 1
+    ? summaryLines.map((line) => (line.startsWith('•') ? line : line)).join('\n')
+    : (summaryLines[0] || '');
 
   const scrubbedForMeta = stripContactNoise(raw);
   const profile = {

@@ -955,6 +955,38 @@ const STATS_TTL_MS = 60000;
 const navStatsCache = new Map();
 const NAV_STATS_TTL_MS = 30000;
 
+const NAV_ATTENTION_KEYS = new Set([
+  'recruitmentPendingRequests',
+  'recruitmentPendingSubmissions',
+  'recruitmentAwaitingClient',
+  'recruitmentPendingInterviews',
+  'recruitmentPendingAgreements',
+  'recruitmentOpenInvoices',
+  'recruitmentPendingFinance',
+  'clientAwaitingCandidates',
+  'clientInterviewUpdates',
+  'clientPendingAgreements',
+  'clientOpenInvoices',
+  'clientRequestsAttention',
+  'clientFeesAttention',
+]);
+
+async function loadNavSeenMap(userId) {
+  const result = await query(
+    `SELECT attention_key, seen_at FROM nav_attention_seen WHERE user_id = $1`,
+    [userId],
+  );
+  const map = {};
+  for (const row of result.rows) map[row.attention_key] = row.seen_at;
+  return map;
+}
+
+function unseenSinceSql(columnSql, seenAt, params) {
+  if (!seenAt) return '';
+  params.push(seenAt);
+  return ` AND ${columnSql} > $${params.length}`;
+}
+
 function normal(value) {
   return String(value || '').replace(/\s+/g, '').toUpperCase();
 }
@@ -1543,7 +1575,70 @@ export function registerRoutes(app) {
   });
 
   // Lightweight badge counts for the sidebar — no full worker hydration.
+  // Recruitment/client badges are "unattended" only: items newer than the user's last tab visit.
   app.get('/api/stats/nav', async (req, res) => {
+    if (!req.user) throw new HttpError(401, 'Sign in required.');
+    const seen = await loadNavSeenMap(req.user.id);
+
+    // Client portal: recruitment attention counts for their company only.
+    if (req.user.portal === 'client' && req.user.clientId) {
+      const cacheKey = `nav:client:${req.user.clientId}:${req.user.id}`;
+      const cached = navStatsCache.get(cacheKey);
+      if (cached && Date.now() - cached.at < NAV_STATS_TTL_MS) {
+        return res.json(cached.payload);
+      }
+      const clientId = req.user.clientId;
+      const reqSeen = seen.clientRequestsAttention || seen.clientAwaitingCandidates;
+      const feeSeen = seen.clientFeesAttention || seen.clientPendingAgreements;
+      const candParams = [clientId];
+      const candSince = unseenSinceSql('COALESCE(shared_at, updated_at, created_at)', reqSeen, candParams);
+      const intParams = [clientId];
+      const intSince = unseenSinceSql('COALESCE(i.updated_at, i.scheduled_at, i.created_at)', reqSeen, intParams);
+      const agrParams = [clientId];
+      const agrSince = unseenSinceSql('COALESCE(updated_at, created_at)', feeSeen, agrParams);
+      const invParams = [clientId];
+      const invSince = unseenSinceSql('COALESCE(updated_at, created_at)', feeSeen, invParams);
+
+      const [awaitingCandidates, pendingAgreements, openInvoices, interviewUpdates] = await Promise.all([
+        query(
+          `SELECT COUNT(*)::int AS count FROM recruitment_submissions
+           WHERE client_id = $1 AND approval_status = 'shared' AND client_status = 'awaiting_review'${candSince}`,
+          candParams,
+        ),
+        query(
+          `SELECT COUNT(*)::int AS count FROM recruitment_agreements
+           WHERE client_id = $1 AND status = 'pending_acceptance'${agrSince}`,
+          agrParams,
+        ),
+        query(
+          `SELECT COUNT(*)::int AS count FROM recruitment_invoices
+           WHERE client_id = $1 AND status IN ('issued','awaiting_payment','partially_paid','overdue')${invSince}`,
+          invParams,
+        ),
+        query(
+          `SELECT COUNT(*)::int AS count
+           FROM recruitment_interviews i
+           JOIN recruitment_submissions s ON s.id = i.submission_id
+           WHERE s.client_id = $1
+             AND i.scheduled_at IS NOT NULL
+             AND i.attendance_status IN ('awaiting_confirmation','both_confirmed')
+             AND i.client_confirmation = 'awaiting'${intSince}`,
+          intParams,
+        ),
+      ]);
+      const payload = {
+        clientAwaitingCandidates: awaitingCandidates.rows[0].count,
+        clientPendingAgreements: pendingAgreements.rows[0].count,
+        clientOpenInvoices: openInvoices.rows[0].count,
+        clientInterviewUpdates: interviewUpdates.rows[0].count,
+        clientFeesAttention: pendingAgreements.rows[0].count + openInvoices.rows[0].count,
+        clientRequestsAttention: awaitingCandidates.rows[0].count + interviewUpdates.rows[0].count,
+      };
+      navStatsCache.set(cacheKey, { at: Date.now(), payload });
+      res.set('Cache-Control', 'private, max-age=15');
+      return res.json(payload);
+    }
+
     requirePortal(req.user);
     const cacheKey = `nav:${req.user.id}:${req.user.role}`;
     const cached = navStatsCache.get(cacheKey);
@@ -1587,6 +1682,72 @@ export function registerRoutes(app) {
       idx.pendingAllowances = tasks.length;
       tasks.push(query(`SELECT COUNT(*)::int AS count FROM allowance_claims WHERE status = 'requested'`));
     }
+    if (req.user.caps.recruitmentRead || req.user.caps.candidateRead) {
+      const reqParams = [];
+      const reqSince = unseenSinceSql('COALESCE(updated_at, created_at)', seen.recruitmentPendingRequests, reqParams);
+      idx.recruitmentPendingRequests = tasks.length;
+      tasks.push(query(
+        `SELECT COUNT(*)::int AS count FROM recruitment_requests
+         WHERE status IN ('submitted','under_review','changes_requested')${reqSince}`,
+        reqParams,
+      ));
+
+      const subParams = [];
+      const subSince = unseenSinceSql('COALESCE(updated_at, created_at)', seen.recruitmentPendingSubmissions, subParams);
+      idx.recruitmentPendingSubmissions = tasks.length;
+      tasks.push(query(
+        `SELECT COUNT(*)::int AS count FROM recruitment_submissions
+         WHERE approval_status = 'pending_approval'${subSince}`,
+        subParams,
+      ));
+
+      const awaitParams = [];
+      const awaitSince = unseenSinceSql(
+        'COALESCE(shared_at, updated_at, created_at)',
+        seen.recruitmentAwaitingClient || seen.recruitmentPendingSubmissions,
+        awaitParams,
+      );
+      idx.recruitmentAwaitingClient = tasks.length;
+      tasks.push(query(
+        `SELECT COUNT(*)::int AS count FROM recruitment_submissions
+         WHERE approval_status = 'shared' AND client_status = 'awaiting_review'${awaitSince}`,
+        awaitParams,
+      ));
+
+      const intParams = [];
+      const intSince = unseenSinceSql('COALESCE(created_at, updated_at)', seen.recruitmentPendingInterviews, intParams);
+      idx.recruitmentPendingInterviews = tasks.length;
+      tasks.push(query(
+        `SELECT COUNT(*)::int AS count FROM recruitment_interviews
+         WHERE scheduled_at IS NULL
+           AND attendance_status NOT IN ('completed','cancelled','client_cancelled','candidate_cancelled')${intSince}`,
+        intParams,
+      ));
+    }
+    if (req.user.caps.recruitmentRead || req.user.caps.recruitmentFinance) {
+      const feeSeen = seen.recruitmentPendingFinance || seen.recruitmentPendingAgreements;
+      const agrParams = [];
+      const agrSince = unseenSinceSql('COALESCE(updated_at, created_at)', feeSeen, agrParams);
+      idx.recruitmentPendingAgreements = tasks.length;
+      tasks.push(query(
+        `SELECT COUNT(*)::int AS count FROM recruitment_agreements
+         WHERE status = 'pending_acceptance'${agrSince}`,
+        agrParams,
+      ));
+
+      const invParams = [];
+      const invSince = unseenSinceSql(
+        'COALESCE(updated_at, created_at)',
+        seen.recruitmentPendingFinance || seen.recruitmentOpenInvoices,
+        invParams,
+      );
+      idx.recruitmentOpenInvoices = tasks.length;
+      tasks.push(query(
+        `SELECT COUNT(*)::int AS count FROM recruitment_invoices
+         WHERE status IN ('issued','awaiting_payment','partially_paid','overdue')${invSince}`,
+        invParams,
+      ));
+    }
 
     const results = await Promise.all(tasks);
     const countAt = (key) => (idx[key] != null ? results[idx[key]].rows[0].count : 0);
@@ -1600,10 +1761,43 @@ export function registerRoutes(app) {
       pendingAdvances: countAt('pendingAdvances'),
       pendingExpenses: countAt('pendingExpenses'),
       pendingAllowances: countAt('pendingAllowances'),
+      recruitmentPendingRequests: countAt('recruitmentPendingRequests'),
+      recruitmentPendingSubmissions: countAt('recruitmentPendingSubmissions'),
+      recruitmentAwaitingClient: countAt('recruitmentAwaitingClient'),
+      recruitmentPendingInterviews: countAt('recruitmentPendingInterviews'),
+      recruitmentPendingAgreements: countAt('recruitmentPendingAgreements'),
+      recruitmentOpenInvoices: countAt('recruitmentOpenInvoices'),
+      recruitmentPendingFinance:
+        countAt('recruitmentPendingAgreements') + countAt('recruitmentOpenInvoices'),
     };
     navStatsCache.set(cacheKey, { at: Date.now(), payload });
     res.set('Cache-Control', 'private, max-age=15');
     res.json(payload);
+  });
+
+  app.post('/api/stats/nav/seen', async (req, res) => {
+    if (!req.user) throw new HttpError(401, 'Sign in required.');
+    const keys = Array.isArray(req.body?.keys) ? req.body.keys : [req.body?.key].filter(Boolean);
+    const allowed = keys.map((k) => String(k || '').trim()).filter((k) => NAV_ATTENTION_KEYS.has(k));
+    if (!allowed.length) throw new HttpError(400, 'No valid attention keys.');
+
+    for (const key of allowed) {
+      await query(
+        `INSERT INTO nav_attention_seen (user_id, attention_key, seen_at)
+         VALUES ($1, $2, now())
+         ON DUPLICATE KEY UPDATE seen_at = now()`,
+        [req.user.id, key],
+      );
+    }
+
+    // Drop cached badge payloads for this user so the next poll is fresh.
+    for (const cacheKey of [...navStatsCache.keys()]) {
+      if (String(cacheKey).includes(`:${req.user.id}`) || String(cacheKey).startsWith(`nav:${req.user.id}:`)) {
+        navStatsCache.delete(cacheKey);
+      }
+    }
+
+    res.json({ ok: true, keys: allowed });
   });
 
   app.get('/api/notifications/unread', async (req, res) => {

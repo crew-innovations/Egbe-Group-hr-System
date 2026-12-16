@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { api } from '../api';
-import { useAuth } from '../auth';
-import { LangToggle, useT } from '../i18n';
+import { useT } from '../i18n';
 import { Icon } from '../icons';
-import { NotificationsBell } from './NotificationsBell';
+import { PortalTopBar } from '../components/PortalTopBar';
 
 const items = [
   { to: '/me', end: true, labelKey: 'nav.home', icon: 'home' },
@@ -30,7 +29,6 @@ const primaryMobile = [
 const morePaths = ['/me/attendance', '/me/timesheets', '/me/profile', '/me/account', '/me/documents', '/me/letters', '/me/announcements'];
 
 export function MeShell() {
-  const { user, signOut } = useAuth();
   const { t } = useT();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('egbe-me-side') === '1');
@@ -106,22 +104,7 @@ export function MeShell() {
       </aside>
 
       <div className="main me-main">
-        <header className="top">
-          <div className="who">
-            <div>
-              <strong>{user.name}</strong>
-              <small>{t('login.workerEyebrow')} · {t('app.name')}</small>
-            </div>
-          </div>
-          <div className="top-actions">
-            <LangToggle />
-            <NotificationsBell />
-            <button className="button button-quiet" type="button" onClick={signOut}>
-              <Icon name="signout" />
-              <span className="me-signout-label">{t('nav.signOut')}</span>
-            </button>
-          </div>
-        </header>
+        <PortalTopBar title={t('app.portalWorker')} />
         <div className="me-content">
           <Outlet />
         </div>

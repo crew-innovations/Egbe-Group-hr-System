@@ -403,6 +403,14 @@ CREATE TABLE IF NOT EXISTS notifications (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX notifications_user_unread ON notifications (user_id, created_at);
+CREATE TABLE IF NOT EXISTS nav_attention_seen (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  attention_key VARCHAR(64) NOT NULL,
+  seen_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY nav_attention_seen_user_key (user_id, attention_key),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS leave_requests (
   id INT AUTO_INCREMENT PRIMARY KEY,
   worker_id INT NOT NULL,
@@ -873,6 +881,7 @@ CREATE TABLE IF NOT EXISTS recruitment_interviews (
 );
 CREATE INDEX recruitment_interviews_submission ON recruitment_interviews (submission_id);
 CREATE INDEX recruitment_interviews_scheduled ON recruitment_interviews (scheduled_at);
+ALTER TABLE recruitment_interviews ADD COLUMN candidate_notified_at DATETIME(3) NULL;
 
 CREATE TABLE IF NOT EXISTS recruitment_placements (
   id INT AUTO_INCREMENT PRIMARY KEY,

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { LangToggle, useT } from '../i18n';
+import { useT } from '../i18n';
 import { Icon } from '../icons';
-import { NotificationsBell } from './NotificationsBell';
+import { PortalTopBar } from '../components/PortalTopBar';
 
 const MOBILE_BREAKPOINT = 980;
 
@@ -33,11 +33,11 @@ const navGroups = [
     icon: 'candidates',
     items: [
       { to: '/hr/recruitment', end: true, labelKey: 'nav.recruitmentOverview', icon: 'home', anyCaps: ['recruitmentRead', 'candidateRead'] },
-      { to: '/hr/recruitment/requests', labelKey: 'nav.recruitmentRequests', icon: 'requests', anyCaps: ['recruitmentRead', 'candidateRead'] },
-      { to: '/hr/recruitment/submissions', labelKey: 'nav.recruitmentSubmissions', icon: 'candidates', anyCaps: ['recruitmentRead', 'candidateRead'] },
-      { to: '/hr/recruitment/interviews', labelKey: 'nav.recruitmentInterviews', icon: 'roster', anyCaps: ['recruitmentRead', 'candidateRead'] },
+      { to: '/hr/recruitment/requests', labelKey: 'nav.recruitmentRequests', icon: 'requests', anyCaps: ['recruitmentRead', 'candidateRead'], count: 'recruitmentPendingRequests' },
+      { to: '/hr/recruitment/submissions', labelKey: 'nav.recruitmentSubmissions', icon: 'candidates', anyCaps: ['recruitmentRead', 'candidateRead'], count: 'recruitmentPendingSubmissions' },
+      { to: '/hr/recruitment/interviews', labelKey: 'nav.recruitmentInterviews', icon: 'roster', anyCaps: ['recruitmentRead', 'candidateRead'], count: 'recruitmentPendingInterviews' },
       { to: '/hr/recruitment/placements', labelKey: 'nav.recruitmentPlacements', icon: 'onboarding', anyCaps: ['recruitmentRead', 'candidateRead'] },
-      { to: '/hr/recruitment/finance', labelKey: 'nav.recruitmentFinance', icon: 'contracts', anyCaps: ['recruitmentRead', 'recruitmentFinance'] },
+      { to: '/hr/recruitment/finance', labelKey: 'nav.recruitmentFinance', icon: 'contracts', anyCaps: ['recruitmentRead', 'recruitmentFinance'], count: 'recruitmentPendingFinance' },
       { to: '/hr/recruitment/reports', labelKey: 'nav.recruitmentReports', icon: 'timesheets', anyCaps: ['recruitmentRead', 'candidateRead'] },
     ],
   },
@@ -115,7 +115,26 @@ function waitingCount(item, counts) {
       + Number(counts.pendingExpenses || 0)
       + Number(counts.pendingAllowances || 0);
   }
+  if (item.count === 'recruitmentPendingSubmissions') {
+    return Number(counts.recruitmentPendingSubmissions || 0)
+      + Number(counts.recruitmentAwaitingClient || 0);
+  }
   return Number(counts[item.count] || 0);
+}
+
+const NAV_SEEN_ROUTES = [
+  { prefix: '/hr/recruitment/requests', keys: ['recruitmentPendingRequests'] },
+  { prefix: '/hr/recruitment/submissions', keys: ['recruitmentPendingSubmissions', 'recruitmentAwaitingClient'] },
+  { prefix: '/hr/recruitment/interviews', keys: ['recruitmentPendingInterviews'] },
+  {
+    prefix: '/hr/recruitment/finance',
+    keys: ['recruitmentPendingFinance', 'recruitmentPendingAgreements', 'recruitmentOpenInvoices'],
+  },
+];
+
+function navSeenKeysForPath(pathname) {
+  const hit = NAV_SEEN_ROUTES.find((route) => pathMatches(pathname, route.prefix, false));
+  return hit?.keys || [];
 }
 
 function pathMatches(pathname, to, end) {
@@ -135,27 +154,19 @@ function NavItem({ item, counts, t, iconOnly = false }) {
   );
 }
 
-function AccountBlock({ user, t, signOut, className = '' }) {
+function AccountBlock({ user, t, className = '' }) {
   return (
     <div className={`side-account ${className}`.trim()}>
       <div className="side-account-who">
         <strong>{user.name}</strong>
         <small>{t(user.roleLabel || user.role || 'Staff')} · {t('app.hrSuffix')}</small>
       </div>
-      <div className="side-account-actions">
-        <LangToggle />
-        <NotificationsBell />
-        <button className="button button-quiet side-signout" type="button" onClick={signOut}>
-          <Icon name="signout" />
-          {t('nav.signOut')}
-        </button>
-      </div>
     </div>
   );
 }
 
 export function Shell() {
-  const { user, signOut } = useAuth();
+  const { user } = useAuth();
   const { t } = useT();
   const location = useLocation();
   const shellRef = useRef(null);
@@ -220,6 +231,33 @@ export function Shell() {
       clearInterval(timer);
     };
   }, []);
+
+  useEffect(() => {
+    const keys = navSeenKeysForPath(location.pathname);
+    if (!keys.length) return;
+    let cancelled = false;
+    setCounts((current) => {
+      if (!current) return current;
+      const next = { ...current };
+      for (const key of keys) next[key] = 0;
+      if (keys.includes('recruitmentPendingSubmissions') || keys.includes('recruitmentAwaitingClient')) {
+        next.recruitmentPendingSubmissions = 0;
+        next.recruitmentAwaitingClient = 0;
+      }
+      if (keys.includes('recruitmentPendingFinance')) {
+        next.recruitmentPendingFinance = 0;
+        next.recruitmentPendingAgreements = 0;
+        next.recruitmentOpenInvoices = 0;
+      }
+      return next;
+    });
+    api.markNavSeen(keys)
+      .then(() => {
+        if (!cancelled) window.dispatchEvent(new Event('egbe-queues'));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [location.pathname]);
 
   useEffect(() => {
     const activeIds = visibleGroups
@@ -365,7 +403,7 @@ export function Shell() {
           })}
         </nav>
 
-        <AccountBlock user={user} t={t} signOut={signOut} className="side-account-mobile" />
+        <AccountBlock user={user} t={t} className="side-account-mobile" />
 
         <button
           className="side-toggle"
@@ -379,31 +417,12 @@ export function Shell() {
         </button>
       </aside>
       <div className="main">
-        <header className="top">
-          <div className="who who-with-nav">
-            <button
-              className="button button-quiet mobile-nav-btn"
-              type="button"
-              aria-label={t('nav.openMenu')}
-              aria-expanded={mobileNavOpen}
-              onClick={() => setMobileNavOpen(true)}
-            >
-              <Icon name="menu" />
-            </button>
-            <div className="top-who-copy">
-              <strong>{user.name}</strong>
-              <small>{t(user.roleLabel || user.role || 'Staff')} · {t('app.hrSuffix')}</small>
-            </div>
-          </div>
-          <div className="top-actions top-actions-desktop">
-            <LangToggle />
-            <NotificationsBell />
-            <button className="button button-quiet" type="button" onClick={signOut}>
-              <Icon name="signout" />
-              {t('nav.signOut')}
-            </button>
-          </div>
-        </header>
+        <PortalTopBar
+          title={t('app.portalOffice')}
+          showMenu={isMobile}
+          menuOpen={mobileNavOpen}
+          onOpenMenu={() => setMobileNavOpen(true)}
+        />
         <Outlet context={{ stats: counts }} />
       </div>
     </div>

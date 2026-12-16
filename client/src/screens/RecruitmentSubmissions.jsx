@@ -23,21 +23,73 @@ const PROFILE_TEXT_KEYS = [
   'recruiterSummary',
 ];
 
+/** Format structured CV blocks as heading + dates + bullets (matches scan output). */
+function formatBlockText(item) {
+  if (typeof item === 'string') return item;
+  if (!item || typeof item !== 'object') return String(item || '');
+  const title = String(item.title || item.degree || item.name || '').trim();
+  const org = String(item.company || item.school || '').trim();
+  const dates = String(item.dates || '').trim();
+  const heading = [title, org].filter(Boolean).join(' — ');
+  const lines = [];
+  if (heading) lines.push(heading);
+  if (dates) lines.push(dates);
+  const bullets = Array.isArray(item.bullets) ? item.bullets : [];
+  for (const bullet of bullets) {
+    const text = String(bullet || '').trim();
+    if (!text) continue;
+    lines.push(text.startsWith('•') || text.startsWith('-') || text.startsWith('*')
+      ? text.replace(/^[-*•·]\s*/, '• ')
+      : `• ${text}`);
+  }
+  return lines.join('\n');
+}
+
 function asText(value) {
   if (value == null) return '';
   if (Array.isArray(value)) {
-    return value.map((item) => {
-      if (typeof item === 'string') return item;
-      if (item && typeof item === 'object') {
-        return [item.title, item.company, item.school, item.dates, ...(item.bullets || [])]
-          .filter(Boolean)
-          .join(' — ');
-      }
-      return String(item);
-    }).filter(Boolean).join('\n');
+    if (!value.length) return '';
+    if (typeof value[0] === 'string') return value.filter(Boolean).join(', ');
+    return value.map(formatBlockText).filter(Boolean).join('\n\n');
   }
-  if (typeof value === 'object') return JSON.stringify(value, null, 2);
+  if (typeof value === 'object') return formatBlockText(value);
   return String(value);
+}
+
+/** Rebuild structured lists from CV-style textarea text when saving. */
+function parseBlocksFromText(text) {
+  const raw = String(text || '').replace(/\r/g, '\n').trim();
+  if (!raw) return [];
+  const chunks = raw.split(/\n{2,}/).map((c) => c.trim()).filter(Boolean);
+  const blocks = [];
+  for (const chunk of chunks) {
+    const lines = chunk.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) continue;
+    let title = lines[0];
+    let company = '';
+    let dates = '';
+    let bulletStart = 1;
+    const headParts = title.split(/\s+[—–-]\s+/).map((p) => p.trim()).filter(Boolean);
+    if (headParts.length >= 2 && !/^[-*•]/.test(lines[0])) {
+      title = headParts[0];
+      company = headParts.slice(1).join(' — ');
+    }
+    if (lines[1] && /\b((?:19|20)\d{2}|present|current)\b/i.test(lines[1]) && lines[1].length < 60 && !/^[-*•]/.test(lines[1])) {
+      dates = lines[1];
+      bulletStart = 2;
+    }
+    const bullets = lines.slice(bulletStart)
+      .map((line) => line.replace(/^[-*•·]+\s*/, '').trim())
+      .filter(Boolean);
+    blocks.push({
+      title: title.replace(/^[-*•·]\s*/, ''),
+      company,
+      school: company,
+      dates,
+      bullets,
+    });
+  }
+  return blocks.slice(0, 16);
 }
 
 function CvScanLoader({ active, label }) {
@@ -170,13 +222,23 @@ export function RecruitmentSubmissionDetail() {
   const s = data.submission;
 
   async function saveProfile() {
+    const experienceList = parseBlocksFromText(profile.experience);
+    const educationList = parseBlocksFromText(profile.education);
+    const projectsList = parseBlocksFromText(profile.projects);
+    const skillsList = String(profile.skills || '')
+      .split(/[,|;/•·]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     await api.updateRecruitmentSubmission(id, {
       anonymousProfile: {
         ...profile,
         skills: profile.skills,
+        skillsList,
         experience: profile.experience,
+        experienceList: experienceList.length ? experienceList : undefined,
         education: profile.education,
-        projects: profile.projects,
+        educationList: educationList.length ? educationList : undefined,
+        projects: projectsList.length ? projectsList : profile.projects,
         summary: profile.summary,
         recruiterSummary: profile.recruiterSummary || profile.summary,
       },
@@ -262,12 +324,17 @@ export function RecruitmentSubmissionDetail() {
         >
           <div className="form-grid">
             {PROFILE_TEXT_KEYS.map((key) => (
-              <label key={key}>{t(key.replace(/([A-Z])/g, ' $1'))}
+              <label key={key} className={['experience', 'education', 'projects'].includes(key) ? 'recruit-form-span' : undefined}>
+                {t(key.replace(/([A-Z])/g, ' $1'))}
                 <textarea
-                  rows={key === 'summary' || key === 'recruiterSummary' || key === 'experience' || key === 'education' || key === 'projects' ? 4 : 2}
+                  rows={key === 'experience' || key === 'education' || key === 'projects' ? 10
+                    : (key === 'summary' || key === 'recruiterSummary' ? 4 : 2)}
                   value={profile[key] || ''}
                   disabled={!user.caps.recruitmentWrite}
                   onChange={(e) => setProfile({ ...profile, [key]: e.target.value })}
+                  placeholder={['experience', 'education', 'projects'].includes(key)
+                    ? 'Title — Company\n2020 – 2023\n• Achievement or duty\n• Another bullet\n\nNext role — Company\n…'
+                    : undefined}
                 />
               </label>
             ))}
