@@ -143,10 +143,15 @@ export function ClientRecruitmentRequests() {
 
 function requestStatusTone(status) {
   const s = String(status || '');
-  if (['filled', 'accepted', 'completed'].includes(s)) return 'pill-ok';
-  if (['closed', 'cancelled', 'rejected'].includes(s)) return 'pill-bad';
-  if (['draft', 'pending_review', 'awaiting_client'].includes(s)) return 'pill-warn';
+  if (['filled', 'accepted', 'completed', 'selected'].includes(s)) return 'pill-ok';
+  if (['closed', 'cancelled', 'rejected', 'not_selected'].includes(s)) return 'pill-bad';
+  if (['draft', 'pending_review', 'awaiting_client', 'awaiting_review', 'shortlisted'].includes(s)) return 'pill-warn';
   return '';
+}
+
+/** Final client decisions — no further Shortlist / Reject / Interview / Select actions. */
+function clientDecisionLocked(status) {
+  return ['selected', 'rejected', 'not_selected'].includes(String(status || ''));
 }
 
 export function ClientRecruitmentRequestNew() {
@@ -613,56 +618,66 @@ export function ClientRecruitmentRequestDetail() {
                             )}
                           </section>
                         </div>
-                        <footer className="dossier-actions">
-                          <button
-                            className="button button-quiet"
-                            type="button"
-                            onClick={async () => {
-                              await api.clientRecruitmentAction(s.id, { action: 'shortlist' });
-                              setMessage(t('Candidate shortlisted.'));
-                              load();
-                            }}
-                          >
-                            {t('Shortlist')}
-                          </button>
-                          <button
-                            className="button button-quiet"
-                            type="button"
-                            onClick={async () => {
-                              await api.clientRecruitmentAction(s.id, { action: 'reject', reason: 'Not a fit' });
-                              setMessage(t('Candidate rejected.'));
-                              load();
-                            }}
-                          >
-                            {t('Reject')}
-                          </button>
-                          <button
-                            className="button button-quiet"
-                            type="button"
-                            onClick={() => {
-                              setInterviewForm({ ...EMPTY_INTERVIEW, submissionId: String(s.id) });
-                              setOpenCandidateId(null);
-                              setTab('interviews');
-                            }}
-                          >
-                            {t('Interview')}
-                          </button>
-                          <button
-                            className="button"
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await api.clientRecruitmentAction(s.id, { action: 'select' });
-                                setMessage(t('Candidate selected.'));
+                        {clientDecisionLocked(s.clientStatus) ? (
+                          <footer className="dossier-actions dossier-actions-locked">
+                            <p className="hint" style={{ margin: 0 }}>
+                              {String(s.clientStatus) === 'selected'
+                                ? t('This candidate is selected. No further review actions are available.')
+                                : t('This candidate decision is final. No further review actions are available.')}
+                            </p>
+                          </footer>
+                        ) : (
+                          <footer className="dossier-actions">
+                            <button
+                              className="button button-quiet"
+                              type="button"
+                              onClick={async () => {
+                                await api.clientRecruitmentAction(s.id, { action: 'shortlist' });
+                                setMessage(t('Candidate shortlisted.'));
                                 load();
-                              } catch (err) {
-                                setError(err.message);
-                              }
-                            }}
-                          >
-                            {t('Select')}
-                          </button>
-                        </footer>
+                              }}
+                            >
+                              {t('Shortlist')}
+                            </button>
+                            <button
+                              className="button button-quiet"
+                              type="button"
+                              onClick={async () => {
+                                await api.clientRecruitmentAction(s.id, { action: 'reject', reason: 'Not a fit' });
+                                setMessage(t('Candidate rejected.'));
+                                load();
+                              }}
+                            >
+                              {t('Reject')}
+                            </button>
+                            <button
+                              className="button button-quiet"
+                              type="button"
+                              onClick={() => {
+                                setInterviewForm({ ...EMPTY_INTERVIEW, submissionId: String(s.id) });
+                                setOpenCandidateId(null);
+                                setTab('interviews');
+                              }}
+                            >
+                              {t('Interview')}
+                            </button>
+                            <button
+                              className="button"
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await api.clientRecruitmentAction(s.id, { action: 'select' });
+                                  setMessage(t('Candidate selected.'));
+                                  load();
+                                } catch (err) {
+                                  setError(err.message);
+                                }
+                              }}
+                            >
+                              {t('Select')}
+                            </button>
+                          </footer>
+                        )}
                       </>
                     ) : null}
                   </article>
@@ -749,6 +764,9 @@ export function ClientRecruitmentRequestDetail() {
               {data.interviews.map((i) => {
                 const open = openInterviewId === i.id;
                 const status = String(i.attendanceStatus || i.interviewType || '').replace(/_/g, ' ');
+                const linked = (data.submissions || []).find((s) => s.id === i.submissionId);
+                const decisionDone = clientDecisionLocked(linked?.clientStatus)
+                  || ['selected', 'rejected'].includes(String(i.result || ''));
                 return (
                   <article key={i.id} className={`schedule-row ${open ? 'schedule-row-open' : ''}`}>
                     <div className="schedule-rail" aria-hidden="true" />
@@ -764,76 +782,88 @@ export function ClientRecruitmentRequestDetail() {
                         </div>
                         <div className="dossier-row-tools">
                           <span className="pill">{status}</span>
-                          <button
-                            className="button button-quiet"
-                            type="button"
-                            onClick={() => {
-                              setOpenInterviewId(open ? null : i.id);
-                              if (!open) setFeedbackForm(EMPTY_FEEDBACK);
-                            }}
-                          >
-                            {open ? t('Close') : t('Feedback')}
-                          </button>
+                          {!decisionDone ? (
+                            <button
+                              className="button button-quiet"
+                              type="button"
+                              onClick={() => {
+                                setOpenInterviewId(open ? null : i.id);
+                                if (!open) setFeedbackForm(EMPTY_FEEDBACK);
+                              }}
+                            >
+                              {open ? t('Close') : t('Feedback')}
+                            </button>
+                          ) : null}
                         </div>
                       </header>
-                      <div className="schedule-compact-actions">
-                        <button
-                          className="button button-quiet"
-                          type="button"
-                          onClick={async () => {
-                            await api.updateRecruitmentInterview(i.id, { clientConfirmation: 'confirmed' });
-                            setMessage(t('Slot confirmed.'));
-                            load();
-                          }}
-                        >
-                          {t('Confirm slot')}
-                        </button>
-                        <button
-                          className="button button-quiet"
-                          type="button"
-                          onClick={async () => {
-                            await api.updateRecruitmentInterview(i.id, { attendanceStatus: 'candidate_attended' });
-                            setMessage(t('Attendance marked.'));
-                            load();
-                          }}
-                        >
-                          {t('Mark attended')}
-                        </button>
-                      </div>
-                      {open ? (
-                        <form
-                          className="form-grid schedule-feedback"
-                          onSubmit={async (event) => {
-                            event.preventDefault();
-                            try {
-                              await api.updateRecruitmentInterview(i.id, {
-                                attendanceStatus: 'completed',
-                                feedback: feedbackForm,
-                                result: feedbackForm.decision === 'selected' ? 'selected' : feedbackForm.decision === 'rejected' ? 'rejected' : 'further_interview',
-                              });
-                              setFeedbackForm(EMPTY_FEEDBACK);
-                              setOpenInterviewId(null);
-                              setMessage(t('Feedback saved. Form cleared.'));
-                              load();
-                            } catch (err) {
-                              setError(err.message);
-                            }
-                          }}
-                        >
-                          <label>{t('Strengths')}<input value={feedbackForm.strengths} onChange={(e) => setFeedbackForm({ ...feedbackForm, strengths: e.target.value })} /></label>
-                          <label>{t('Concerns')}<input value={feedbackForm.concerns} onChange={(e) => setFeedbackForm({ ...feedbackForm, concerns: e.target.value })} /></label>
-                          <label>{t('Decision')}
-                            <select value={feedbackForm.decision} onChange={(e) => setFeedbackForm({ ...feedbackForm, decision: e.target.value })}>
-                              <option value="selected">Selected</option>
-                              <option value="rejected">Rejected</option>
-                              <option value="further_interview">Further interview</option>
-                            </select>
-                          </label>
-                          <div className="form-actions recruit-form-span">
-                            <button className="button" type="submit">{t('Save feedback')}</button>
+                      {decisionDone ? (
+                        <p className="hint">
+                          {String(linked?.clientStatus || i.result) === 'selected'
+                            ? t('Candidate selected — interview actions are closed.')
+                            : t('Decision recorded — interview actions are closed.')}
+                        </p>
+                      ) : (
+                        <>
+                          <div className="schedule-compact-actions">
+                            <button
+                              className="button button-quiet"
+                              type="button"
+                              onClick={async () => {
+                                await api.updateRecruitmentInterview(i.id, { clientConfirmation: 'confirmed' });
+                                setMessage(t('Slot confirmed.'));
+                                load();
+                              }}
+                            >
+                              {t('Confirm slot')}
+                            </button>
+                            <button
+                              className="button button-quiet"
+                              type="button"
+                              onClick={async () => {
+                                await api.updateRecruitmentInterview(i.id, { attendanceStatus: 'candidate_attended' });
+                                setMessage(t('Attendance marked.'));
+                                load();
+                              }}
+                            >
+                              {t('Mark attended')}
+                            </button>
                           </div>
-                        </form>
-                      ) : null}
+                          {open ? (
+                            <form
+                              className="form-grid schedule-feedback"
+                              onSubmit={async (event) => {
+                                event.preventDefault();
+                                try {
+                                  await api.updateRecruitmentInterview(i.id, {
+                                    attendanceStatus: 'completed',
+                                    feedback: feedbackForm,
+                                    result: feedbackForm.decision === 'selected' ? 'selected' : feedbackForm.decision === 'rejected' ? 'rejected' : 'further_interview',
+                                  });
+                                  setFeedbackForm(EMPTY_FEEDBACK);
+                                  setOpenInterviewId(null);
+                                  setMessage(t('Feedback saved. Form cleared.'));
+                                  load();
+                                } catch (err) {
+                                  setError(err.message);
+                                }
+                              }}
+                            >
+                              <label>{t('Strengths')}<input value={feedbackForm.strengths} onChange={(e) => setFeedbackForm({ ...feedbackForm, strengths: e.target.value })} /></label>
+                              <label>{t('Concerns')}<input value={feedbackForm.concerns} onChange={(e) => setFeedbackForm({ ...feedbackForm, concerns: e.target.value })} /></label>
+                              <label>{t('Decision')}
+                                <select value={feedbackForm.decision} onChange={(e) => setFeedbackForm({ ...feedbackForm, decision: e.target.value })}>
+                                  <option value="selected">Selected</option>
+                                  <option value="rejected">Rejected</option>
+                                  <option value="further_interview">Further interview</option>
+                                </select>
+                              </label>
+                              <div className="form-actions recruit-form-span">
+                                <button className="button" type="submit">{t('Save feedback')}</button>
+                              </div>
+                            </form>
+                          ) : null}
+                        </>
+                      )}
                     </div>
                   </article>
                 );
