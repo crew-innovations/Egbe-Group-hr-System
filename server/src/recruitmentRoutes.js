@@ -20,8 +20,31 @@ const REQUEST_STATUSES = [
   'placement_in_progress', 'completed', 'cancelled', 'on_hold', 'closed_no_selection', 'refunded',
 ];
 
+/** Forward-only pipeline used for automatic status advances. */
+const REQUEST_PIPELINE_ORDER = [
+  'draft',
+  'submitted',
+  'under_review',
+  'approved',
+  'vacancy_published',
+  'sourcing',
+  'candidates_submitted',
+  'interviews',
+  'candidate_selected',
+  'placement_in_progress',
+  'completed',
+];
+
+const REQUEST_AUTO_LOCK = new Set([
+  'draft', 'rejected', 'cancelled', 'closed_no_selection', 'refunded', 'on_hold', 'changes_requested',
+]);
+
 function padRef(prefix, id) {
   return `${prefix}-${String(id).padStart(4, '0')}`;
+}
+
+function pipelineIndex(status) {
+  return REQUEST_PIPELINE_ORDER.indexOf(String(status || ''));
 }
 
 function asJson(value, fallback = {}) {
@@ -88,6 +111,67 @@ async function pushRequestStatus(requestId, toStatus, actorUserId, notes = '') {
     newValue: { status: toStatus, notes },
   });
   return { ...row, status: toStatus };
+}
+
+/**
+ * Advance request status from hiring evidence (submissions, interviews, selection, placements).
+ * Never moves backwards; skips locked / decision statuses (hold, rejected, etc.).
+ */
+async function syncRequestStatusFromProgress(requestId, actorUserId = null) {
+  const found = await query('SELECT * FROM recruitment_requests WHERE id = $1', [requestId]);
+  if (!found.rowCount) return null;
+  const request = found.rows[0];
+  if (REQUEST_AUTO_LOCK.has(request.status)) return request;
+
+  const openings = Math.max(1, Number(request.number_of_openings) || 1);
+  const [subs, ints, placements] = await Promise.all([
+    query(
+      `SELECT client_status FROM recruitment_submissions WHERE recruitment_request_id = $1`,
+      [requestId],
+    ),
+    query(
+      `SELECT i.id
+       FROM recruitment_interviews i
+       JOIN recruitment_submissions s ON s.id = i.submission_id
+       WHERE s.recruitment_request_id = $1
+       LIMIT 1`,
+      [requestId],
+    ),
+    query(
+      `SELECT status FROM recruitment_placements WHERE recruitment_request_id = $1`,
+      [requestId],
+    ),
+  ]);
+
+  const completedPlacements = placements.rows.filter((p) => (
+    ['joined', 'placement_completed'].includes(String(p.status || ''))
+  )).length;
+  const activePlacements = placements.rows.filter((p) => (
+    !['cancelled', 'failed'].includes(String(p.status || ''))
+  )).length;
+  const selectedSubs = subs.rows.filter((s) => String(s.client_status) === 'selected').length;
+
+  let inferred = null;
+  if (completedPlacements >= openings) inferred = 'completed';
+  else if (activePlacements > 0 || completedPlacements > 0) inferred = 'placement_in_progress';
+  else if (selectedSubs > 0) inferred = 'candidate_selected';
+  else if (ints.rowCount > 0) inferred = 'interviews';
+  else if (subs.rowCount > 0) inferred = 'candidates_submitted';
+  else if (request.vacancy_id) inferred = request.status === 'sourcing' ? 'sourcing' : 'vacancy_published';
+
+  if (!inferred) return request;
+
+  const curIdx = pipelineIndex(request.status);
+  const nextIdx = pipelineIndex(inferred);
+  if (nextIdx > curIdx) {
+    return pushRequestStatus(
+      requestId,
+      inferred,
+      actorUserId,
+      'Auto-updated when hiring progress was fulfilled',
+    );
+  }
+  return request;
 }
 
 function mapRequest(row) {
@@ -787,6 +871,7 @@ export function registerRecruitmentRoutes(app, ctx) {
 
   app.get('/api/recruitment/requests/:id', async (req, res) => {
     requireRecruitmentRead(req.user);
+    await syncRequestStatusFromProgress(req.params.id, req.user.id).catch(() => {});
     const row = await getRequestOr404(req.params.id);
     const history = await query(
       `SELECT h.*, u.name AS actor_name
@@ -822,6 +907,7 @@ export function registerRecruitmentRoutes(app, ctx) {
         clientStatus: s.client_status,
       })),
       agreement: agreement ? mapAgreement(agreement) : null,
+      statusOptions: REQUEST_STATUSES,
     });
   });
 
@@ -1714,11 +1800,7 @@ export function registerRecruitmentRoutes(app, ctx) {
     if (['offer_accepted', 'joined', 'placement_completed', 'selected_by_client'].includes(placement.status)) {
       await maybeIssueFeeInvoice(placement, req.user.id);
     }
-    if (placement.status === 'joined' || placement.status === 'placement_completed') {
-      await pushRequestStatus(placement.recruitment_request_id, 'completed', req.user.id, 'Placement completed');
-    } else {
-      await pushRequestStatus(placement.recruitment_request_id, 'placement_in_progress', req.user.id, placement.status);
-    }
+    await syncRequestStatusFromProgress(placement.recruitment_request_id, req.user.id);
     res.json({ placement: mapPlacement(placement) });
   });
 

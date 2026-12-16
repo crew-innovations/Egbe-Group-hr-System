@@ -5422,6 +5422,26 @@ html[dir='rtl'] .table-wrap table {
   text-transform: capitalize;
   color: var(--green-deep);
 }
+.recruit-pipeline-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.85rem;
+}
+.recruit-pipeline-pills .pill {
+  text-transform: capitalize;
+}
+.recruit-action-stack {
+  display: grid;
+  gap: 0.75rem;
+}
+.recruit-status-select {
+  display: grid;
+  gap: 0.35rem;
+}
+.recruit-status-select select {
+  max-width: 22rem;
+}
 .recruit-notes-field {
   display: grid;
   gap: 0.35rem;

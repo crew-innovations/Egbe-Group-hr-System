@@ -9,6 +9,24 @@ import { PageSkeleton } from './Skeleton';
 const EMPTY_SUBMIT = { candidateId: '', recruiterSummary: '' };
 const EMPTY_VACANCY = { visibility: 'internal', applicationDeadline: '' };
 
+/** Manual pipeline statuses available in Status & decisions. */
+const MANUAL_STATUS_OPTIONS = [
+  { value: 'submitted', label: 'Submitted' },
+  { value: 'under_review', label: 'Under review' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'sourcing', label: 'Sourcing' },
+  { value: 'candidates_submitted', label: 'Candidates submitted' },
+  { value: 'interviews', label: 'Interviews' },
+  { value: 'candidate_selected', label: 'Candidate selected' },
+  { value: 'placement_in_progress', label: 'Placement in progress' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'on_hold', label: 'On hold' },
+  { value: 'changes_requested', label: 'Changes requested' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'closed_no_selection', label: 'Closed — no selection' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
+
 function statusLabel(value) {
   return String(value || '—').replace(/_/g, ' ');
 }
@@ -140,7 +158,7 @@ export function RecruitmentRequestDetail() {
         <div className="detail-grid recruit-detail-grid">
           <SectionCard
             title={t('Status & decisions')}
-            lede={t('Review the current state. Click Edit to show approve, hold, or reject actions.')}
+            lede={t('Status advances automatically when progress is fulfilled (candidates, interviews, selection, placement). Edit to change it manually.')}
             actions={(
               (canApprove || canWrite) ? (
                 <button
@@ -166,6 +184,17 @@ export function RecruitmentRequestDetail() {
               ) : null}
             </div>
 
+            <div className="recruit-pipeline-pills" aria-label={t('Pipeline')}>
+              {['submitted', 'interviews', 'candidate_selected', 'completed'].map((step) => (
+                <span
+                  key={step}
+                  className={`pill${request.status === step ? ' pill-ok' : ''}`}
+                >
+                  {statusLabel(step)}
+                </span>
+              ))}
+            </div>
+
             {canWrite ? (
               <label className="recruit-notes-field">{t('Internal notes')}
                 <textarea
@@ -178,43 +207,70 @@ export function RecruitmentRequestDetail() {
             ) : null}
 
             {editingStatus ? (
-              <div className="recruit-action-bar">
-                {canApprove ? (
-                  <>
-                    <button className="button" type="button" disabled={busy} onClick={() => setStatus('approved')}>{t('Approve')}</button>
-                    <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('changes_requested')}>{t('Request changes')}</button>
-                    <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('rejected')}>{t('Reject')}</button>
-                  </>
-                ) : null}
-                {canWrite ? (
-                  <>
-                    <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('on_hold')}>{t('Hold')}</button>
-                    <button
-                      className="button button-quiet"
-                      type="button"
+              <div className="recruit-action-stack">
+                {(canWrite || canApprove) ? (
+                  <label className="recruit-status-select">{t('Set status')}
+                    <select
+                      value={request.status}
                       disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        setError('');
-                        try {
-                          await api.closeRecruitmentNoSelection(id, { reason: 'Closed with no selection' });
-                          setMessage(t('Request closed.'));
-                          setEditingStatus(false);
-                          await load();
-                        } catch (err) {
-                          setError(err.message);
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
+                      onChange={(e) => setStatus(e.target.value)}
                     >
-                      {t('Close — no selection')}
-                    </button>
-                  </>
+                      {!MANUAL_STATUS_OPTIONS.some((o) => o.value === request.status) ? (
+                        <option value={request.status}>{statusLabel(request.status)}</option>
+                      ) : null}
+                      {MANUAL_STATUS_OPTIONS
+                        .filter((opt) => {
+                          if (['approved', 'rejected', 'changes_requested'].includes(opt.value)) return canApprove;
+                          return canWrite || canApprove;
+                        })
+                        .map((opt) => (
+                          <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
+                        ))}
+                    </select>
+                  </label>
                 ) : null}
+
+                <div className="recruit-action-bar">
+                  {canApprove ? (
+                    <>
+                      <button className="button" type="button" disabled={busy} onClick={() => setStatus('approved')}>{t('Approve')}</button>
+                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('changes_requested')}>{t('Request changes')}</button>
+                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('rejected')}>{t('Reject')}</button>
+                    </>
+                  ) : null}
+                  {canWrite ? (
+                    <>
+                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('submitted')}>{t('Submitted')}</button>
+                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('interviews')}>{t('Interviews')}</button>
+                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('completed')}>{t('Completed')}</button>
+                      <button className="button button-quiet" type="button" disabled={busy} onClick={() => setStatus('on_hold')}>{t('Hold')}</button>
+                      <button
+                        className="button button-quiet"
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          setError('');
+                          try {
+                            await api.closeRecruitmentNoSelection(id, { reason: 'Closed with no selection' });
+                            setMessage(t('Request closed.'));
+                            setEditingStatus(false);
+                            await load();
+                          } catch (err) {
+                            setError(err.message);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        {t('Close — no selection')}
+                      </button>
+                    </>
+                  ) : null}
+                </div>
               </div>
             ) : (
-              <p className="hint recruit-edit-hint">{t('Actions stay hidden until you click Edit — keeps the page clean while you review.')}</p>
+              <p className="hint recruit-edit-hint">{t('Click Edit to set status manually (Submitted, Interviews, Completed, and more).')}</p>
             )}
           </SectionCard>
 
