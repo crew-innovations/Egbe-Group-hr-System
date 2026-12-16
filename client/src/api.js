@@ -677,7 +677,13 @@ export const api = {
   recruitmentAgreements: () => request('/recruitment/agreements'),
   createRecruitmentAgreement: (body) => request('/recruitment/agreements', { method: 'POST', body }),
   acceptRecruitmentAgreement: (id) => request(`/recruitment/agreements/${id}/accept`, { method: 'POST', body: {} }),
+  recruitmentAgreementPdfUrl: (id, { download = false } = {}) => (
+    `/api/recruitment/agreements/${id}/pdf${download ? '?download=1' : ''}`
+  ),
   recruitmentInvoices: () => request('/recruitment/invoices'),
+  recruitmentInvoicePdfUrl: (id, { download = false } = {}) => (
+    `/api/recruitment/invoices/${id}/pdf${download ? '?download=1' : ''}`
+  ),
   recordRecruitmentPayment: (id, body) => request(`/recruitment/invoices/${id}/payments`, { method: 'POST', body }),
   recruitmentRefunds: () => request('/recruitment/refunds'),
   closeRecruitmentNoSelection: (id, body) => request(`/recruitment/requests/${id}/close-no-selection`, { method: 'POST', body: body || {} }),

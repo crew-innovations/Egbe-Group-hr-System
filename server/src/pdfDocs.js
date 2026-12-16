@@ -701,6 +701,324 @@ export function buildInvoicePdf(payload) {
   });
 }
 
+/** Recruitment fee invoice — same TAX INVOICE shell as ops invoices, fee line items instead of employee rows. */
+export function buildRecruitmentInvoicePdf(payload) {
+  const doc = new PDFDocument({
+    size: [597, 843],
+    margin: 22,
+  });
+  const buffers = [];
+  doc.on('data', (chunk) => buffers.push(chunk));
+
+  const invoice = payload.invoice || {};
+  const client = payload.client || {};
+  const company = resolveCompany(payload.company);
+  const issuedAt = invoice.issueDate || invoice.issue_date || invoice.createdAt || invoice.created_at || new Date();
+  const invoiceDate = formatInvoiceDate(issuedAt);
+  const invoiceNo = invoice.invoiceReference || invoice.invoice_reference || `RINV-${invoice.id || ''}`;
+  const clientName = client.legalName || client.legal_name || invoice.clientName || invoice.client_name || 'Client';
+  const clientAddress = String(client.address || client.registeredAddress || client.registered_address || '').trim();
+  const companyTrn = String(company.trn || DEFAULT_COMPANY.trn).trim();
+  const companyVat = String(company.vat || company.trn || DEFAULT_COMPANY.vat || DEFAULT_COMPANY.trn).trim();
+  const companyAddress = String(company.address || DEFAULT_COMPANY.address).trim();
+  const currency = invoice.currency || 'AED';
+  const amountDue = money(invoice.amountDue || invoice.amount_due || invoice.totalFee || invoice.total_fee || 0);
+  const amountPaid = money(invoice.amountPaid || invoice.amount_paid || 0);
+  const balance = Math.max(0, amountDue - amountPaid);
+  const typeLabel = String(invoice.invoiceType || invoice.invoice_type || 'fee').replace(/_/g, ' ');
+
+  const pageWidth = doc.page.width;
+  const contentLeft = 22;
+  const contentRight = pageWidth - 22;
+  const contentWidth = contentRight - contentLeft;
+
+  const logo = invoiceAsset('invoice-logo.png', 'egbe-logo.png') || findLogo();
+  if (logo) {
+    try {
+      doc.image(logo, contentLeft + 4, 18, { fit: [78, 78] });
+    } catch {
+      drawBrandMark(doc, contentLeft + 8, 28, 58);
+    }
+  } else {
+    drawBrandMark(doc, contentLeft + 8, 28, 58);
+  }
+
+  doc.fillColor(INVOICE_INK).font('Times-Roman').fontSize(11)
+    .text(companyAddress, 250, 34, {
+      width: contentRight - 250,
+      align: 'left',
+      lineGap: 2,
+    });
+
+  let y = drawInvoiceBrandBar(doc, 100, contentWidth);
+
+  y += 18;
+  doc.fillColor(INVOICE_INK).font('Times-Roman').fontSize(18)
+    .text('TAX INVOICE', contentLeft, y, { width: contentWidth, align: 'center' });
+  y += 24;
+  doc.font('Times-Roman').fontSize(16)
+    .text(invoiceDate, contentLeft, y, { width: contentWidth, align: 'right' });
+
+  y += 28;
+  doc.font('Helvetica-Bold').fontSize(11.5)
+    .text(`Invoice No: ${invoiceNo}`, contentLeft, y, { width: 280 });
+  if (companyTrn) {
+    doc.font('Helvetica-Bold').fontSize(11.5)
+      .text(`TRN NO: ${companyTrn}`, contentLeft, y, { width: contentWidth, align: 'right' });
+  }
+
+  y += 24;
+  doc.font('Helvetica').fontSize(10).fillColor(INVOICE_INK)
+    .text(clientName, contentLeft, y, { width: 360 });
+  y += 14;
+  if (clientAddress) {
+    const addressHeight = doc.heightOfString(clientAddress, { width: 360 });
+    doc.text(clientAddress, contentLeft, y, { width: 360 });
+    y += Math.max(14, addressHeight + 2);
+  }
+  doc.text('DUBAI | UNITED ARAB EMIRATES', contentLeft, y, { width: 360 });
+  y += 16;
+  if (companyVat) {
+    doc.fillColor(INVOICE_MUTED).font('Helvetica').fontSize(10)
+      .text(`VAT;${companyVat}`, contentLeft, y, { width: 360 });
+    y += 18;
+  }
+
+  y += 8;
+  doc.fillColor(INVOICE_INK).font('Helvetica-Bold').fontSize(16)
+    .text(`Recruitment fee — ${typeLabel}`, contentLeft, y, { width: contentWidth, align: 'center' });
+  y += 28;
+
+  const cols = [
+    { key: 'no', x: contentLeft, width: 36 },
+    { key: 'desc', x: contentLeft + 36, width: contentWidth - 160 },
+    { key: 'amt', x: contentLeft + contentWidth - 124, width: 124 },
+  ];
+  const headerHeight = 28;
+  const rowHeight = 22;
+
+  function drawTableGrid(topY, bottomY) {
+    doc.save();
+    doc.lineWidth(0.6).strokeColor('#808080');
+    doc.rect(contentLeft, topY, contentWidth, bottomY - topY).stroke();
+    for (const col of cols.slice(1)) {
+      doc.moveTo(col.x, topY).lineTo(col.x, bottomY).stroke();
+    }
+    doc.restore();
+  }
+
+  function drawHeaderRow(topY) {
+    drawTableGrid(topY, topY + headerHeight);
+    doc.fillColor(INVOICE_INK).font('Helvetica-Bold').fontSize(11);
+    doc.text('No.', cols[0].x + 4, topY + 8, { width: cols[0].width - 6, align: 'center' });
+    doc.text('Description', cols[1].x + 4, topY + 8, { width: cols[1].width - 8 });
+    doc.text(`Amount (${currency})`, cols[2].x + 4, topY + 8, { width: cols[2].width - 8, align: 'right' });
+    return topY + headerHeight;
+  }
+
+  y = drawHeaderRow(y);
+
+  const dueLabel = invoice.dueDate || invoice.due_date
+    ? `Due ${invoice.dueDate || invoice.due_date}`
+    : null;
+  const notes = String(invoice.notes || '').trim();
+  const lineItems = [
+    {
+      desc: [`Recruitment ${typeLabel} fee`, dueLabel, notes ? notes.slice(0, 180) : null]
+        .filter(Boolean)
+        .join('\n'),
+      amount: amountDue,
+    },
+  ];
+
+  lineItems.forEach((row, index) => {
+    const top = y;
+    const descH = Math.max(rowHeight, doc.heightOfString(row.desc, { width: cols[1].width - 8 }) + 8);
+    y += descH;
+    drawTableGrid(top, y);
+    doc.fillColor(INVOICE_INK).font('Helvetica').fontSize(11);
+    doc.text(String(index + 1), cols[0].x + 2, top + 4, { width: cols[0].width - 4, align: 'center' });
+    doc.text(row.desc, cols[1].x + 4, top + 4, { width: cols[1].width - 8 });
+    doc.text(moneyText(row.amount), cols[2].x + 4, top + 4, { width: cols[2].width - 8, align: 'right' });
+  });
+
+  {
+    const top = y;
+    y += rowHeight;
+    drawTableGrid(top, y);
+    doc.fillColor(INVOICE_INK).font('Helvetica-Bold').fontSize(11);
+    doc.text('TOTAL', cols[1].x + 4, top + 4, { width: cols[1].width - 8 });
+    doc.text(moneyText(amountDue), cols[2].x + 4, top + 4, { width: cols[2].width - 8, align: 'right' });
+  }
+
+  y += 28;
+  const summaryRows = [
+    ['Amount due', moneyText(amountDue)],
+    ['Amount paid', moneyText(amountPaid)],
+    ['Balance', moneyText(balance)],
+    ['Status', String(invoice.status || 'issued').replace(/_/g, ' ')],
+  ];
+  const summaryWidth = 320;
+  const summaryLeft = contentLeft + 8;
+  const summaryValueWidth = 100;
+  const summaryLabelWidth = summaryWidth - summaryValueWidth;
+  let summaryY = y;
+  summaryRows.forEach((pair) => {
+    const rowH = 18;
+    doc.save();
+    doc.lineWidth(0.6).strokeColor('#808080');
+    doc.rect(summaryLeft, summaryY, summaryLabelWidth, rowH).stroke();
+    doc.rect(summaryLeft + summaryLabelWidth, summaryY, summaryValueWidth, rowH).stroke();
+    doc.restore();
+    doc.fillColor(INVOICE_INK).font('Helvetica').fontSize(11)
+      .text(pair[0], summaryLeft + 6, summaryY + 3, { width: summaryLabelWidth - 12 })
+      .text(pair[1], summaryLeft + summaryLabelWidth + 6, summaryY + 3, {
+        width: summaryValueWidth - 12,
+        align: 'right',
+      });
+    summaryY += rowH;
+  });
+  y = summaryY + 22;
+
+  const words = amountInWords(amountDue, currency).replace(new RegExp(`^${currency}\\s+`, 'i'), '').replace(/\s+Only$/i, ' Only');
+  doc.fillColor(INVOICE_INK).font('Helvetica').fontSize(11)
+    .text(`Total in ${currency}:   `, contentLeft, y, { continued: true })
+    .font('Helvetica-Bold').fontSize(13.5)
+    .text(words, { continued: true })
+    .font('Helvetica').fontSize(11)
+    .text('   .');
+
+  const stamp = invoiceAsset('invoice-stamp.png');
+  if (stamp) {
+    try {
+      doc.image(stamp, contentLeft + 8, doc.page.height - 150, { fit: [120, 110] });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  drawInvoiceBrandBar(doc, doc.page.height - 34, contentWidth);
+  doc.end();
+
+  return new Promise((resolve, reject) => {
+    doc.on('end', () => resolve(Buffer.concat(buffers)));
+    doc.on('error', reject);
+  });
+}
+
+/** Professional recruitment fee agreement PDF. */
+export function buildRecruitmentAgreementPdf(payload) {
+  const doc = new PDFDocument({ size: 'A4', margin: 48 });
+  const buffers = [];
+  doc.on('data', (chunk) => buffers.push(chunk));
+
+  const agreement = payload.agreement || {};
+  const client = payload.client || {};
+  const company = resolveCompany(payload.company);
+  const feeMethod = String(agreement.feeMethod || agreement.fee_method || 'fixed').replace(/_/g, ' ');
+  const feeValue = agreement.feeValue ?? agreement.fee_value ?? '—';
+  const currency = agreement.currency || 'AED';
+  const status = String(agreement.status || 'draft').replace(/_/g, ' ');
+
+  let y = drawHeader(doc, {
+    title: 'Recruitment Fee Agreement',
+    number: agreement.agreementReference || agreement.agreement_reference || `AGR #${agreement.id || ''}`,
+    subtitle: `${status} · Version ${agreement.version || 1}`,
+    company,
+  });
+
+  doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(9).text('SUPPLIER', 48, y);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(12).text(company.legal, 48, y + 14);
+  doc.fillColor(MUTED).font('Helvetica').fontSize(10)
+    .text([company.address, company.trn ? `TRN ${company.trn}` : null].filter(Boolean).join('\n'), 48, y + 32, { width: 230 });
+
+  doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(9).text('CLIENT', 300, y);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(12)
+    .text(client.legalName || client.legal_name || agreement.clientName || 'Client', 300, y + 14, { width: 240 });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(10)
+    .text([
+      client.trn ? `TRN ${client.trn}` : null,
+      client.tradeLicence || client.trade_licence ? `Licence ${client.tradeLicence || client.trade_licence}` : null,
+      client.registeredAddress || client.registered_address || client.address || null,
+    ].filter(Boolean).join('\n') || '—', 300, y + 32, { width: 240 });
+
+  y += 120;
+  doc.fillColor(GREEN_DEEP).font('Helvetica-Bold').fontSize(11).text('Commercial terms', 48, y);
+  y += 18;
+  const terms = [
+    ['Reference', agreement.agreementReference || agreement.agreement_reference || '—'],
+    ['Fee method', feeMethod],
+    ['Fee value', `${feeValue} ${currency}`],
+    ['Fee trigger', String(agreement.feeTrigger || agreement.fee_trigger || '—').replace(/_/g, ' ')],
+    ['Advance', agreement.advanceEnabled || agreement.advance_enabled
+      ? `${agreement.advancePercentage || agreement.advance_percentage || 50}%`
+      : 'Not applicable'],
+    ['Refund policy', String(agreement.refundPolicy || agreement.refund_policy || '—').replace(/_/g, ' ')],
+    ['Protection period', `${agreement.protectionPeriodDays || agreement.protection_period_days || 365} days`],
+    ['Status', status],
+    ['Accepted', agreement.acceptedAt || agreement.accepted_at || 'Pending acceptance'],
+  ];
+  doc.font('Helvetica').fontSize(10);
+  for (const [label, value] of terms) {
+    if (y > 720) {
+      drawFooter(doc, 'EGBE Group recruitment fee agreement.');
+      doc.addPage();
+      y = drawHeader(doc, {
+        title: 'Recruitment Fee Agreement (cont.)',
+        number: agreement.agreementReference || agreement.agreement_reference || '',
+      });
+    }
+    doc.fillColor(MUTED).text(label, 48, y, { width: 160 });
+    doc.fillColor(INK).text(String(value || '—'), 220, y, { width: 320 });
+    y += 16;
+  }
+
+  const termsText = String(agreement.termsText || agreement.terms_text || '').trim();
+  if (termsText) {
+    y += 16;
+    if (y > 680) {
+      drawFooter(doc, 'EGBE Group recruitment fee agreement.');
+      doc.addPage();
+      y = drawHeader(doc, {
+        title: 'Recruitment Fee Agreement (cont.)',
+        number: agreement.agreementReference || agreement.agreement_reference || '',
+      });
+    }
+    doc.fillColor(GREEN_DEEP).font('Helvetica-Bold').fontSize(11).text('Terms & conditions', 48, y);
+    y += 16;
+    doc.fillColor(INK).font('Helvetica').fontSize(9.5)
+      .text(termsText, 48, y, { width: 500, align: 'justify', lineGap: 2 });
+    y = doc.y + 24;
+  }
+
+  y = Math.max(y + 12, 620);
+  if (y > 700) {
+    drawFooter(doc, 'EGBE Group recruitment fee agreement.');
+    doc.addPage();
+    y = 80;
+  }
+  doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(9).text('CLIENT SIGNATURE', 48, y);
+  doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(9).text('EGBE SIGNATURE', 300, y);
+  y += 28;
+  doc.moveTo(48, y).lineTo(230, y).strokeColor(LINE).stroke();
+  doc.moveTo(300, y).lineTo(520, y).strokeColor(LINE).stroke();
+  y += 8;
+  doc.fillColor(MUTED).font('Helvetica').fontSize(9)
+    .text(client.ownerName || client.owner_name || 'Authorised signatory', 48, y, { width: 180 })
+    .text(company.defaultSignatoryName || 'Authorised signatory', 300, y, { width: 180 });
+  y += 24;
+  doc.fillColor(MUTED).font('Helvetica').fontSize(8)
+    .text('This agreement is generated from the live recruitment fee record in EGBE HR. Acceptance in the client portal constitutes agreement to these terms.', 48, y, { width: 500 });
+
+  drawFooter(doc, 'EGBE Group recruitment fee agreement. Amounts are in AED unless stated.');
+  doc.end();
+
+  return new Promise((resolve, reject) => {
+    doc.on('end', () => resolve(Buffer.concat(buffers)));
+    doc.on('error', reject);
+  });
+}
+
 export function buildContractPdf(payload) {
   const doc = new PDFDocument({ size: 'A4', margin: 48 });
   const buffers = [];

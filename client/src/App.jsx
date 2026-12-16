@@ -18,7 +18,6 @@ const Candidate = lazy(() => import('./screens/Candidate').then((m) => ({ defaul
 const Candidates = lazy(() => import('./screens/Candidates').then((m) => ({ default: m.Candidates })));
 const Client = lazy(() => import('./screens/Client').then((m) => ({ default: m.Client })));
 const ClientHome = lazy(() => import('./screens/ClientHome').then((m) => ({ default: m.ClientHome })));
-const ClientInvoices = lazy(() => import('./screens/ClientInvoices').then((m) => ({ default: m.ClientInvoices })));
 const ClientProfile = lazy(() => import('./screens/ClientProfile').then((m) => ({ default: m.ClientProfile })));
 const ClientContracts = lazy(() => import('./screens/ClientOps').then((m) => ({ default: m.ClientContracts })));
 const ClientContractDetail = lazy(() => import('./screens/ClientOps').then((m) => ({ default: m.ClientContractDetail })));
@@ -78,7 +77,6 @@ const RecruitmentInterviews = lazy(() => import('./screens/RecruitmentInterviews
 const RecruitmentPlacements = lazy(() => import('./screens/RecruitmentPlacements').then((m) => ({ default: m.RecruitmentPlacements })));
 const RecruitmentFinance = lazy(() => import('./screens/RecruitmentFinance').then((m) => ({ default: m.RecruitmentFinance })));
 const RecruitmentReports = lazy(() => import('./screens/RecruitmentReports').then((m) => ({ default: m.RecruitmentReports })));
-const ClientRecruitmentHome = lazy(() => import('./screens/ClientRecruitment').then((m) => ({ default: m.ClientRecruitmentHome })));
 const ClientRecruitmentRequests = lazy(() => import('./screens/ClientRecruitment').then((m) => ({ default: m.ClientRecruitmentRequests })));
 const ClientRecruitmentRequestNew = lazy(() => import('./screens/ClientRecruitment').then((m) => ({ default: m.ClientRecruitmentRequestNew })));
 const ClientRecruitmentRequestDetail = lazy(() => import('./screens/ClientRecruitment').then((m) => ({ default: m.ClientRecruitmentRequestDetail })));
@@ -199,8 +197,8 @@ export function App() {
           <Route path="contracts" element={<ClientContracts />} />
           <Route path="contracts/:id" element={<ClientContractDetail />} />
           <Route path="timesheets" element={<ClientTimesheets />} />
-          <Route path="invoices" element={<ClientInvoices />} />
-          <Route path="recruitment" element={<ClientRecruitmentHome />} />
+          <Route path="invoices" element={<Navigate to="/client/recruitment/finance" replace />} />
+          <Route path="recruitment" element={<Navigate to="/client/recruitment/requests" replace />} />
           <Route path="recruitment/requests" element={<ClientRecruitmentRequests />} />
           <Route path="recruitment/requests/new" element={<ClientRecruitmentRequestNew />} />
           <Route path="recruitment/requests/:id" element={<ClientRecruitmentRequestDetail />} />

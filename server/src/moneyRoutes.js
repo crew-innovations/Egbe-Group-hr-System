@@ -4039,6 +4039,16 @@ export function registerMoneyRoutes(app, ctx) {
     }
     const clientId = Number(req.body.clientId);
     if (!clientId) throw new HttpError(400, 'Choose a client.');
+    const contractId = req.body.contractId ? Number(req.body.contractId) : null;
+    if (contractId) {
+      const contract = await query(
+        'SELECT id FROM contracts WHERE id = $1 AND client_id = $2',
+        [contractId, clientId],
+      );
+      if (!contract.rowCount) {
+        throw new HttpError(400, 'That contract does not belong to the selected company.');
+      }
+    }
     const requestRef = String(req.body.requestRef || req.body.clientRequestRef || '').trim();
     const dayCount = Math.max(1, Number(req.body.dayCount || 1));
     const billAmount = req.body.clientBillAmount !== undefined && req.body.clientBillAmount !== ''
@@ -4051,7 +4061,7 @@ export function registerMoneyRoutes(app, ctx) {
        ) VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$7,$8,$9,$10,$11,'unbilled') RETURNING *`,
       [
         clientId,
-        req.body.contractId ? Number(req.body.contractId) : null,
+        contractId,
         req.body.siteId ? Number(req.body.siteId) : null,
         String(req.body.trade || '').trim(),
         Math.max(1, Number(req.body.headcount || 1)),

@@ -5,6 +5,14 @@ import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { PdfPreviewModal } from './PdfPreviewModal';
 
+function toneForStatus(status) {
+  const s = String(status || '');
+  if (['paid', 'final', 'accepted', 'completed'].includes(s)) return 'pill-ok';
+  if (['awaiting_payment', 'issued', 'partially_paid', 'draft', 'pending'].includes(s)) return 'pill-warn';
+  if (['cancelled', 'void', 'overdue'].includes(s)) return 'pill-bad';
+  return '';
+}
+
 export function ClientInvoices() {
   const { t } = useT();
   const [rows, setRows] = useState([]);
@@ -13,7 +21,7 @@ export function ClientInvoices() {
 
   useEffect(() => {
     api.clientInvoices()
-      .then((data) => setRows(data.invoices || []))
+      .then((ops) => setRows(ops.invoices || []))
       .catch((err) => setError(err.message));
   }, []);
 
@@ -28,19 +36,22 @@ export function ClientInvoices() {
     <ListShell
       eyebrow={t('Billing')}
       title={t('Invoices')}
-      lede={t('Preview or download branded tax invoices for your company.')}
+      lede={t('Operations invoices for timesheet and job-order billing.')}
       secondary={(
         <Link className="button button-quiet" to="/client/recruitment/finance">
-          {t('Recruitment fees')}
+          {t('Fees & agreements')}
         </Link>
       )}
       stats={[
         { key: 'count', label: 'Invoices', value: rows.length, tone: 'green' },
-        { key: 'bal', label: 'Open balance', value: `${openBalance.toFixed(2)} AED`, tone: 'amber' },
+        { key: 'bal', label: 'Open balance', value: `${openBalance.toFixed(2)} AED`, tone: openBalance > 0 ? 'amber' : 'green' },
       ]}
     >
       {!rows.length ? (
-        <p className="empty-card">{t('No invoices yet.')}</p>
+        <div className="empty-card">
+          <p>{t('No invoices yet.')}</p>
+          <p className="hint">{t('Timesheet and job-order billing appears here.')}</p>
+        </div>
       ) : (
         <div className="table-wrap">
           <table>
@@ -61,7 +72,7 @@ export function ClientInvoices() {
                   <td>{row.total}</td>
                   <td>{row.paidTotal}</td>
                   <td>{row.balance}</td>
-                  <td>{statusLabel(t, row.status)}</td>
+                  <td><span className={`pill ${toneForStatus(row.status)}`}>{statusLabel(t, row.status)}</span></td>
                   <td className="row-actions">
                     <button
                       className="button button-quiet"

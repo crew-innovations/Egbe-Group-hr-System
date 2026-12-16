@@ -278,7 +278,7 @@ textarea:focus {
     transform 0.18s ease,
     box-shadow 0.18s ease,
     filter 0.18s ease;
-  box-shadow: 0 1px 2px rgba(15, 74, 34, 0.12);
+  box-shadow: 0 1px 2px rgba(15, 40, 26, 0.12);
 }
 .button:hover {
   transform: translateY(-1px);
@@ -322,6 +322,11 @@ textarea:focus {
 .banner-bad {
   background: var(--bad);
   border-color: rgba(194, 65, 45, 0.15);
+}
+.banner-ok {
+  background: rgba(95, 181, 54, 0.14);
+  border-color: rgba(28, 122, 53, 0.22);
+  color: var(--green-deep);
 }
 
 .toast-stack {
@@ -2852,6 +2857,9 @@ html[dir='rtl'] .shell-mobile.shell-nav-open .side {
     border-radius: 24px;
     padding: 1.45rem 1.25rem;
   }
+  .auth-card .button {
+    width: 100%;
+  }
   .modal-card:not(.shift-detail-modal):not(.pdf-modal),
   .pdf-frame {
     min-height: 50vh;
@@ -4838,7 +4846,7 @@ html[dir='rtl'] .table-wrap table {
 }
 .client-home-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   gap: 1rem;
   margin-top: 0.35rem;
 }
@@ -4889,6 +4897,323 @@ html[dir='rtl'] .table-wrap table {
   justify-content: space-between;
   gap: 0.5rem;
 }
+
+.client-fee-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+.client-fee-card {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.05rem 1.1rem;
+  border-radius: 16px;
+  border: 1px solid rgba(215, 226, 212, 0.98);
+  background:
+    linear-gradient(165deg, rgba(255, 255, 255, 0.98), rgba(247, 250, 245, 0.9));
+  box-shadow: 0 10px 26px rgba(15, 40, 26, 0.05);
+}
+.client-fee-card-wide {
+  grid-column: 1 / -1;
+}
+.client-fee-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.65rem;
+  align-items: flex-start;
+}
+.client-fee-card h3 {
+  margin: 0;
+  font-size: 1.08rem;
+  letter-spacing: -0.02em;
+  color: var(--green-deep);
+}
+.client-fee-terms {
+  margin: 0;
+  padding: 0.75rem 0.85rem;
+  border-radius: 12px;
+  background: rgba(247, 250, 245, 0.95);
+  border: 1px solid rgba(215, 226, 212, 0.9);
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+@media (max-width: 800px) {
+  .client-fee-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Hiring review desk — request detail tabs */
+.desk-panel {
+  display: grid;
+  gap: 1rem;
+}
+.desk-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+}
+.desk-title {
+  margin: 0 0 0.2rem;
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+  color: var(--green-deep);
+}
+.desk-sheet {
+  padding: 1rem 1.1rem 1.15rem;
+  border: 1px solid rgba(215, 226, 212, 0.95);
+  border-radius: 4px;
+  background: #fff;
+}
+.dossier-list {
+  display: grid;
+  gap: 0;
+  border: 1px solid rgba(215, 226, 212, 0.95);
+  border-radius: 4px;
+  background: #fff;
+  overflow: hidden;
+}
+.dossier-row {
+  border-bottom: 1px solid rgba(215, 226, 212, 0.9);
+}
+.dossier-row:last-child {
+  border-bottom: 0;
+}
+.dossier-row-open {
+  background: rgba(247, 250, 245, 0.55);
+}
+.dossier-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 0.95rem 1.1rem;
+}
+.dossier-identity h3 {
+  margin: 0.1rem 0 0.25rem;
+  font-size: 1.2rem;
+  letter-spacing: -0.02em;
+  color: var(--green-deep);
+}
+.dossier-index {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.dossier-facts {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.dossier-row-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.dossier-body {
+  padding: 0 1.1rem 0.35rem;
+  display: grid;
+  gap: 0;
+}
+.dossier-section {
+  padding: 0.85rem 0;
+  border-top: 1px solid rgba(215, 226, 212, 0.85);
+}
+.dossier-section h4 {
+  margin: 0 0 0.45rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.dossier-section p {
+  margin: 0;
+  line-height: 1.55;
+}
+.dossier-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+.dossier-entries li {
+  display: grid;
+  gap: 0.12rem;
+}
+.dossier-entries strong {
+  color: var(--green-deep);
+}
+.dossier-entries span {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.dossier-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.55rem;
+}
+.dossier-skills span {
+  font-size: 0.88rem;
+  color: var(--green-deep);
+  font-weight: 600;
+  padding-bottom: 0.05rem;
+  border-bottom: 1px solid rgba(28, 122, 53, 0.25);
+}
+.dossier-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.85rem 1.1rem;
+  border-top: 1px solid rgba(215, 226, 212, 0.95);
+  background: rgba(255, 255, 255, 0.96);
+}
+.schedule-list {
+  display: grid;
+  gap: 0;
+  border: 1px solid rgba(215, 226, 212, 0.95);
+  border-radius: 4px;
+  background: #fff;
+  overflow: hidden;
+}
+.schedule-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  border-bottom: 1px solid rgba(215, 226, 212, 0.9);
+}
+.schedule-row:last-child {
+  border-bottom: 0;
+}
+.schedule-row-open {
+  background: rgba(247, 250, 245, 0.55);
+}
+.schedule-rail {
+  background: linear-gradient(180deg, var(--green), rgba(28, 122, 53, 0.35));
+}
+.schedule-body {
+  min-width: 0;
+  padding: 0.9rem 1.1rem 1rem;
+}
+.schedule-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+}
+.schedule-row-head strong {
+  color: var(--green-deep);
+  font-size: 1.02rem;
+}
+.schedule-meta {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.schedule-compact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.7rem;
+}
+.schedule-feedback {
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid rgba(215, 226, 212, 0.9);
+}
+.agreement-sheet {
+  border: 1px solid rgba(215, 226, 212, 0.95);
+  border-radius: 4px;
+  background: #fff;
+  padding: 1.15rem 1.25rem 1.2rem;
+}
+.agreement-sheet-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid rgba(215, 226, 212, 0.9);
+}
+.agreement-sheet-head h3 {
+  margin: 0.15rem 0 0;
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
+  color: var(--green-deep);
+}
+.agreement-defs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem 1.25rem;
+  margin: 1rem 0 0;
+}
+.agreement-defs dt {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.agreement-defs dd {
+  margin: 0.2rem 0 0;
+  font-weight: 650;
+  color: var(--ink);
+}
+.agreement-terms {
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid rgba(215, 226, 212, 0.9);
+}
+.agreement-terms h4 {
+  margin: 0 0 0.4rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.agreement-terms p {
+  margin: 0;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.agreement-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 1.1rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid rgba(215, 226, 212, 0.9);
+}
+@media (max-width: 800px) {
+  .agreement-defs {
+    grid-template-columns: 1fr;
+  }
+  .dossier-actions {
+    position: static;
+  }
+}
+/* Legacy kickers still used on fees finance cards */
+.candidate-bento-kicker {
+  margin: 0 0 0.2rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
 .client-recruit-links {
   display: flex;
   flex-wrap: wrap;
@@ -4920,6 +5245,56 @@ html[dir='rtl'] .table-wrap table {
   .client-home-grid {
     grid-template-columns: 1fr;
   }
+  .client-shell .desk-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .client-shell .desk-toolbar .button,
+  .client-shell .desk-toolbar .button-quiet {
+    width: 100%;
+  }
+  .client-shell .dossier-row-head,
+  .client-shell .schedule-row-head,
+  .client-shell .agreement-sheet-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .client-shell .dossier-row-tools,
+  .client-shell .dossier-actions,
+  .client-shell .schedule-compact-actions,
+  .client-shell .agreement-sheet-actions,
+  .client-shell .form-actions,
+  .client-shell .row-actions,
+  .client-shell .hero-dash-actions {
+    width: 100%;
+  }
+  .client-shell .dossier-actions .button,
+  .client-shell .dossier-actions .button-quiet,
+  .client-shell .schedule-compact-actions .button,
+  .client-shell .schedule-compact-actions .button-quiet,
+  .client-shell .agreement-sheet-actions .button,
+  .client-shell .agreement-sheet-actions .button-quiet,
+  .client-shell .form-actions .button,
+  .client-shell .form-actions .button-quiet,
+  .client-shell .row-actions .button,
+  .client-shell .row-actions .button-quiet,
+  .client-shell .row-actions a.button,
+  .client-shell .hero-dash-actions .button,
+  .client-shell .hero-dash-actions .button-quiet {
+    flex: 1 1 calc(50% - 0.35rem);
+    min-width: 8.5rem;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+  }
+  .client-shell .table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .client-shell .table-wrap .row-actions {
+    flex-wrap: wrap;
+    min-width: 12rem;
+  }
 }
 @media (max-width: 700px) {
   .client-action-card {
@@ -4928,6 +5303,153 @@ html[dir='rtl'] .table-wrap table {
   .client-candidate-card .facts {
     grid-template-columns: 1fr 1fr;
   }
+  .client-shell .dossier-actions .button,
+  .client-shell .dossier-actions .button-quiet,
+  .client-shell .hero-dash-actions .button,
+  .client-shell .hero-dash-actions .button-quiet {
+    flex: 1 1 100%;
+  }
+  .client-bottom-nav .me-bottom-link span:not(.me-bottom-icon-wrap) {
+    font-size: 0.62rem;
+    line-height: 1.15;
+    text-align: center;
+  }
+}
+
+/* Recruitment module — clean tabs, edit-gated actions, result panels */
+.recruit-detail-grid {
+  gap: 1rem;
+}
+.recruit-prose {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+.recruit-prose p {
+  margin: 0;
+  line-height: 1.45;
+}
+.recruit-status-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.9rem 1rem;
+  border-radius: 14px;
+  background: rgba(247, 250, 245, 0.95);
+  border: 1px solid rgba(215, 226, 212, 0.95);
+  margin-bottom: 0.85rem;
+}
+.recruit-status-panel > div {
+  min-width: 8rem;
+}
+.recruit-decision-block {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid rgba(215, 226, 212, 0.95);
+}
+.recruit-status-panel .hint {
+  display: block;
+  margin-bottom: 0.2rem;
+  font-size: 0.8rem;
+}
+.recruit-status-value {
+  display: block;
+  font-size: 1.05rem;
+  text-transform: capitalize;
+  color: var(--green-deep);
+}
+.recruit-notes-field {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.75rem;
+}
+.recruit-notes-field textarea:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+  background: rgba(247, 250, 245, 0.7);
+}
+.recruit-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.35rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(215, 226, 212, 0.95);
+}
+.recruit-edit-hint {
+  margin: 0.35rem 0 0;
+}
+.recruit-form-span {
+  grid-column: 1 / -1;
+}
+.recruit-result-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding: 0.9rem 1rem;
+  border-radius: 14px;
+  border: 1px solid rgba(28, 122, 53, 0.22);
+  background: linear-gradient(180deg, rgba(95, 181, 54, 0.12), rgba(247, 250, 245, 0.95));
+}
+.recruit-result-panel strong {
+  display: block;
+  color: var(--green-deep);
+}
+.recruit-result-panel .hint {
+  margin: 0.2rem 0 0;
+}
+.recruit-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.65rem;
+}
+.recruit-timeline li {
+  padding: 0.7rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid rgba(215, 226, 212, 0.95);
+  background: rgba(255, 255, 255, 0.72);
+}
+.recruit-timeline strong {
+  text-transform: capitalize;
+}
+.recruit-card-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.detail-tabs {
+  margin-bottom: 0.35rem;
+}
+@media (max-width: 980px) {
+  .client-shell .detail-tabs.list-tabs {
+    justify-content: flex-start;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+  }
+  .client-shell .detail-tabs .list-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+.hero-dash .eyebrow {
+  color: rgba(255, 255, 255, 0.78);
+}
+.hero-dash h1 {
+  margin: 0.2rem 0 0;
+  color: #fff;
+  letter-spacing: -0.03em;
 }
 
 /* CV scan slide loader (recruitment share step) */

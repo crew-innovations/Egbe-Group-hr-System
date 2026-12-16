@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
-import { ListShell } from '../components/ListShell';
+import { StatCard } from '../components/ListShell';
 import { PageSkeleton } from './Skeleton';
 
 function sum(obj) {
@@ -12,7 +12,7 @@ function sum(obj) {
 
 export function RecruitmentOverview() {
   const { user } = useAuth();
-  const { t } = useT();
+  const { t, dateLocale } = useT();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
@@ -31,60 +31,128 @@ export function RecruitmentOverview() {
   const shared = Number(data.submissionsByApproval?.shared || 0);
   const interviews = sum(data.interviews);
   const refunds = Number(data.refunds?.requested || 0) + Number(data.refunds?.under_review || 0);
+  const activeRequests = sum(data.requests) - Number(data.requests?.completed || 0) - Number(data.requests?.cancelled || 0);
+  const today = new Intl.DateTimeFormat(dateLocale || undefined, {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  }).format(new Date());
+
+  const attention = [
+    { count: awaitingApproval, label: t('profiles to approve'), to: '/hr/recruitment/submissions?approvalStatus=pending_approval' },
+    { count: refunds, label: t('refunds waiting'), to: '/hr/recruitment/finance' },
+  ].filter((row) => row.count > 0);
+
+  const todayCards = [
+    { key: 'req', label: t('Active requests'), value: activeRequests, to: '/hr/recruitment/requests', tone: 'green' },
+    { key: 'appr', label: t('Profiles to approve'), value: awaitingApproval, to: '/hr/recruitment/submissions?approvalStatus=pending_approval', tone: awaitingApproval ? 'amber' : 'green' },
+    { key: 'shared', label: t('Shared with clients'), value: shared, to: '/hr/recruitment/submissions?approvalStatus=shared', tone: 'green' },
+    { key: 'int', label: t('Interviews'), value: interviews, to: '/hr/recruitment/interviews', tone: 'blue' },
+  ];
 
   return (
-    <ListShell
-      eyebrow={t('Recruitment')}
-      title={t('Recruitment overview')}
-      lede={t('Client hiring requests, CV scan → anonymous share, interviews, placements, and fees.')}
-      primary={<Link className="button" to="/hr/recruitment/requests">{t('Open requests')}</Link>}
-      secondary={<Link className="button button-quiet" to="/hr/recruitment/submissions">{t('Submissions')}</Link>}
-      stats={[
-        { key: 'req', label: 'Active requests', value: sum(data.requests) - Number(data.requests?.completed || 0) - Number(data.requests?.cancelled || 0), to: '/hr/recruitment/requests', tone: 'green' },
-        { key: 'appr', label: 'Profiles to approve', value: awaitingApproval, to: '/hr/recruitment/submissions?approvalStatus=pending_approval', tone: 'amber' },
-        { key: 'shared', label: 'Shared with clients', value: shared, to: '/hr/recruitment/submissions?approvalStatus=shared', tone: 'green' },
-        { key: 'int', label: 'Interviews', value: interviews, to: '/hr/recruitment/interviews', tone: 'blue' },
-        { key: 'place', label: 'Placements', value: sum(data.placements), to: '/hr/recruitment/placements', tone: 'green' },
-        { key: 'ref', label: 'Refunds waiting', value: refunds, to: '/hr/recruitment/finance', tone: 'amber' },
-      ]}
-    >
-      <div className="client-home-grid">
-        <article className="section-card client-action-card">
-          <h3>{t('Client requests')}</h3>
-          <p className="hint">{t('Review hiring requests from the client portal.')}</p>
-          <div className="form-actions"><Link className="button" to="/hr/recruitment/requests">{t('Open')}</Link></div>
-        </article>
-        <article className="section-card client-action-card">
-          <h3>{t('Scan & share profiles')}</h3>
-          <p className="hint">{t('Parse CVs into anonymous fields, then approve for the client.')}</p>
-          <div className="form-actions"><Link className="button" to="/hr/recruitment/submissions">{t('Submissions')}</Link></div>
-        </article>
-        <article className="section-card client-action-card">
-          <h3>{t('Fees & reports')}</h3>
-          <p className="hint">{t('Agreements, advances, refunds, and performance counts.')}</p>
-          <div className="form-actions">
-            <Link className="button button-quiet" to="/hr/recruitment/finance">{t('Finance')}</Link>
-            <Link className="button button-quiet" to="/hr/recruitment/reports">{t('Reports')}</Link>
+    <section className="page">
+      <div className="hero-dash">
+        <p className="eyebrow">{today}</p>
+        <h1>{t('Recruitment')}</h1>
+        <p className="home-lede">{t('Client hiring requests, CV scan → anonymous share, interviews, placements, and fees.')}</p>
+        <div className="hero-dash-actions">
+          <Link className="button" to="/hr/recruitment/requests">{t('Open requests')}</Link>
+          <Link className="button button-quiet" to="/hr/recruitment/submissions">{t('Submissions')}</Link>
+          <Link className="button button-quiet" to="/hr/recruitment/finance">{t('Finance')}</Link>
+        </div>
+        {attention.length ? (
+          <div className="attention-pills">
+            {attention.map((item) => (
+              <Link key={item.to + item.label} className="attention-pill" to={item.to}>
+                <strong>{item.count}</strong> {item.label}
+              </Link>
+            ))}
           </div>
-        </article>
+        ) : null}
       </div>
-      <div className="facts" style={{ marginTop: '1rem' }}>
-        <article className="fact">
-          <span>{t('Also')}</span>
-          <p><Link to="/hr/recruitment/interviews">{t('Interviews')}</Link></p>
-          <p><Link to="/hr/recruitment/placements">{t('Placements')}</Link></p>
-          <p><Link to="/hr/candidates">{t('Candidates')}</Link></p>
-          <p><Link to="/hr/vacancies">{t('Vacancies')}</Link></p>
-        </article>
-        <article className="fact">
-          <span>{t('Invoice status')}</span>
-          {Object.keys(data.invoices || {}).length ? (
-            Object.entries(data.invoices).map(([status, count]) => (
-              <p key={status}>{status.replace(/_/g, ' ')}: <strong>{count}</strong></p>
-            ))
-          ) : <p className="hint">{t('No recruitment invoices yet.')}</p>}
-        </article>
+
+      <div className="stat-grid" style={{ marginTop: '1.1rem' }}>
+        {todayCards.map((card) => <StatCard key={card.key} {...card} />)}
       </div>
-    </ListShell>
+
+      <div className="glance-grid">
+        <section className="glance-panel">
+          <h3>{t('Pipeline')}</h3>
+          <ul className="glance-list">
+            <li>
+              <Link to="/hr/recruitment/requests">
+                <span>{t('Client requests')}</span>
+                <strong>{activeRequests}</strong>
+              </Link>
+            </li>
+            <li>
+              <Link to="/hr/recruitment/submissions">
+                <span className={awaitingApproval ? 'needs-action' : undefined}>{t('Scan & share')}</span>
+                <strong className={awaitingApproval ? 'needs-action' : undefined}>{awaitingApproval}</strong>
+              </Link>
+            </li>
+            <li>
+              <Link to="/hr/recruitment/interviews">
+                <span>{t('Interviews')}</span>
+                <strong>{interviews}</strong>
+              </Link>
+            </li>
+            <li>
+              <Link to="/hr/recruitment/placements">
+                <span>{t('Placements')}</span>
+                <strong>{sum(data.placements)}</strong>
+              </Link>
+            </li>
+          </ul>
+        </section>
+        <section className="glance-panel">
+          <h3>{t('Talent')}</h3>
+          <ul className="glance-list">
+            <li>
+              <Link to="/hr/candidates">
+                <span>{t('Candidates')}</span>
+                <strong>{t('Open')}</strong>
+              </Link>
+            </li>
+            <li>
+              <Link to="/hr/vacancies">
+                <span>{t('Vacancies')}</span>
+                <strong>{t('Open')}</strong>
+              </Link>
+            </li>
+            <li>
+              <Link to="/hr/recruitment/submissions?approvalStatus=shared">
+                <span>{t('Shared profiles')}</span>
+                <strong>{shared}</strong>
+              </Link>
+            </li>
+          </ul>
+        </section>
+        <section className="glance-panel">
+          <h3>{t('Money & reports')}</h3>
+          <ul className="glance-list">
+            <li>
+              <Link to="/hr/recruitment/finance">
+                <span className={refunds ? 'needs-action' : undefined}>{t('Fees & refunds')}</span>
+                <strong className={refunds ? 'needs-action' : undefined}>{refunds}</strong>
+              </Link>
+            </li>
+            <li>
+              <Link to="/hr/recruitment/reports">
+                <span>{t('Reports')}</span>
+                <strong>{t('Open')}</strong>
+              </Link>
+            </li>
+            {Object.entries(data.invoices || {}).slice(0, 3).map(([status, count]) => (
+              <li key={status}>
+                <Link to="/hr/recruitment/finance">
+                  <span>{String(status).replace(/_/g, ' ')}</span>
+                  <strong>{count}</strong>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </section>
   );
 }

@@ -5,8 +5,13 @@ import { randomBytes } from 'node:crypto';
 import { query } from './db.js';
 import { writeAudit } from './audit.js';
 import { createNotification, notifyOfficeCap } from './notify.js';
-import { money, moneyText } from './settings.js';
+import { companyFromSettings, getSettings, money, moneyText } from './settings.js';
 import { parseCvFile, toAnonymousShareProfile } from './cvParse.js';
+import {
+  buildRecruitmentAgreementPdf,
+  buildRecruitmentInvoicePdf,
+  sendPdf,
+} from './pdfDocs.js';
 
 const REQUEST_STATUSES = [
   'draft', 'submitted', 'under_review', 'changes_requested', 'approved', 'rejected',
@@ -1529,6 +1534,50 @@ export function registerRecruitmentRoutes(app, ctx) {
     res.json({ agreements: result.rows.map(mapAgreement) });
   });
 
+  app.get('/api/recruitment/agreements/:id/pdf', async (req, res) => {
+    let row;
+    if (req.user?.portal === 'client') {
+      requireClientUser(req.user);
+      const found = await query(
+        `SELECT a.*, c.legal_name AS client_name, c.trn, c.trade_licence, c.registered_address, c.address, c.owner_name
+         FROM recruitment_agreements a
+         JOIN clients c ON c.id = a.client_id
+         WHERE a.id = $1 AND a.client_id = $2`,
+        [req.params.id, req.user.clientId],
+      );
+      if (!found.rowCount) throw new HttpError(404, 'That agreement was not found.');
+      row = found.rows[0];
+    } else {
+      requireRecruitmentRead(req.user);
+      const found = await query(
+        `SELECT a.*, c.legal_name AS client_name, c.trn, c.trade_licence, c.registered_address, c.address, c.owner_name
+         FROM recruitment_agreements a
+         JOIN clients c ON c.id = a.client_id
+         WHERE a.id = $1`,
+        [req.params.id],
+      );
+      if (!found.rowCount) throw new HttpError(404, 'That agreement was not found.');
+      row = found.rows[0];
+    }
+    const settings = await getSettings();
+    const buffer = await buildRecruitmentAgreementPdf({
+      agreement: mapAgreement(row),
+      client: {
+        legalName: row.client_name,
+        trn: row.trn,
+        tradeLicence: row.trade_licence,
+        registeredAddress: row.registered_address || row.address,
+        ownerName: row.owner_name,
+      },
+      company: companyFromSettings(settings),
+    });
+    const download = String(req.query.download || '') === '1' || String(req.query.disposition || '') === 'attachment';
+    sendPdf(res, buffer, {
+      filename: `${row.agreement_reference || `agreement-${row.id}`}.pdf`,
+      download,
+    });
+  });
+
   app.post('/api/recruitment/agreements', async (req, res) => {
     requireRecruitmentFinance(req.user);
     const clientId = Number(req.body.clientId);
@@ -1639,13 +1688,76 @@ export function registerRecruitmentRoutes(app, ctx) {
     res.json({ invoices: result.rows.map(mapInvoice) });
   });
 
+  app.get('/api/recruitment/invoices/:id/pdf', async (req, res) => {
+    let row;
+    if (req.user?.portal === 'client') {
+      requireClientUser(req.user);
+      const found = await query(
+        `SELECT i.*, c.legal_name AS client_name, c.trn, c.registered_address, c.address
+         FROM recruitment_invoices i
+         JOIN clients c ON c.id = i.client_id
+         WHERE i.id = $1 AND i.client_id = $2`,
+        [req.params.id, req.user.clientId],
+      );
+      if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+      row = found.rows[0];
+    } else {
+      requireRecruitmentRead(req.user);
+      const found = await query(
+        `SELECT i.*, c.legal_name AS client_name, c.trn, c.registered_address, c.address
+         FROM recruitment_invoices i
+         JOIN clients c ON c.id = i.client_id
+         WHERE i.id = $1`,
+        [req.params.id],
+      );
+      if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+      row = found.rows[0];
+    }
+    const settings = await getSettings();
+    const buffer = await buildRecruitmentInvoicePdf({
+      invoice: mapInvoice(row),
+      client: {
+        legalName: row.client_name,
+        trn: row.trn,
+        address: row.registered_address || row.address,
+      },
+      company: companyFromSettings(settings),
+    });
+    const download = String(req.query.download || '') === '1' || String(req.query.disposition || '') === 'attachment';
+    sendPdf(res, buffer, {
+      filename: `${row.invoice_reference || `recruitment-invoice-${row.id}`}.pdf`,
+      download,
+    });
+  });
+
   app.post('/api/recruitment/invoices/:id/payments', async (req, res) => {
-    requireRecruitmentFinance(req.user);
-    const found = await query('SELECT * FROM recruitment_invoices WHERE id = $1', [req.params.id]);
-    if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
-    const invoice = found.rows[0];
-    const amount = roundMoney(req.body.amount);
+    const isClient = req.user?.portal === 'client';
+    let invoice;
+    if (isClient) {
+      requireClientUser(req.user);
+      const found = await query(
+        'SELECT * FROM recruitment_invoices WHERE id = $1 AND client_id = $2',
+        [req.params.id, req.user.clientId],
+      );
+      if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+      invoice = found.rows[0];
+    } else {
+      requireRecruitmentFinance(req.user);
+      const found = await query('SELECT * FROM recruitment_invoices WHERE id = $1', [req.params.id]);
+      if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+      invoice = found.rows[0];
+    }
+    if (['paid', 'cancelled', 'void'].includes(String(invoice.status || ''))) {
+      throw new HttpError(400, 'This invoice cannot accept further payments.');
+    }
+    const remaining = roundMoney(money(invoice.amount_due) - money(invoice.amount_paid));
+    let amount = roundMoney(req.body.amount);
+    if (isClient && (!amount || amount <= 0)) amount = remaining;
     if (amount <= 0) throw new HttpError(400, 'Enter a payment amount.');
+    if (isClient && amount > remaining + 0.001) {
+      throw new HttpError(400, 'Payment cannot exceed the outstanding balance.');
+    }
+    const verify = isClient ? false : req.body.verify !== false;
     const payment = await query(
       `INSERT INTO recruitment_payments
         (invoice_id, client_id, amount, currency, payment_method, transaction_reference, payment_date,
@@ -1654,12 +1766,12 @@ export function registerRecruitmentRoutes(app, ctx) {
        RETURNING *`,
       [
         invoice.id, invoice.client_id, decimalMoney(amount), invoice.currency || 'AED',
-        String(req.body.paymentMethod || '').trim(),
+        String(req.body.paymentMethod || (isClient ? 'bank' : '')).trim(),
         String(req.body.transactionReference || '').trim(),
         String(req.body.paymentDate || new Date().toISOString().slice(0, 10)),
-        req.body.verify === false ? 'pending' : 'verified',
-        req.body.verify === false ? null : req.user.id,
-        String(req.body.notes || '').trim(),
+        verify ? 'verified' : 'pending',
+        verify ? req.user.id : null,
+        String(req.body.notes || (isClient ? 'Marked paid by client' : '')).trim(),
       ],
     );
     const paid = roundMoney(money(invoice.amount_paid) + amount);
@@ -1672,12 +1784,21 @@ export function registerRecruitmentRoutes(app, ctx) {
        WHERE id = $1`,
       [invoice.id, decimalMoney(paid), status],
     );
-    await notifyClientUsers(invoice.client_id, {
-      title: status === 'paid' ? 'Recruitment payment recorded' : 'Partial recruitment payment recorded',
-      body: invoice.invoice_reference,
-      link: '/client/recruitment/finance',
-      kind: 'request',
-    });
+    if (isClient) {
+      await notifyOfficeCap('recruitmentFinance', {
+        title: status === 'paid' ? 'Client marked recruitment invoice paid' : 'Client reported recruitment payment',
+        body: invoice.invoice_reference,
+        link: '/hr/recruitment/finance',
+        kind: 'request',
+      });
+    } else {
+      await notifyClientUsers(invoice.client_id, {
+        title: status === 'paid' ? 'Recruitment payment recorded' : 'Partial recruitment payment recorded',
+        body: invoice.invoice_reference,
+        link: '/client/recruitment/finance',
+        kind: 'request',
+      });
+    }
     res.status(201).json({
       payment: {
         id: payment.rows[0].id,

@@ -142,6 +142,7 @@ export function RecruitmentSubmissionDetail() {
   const [message, setMessage] = useState('');
   const [profile, setProfile] = useState({});
   const [scanning, setScanning] = useState(false);
+  const [editingDecision, setEditingDecision] = useState(false);
 
   function load() {
     return api.recruitmentSubmission(id)
@@ -199,7 +200,7 @@ export function RecruitmentSubmissionDetail() {
     >
       <CvScanLoader active={scanning} />
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      {message ? <p className="banner banner-ok">{message}</p> : null}
 
       <div className="detail-grid">
         <SectionCard title={t('Internal candidate')} lede={t('Office only — never shown to the client.')}>
@@ -310,36 +311,62 @@ export function RecruitmentSubmissionDetail() {
             </div>
           ) : null}
           {user.caps.recruitmentApprove ? (
-            <div className="form-actions">
-              <button
-                className="button"
-                type="button"
-                onClick={async () => {
-                  try {
-                    await api.approveRecruitmentSubmission(id);
-                    setMessage(t('Shared with client.'));
-                    load();
-                  } catch (err) {
-                    setError(err.message);
-                  }
-                }}
-              >
-                {t('Approve & share')}
-              </button>
-              <button
-                className="button button-quiet"
-                type="button"
-                onClick={async () => {
-                  try {
-                    await api.rejectRecruitmentSubmission(id, { reason: 'Needs profile updates' });
-                    load();
-                  } catch (err) {
-                    setError(err.message);
-                  }
-                }}
-              >
-                {t('Reject profile')}
-              </button>
+            <div className="recruit-decision-block">
+              <div className="recruit-status-panel">
+                <div>
+                  <span className="hint">{t('Approval')}</span>
+                  <strong className="recruit-status-value">{String(s.approvalStatus || '—').replace(/_/g, ' ')}</strong>
+                </div>
+                <div>
+                  <span className="hint">{t('Client')}</span>
+                  <strong>{String(s.clientStatus || '—').replace(/_/g, ' ')}</strong>
+                </div>
+                <button
+                  className="button button-quiet"
+                  type="button"
+                  onClick={() => setEditingDecision((v) => !v)}
+                >
+                  {editingDecision ? t('Done') : t('Edit')}
+                </button>
+              </div>
+              {editingDecision ? (
+                <div className="recruit-action-bar">
+                  <button
+                    className="button"
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await api.approveRecruitmentSubmission(id);
+                        setEditingDecision(false);
+                        setMessage(t('Shared with client.'));
+                        load();
+                      } catch (err) {
+                        setError(err.message);
+                      }
+                    }}
+                  >
+                    {t('Approve & share')}
+                  </button>
+                  <button
+                    className="button button-quiet"
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await api.rejectRecruitmentSubmission(id, { reason: 'Needs profile updates' });
+                        setEditingDecision(false);
+                        setMessage(t('Profile rejected.'));
+                        load();
+                      } catch (err) {
+                        setError(err.message);
+                      }
+                    }}
+                  >
+                    {t('Reject profile')}
+                  </button>
+                </div>
+              ) : (
+                <p className="hint recruit-edit-hint">{t('Click Edit to approve & share or reject this profile.')}</p>
+              )}
             </div>
           ) : null}
         </SectionCard>

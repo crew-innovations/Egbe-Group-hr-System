@@ -13,17 +13,17 @@ const items = [
   { to: '/client/people', labelKey: 'People', icon: 'workers' },
   { to: '/client/job-orders', labelKey: 'Job orders', icon: 'roster' },
   { to: '/client/contracts', labelKey: 'Contracts', icon: 'contracts' },
-  { to: '/client/recruitment', labelKey: 'nav.recruitment', icon: 'candidates' },
+  { to: '/client/recruitment/requests', labelKey: 'nav.employeeRequests', icon: 'candidates' },
+  { to: '/client/recruitment/finance', labelKey: 'nav.feesAgreements', icon: 'contracts' },
   { to: '/client/timesheets', labelKey: 'nav.timesheets', icon: 'timesheets' },
-  { to: '/client/invoices', labelKey: 'nav.invoices', icon: 'contracts' },
 ];
 
 const mobilePrimary = [
   { to: '/client', end: true, labelKey: 'nav.home', icon: 'home' },
   { to: '/client/profile', labelKey: 'Company', icon: 'clients' },
-  { to: '/client/people', labelKey: 'People', icon: 'workers' },
-  { to: '/client/job-orders', labelKey: 'Orders', icon: 'roster' },
-  { to: '/client/invoices', labelKey: 'nav.invoices', icon: 'contracts' },
+  { to: '/client/recruitment/requests', labelKey: 'nav.employeeRequestsShort', icon: 'candidates' },
+  { to: '/client/recruitment/finance', labelKey: 'nav.feesAgreementsShort', icon: 'contracts' },
+  { to: '/client/timesheets', labelKey: 'nav.timesheets', icon: 'timesheets' },
 ];
 
 export function ClientShell() {

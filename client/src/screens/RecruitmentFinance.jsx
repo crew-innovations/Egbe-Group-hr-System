@@ -4,6 +4,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
+import { PdfPreviewModal } from './PdfPreviewModal';
 
 export function RecruitmentFinance() {
   const { user } = useAuth();
@@ -16,6 +17,7 @@ export function RecruitmentFinance() {
   const [requests, setRequests] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [pdfPreview, setPdfPreview] = useState(null);
   const [form, setForm] = useState({
     clientId: '',
     recruitmentRequestId: '',
@@ -58,7 +60,7 @@ export function RecruitmentFinance() {
   return (
     <ListShell
       eyebrow={t('Recruitment')}
-      title={t('Agreements & fees')}
+      title={t('Fees & agreements')}
       lede={t('Fee terms, advance invoices, payments, and refundable advances.')}
       tabs={[
         { value: 'agreements', label: t('Agreements') },
@@ -69,7 +71,7 @@ export function RecruitmentFinance() {
       onTab={setTab}
     >
       {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      {message ? <p className="banner banner-ok">{message}</p> : null}
 
       {tab === 'agreements' ? (
         <>
@@ -129,7 +131,19 @@ export function RecruitmentFinance() {
                       clientId: Number(form.clientId),
                       recruitmentRequestId: form.recruitmentRequestId ? Number(form.recruitmentRequestId) : null,
                     });
-                    setMessage(t('Agreement created. Client must accept before profiles are shared.'));
+                    setForm({
+                      clientId: '',
+                      recruitmentRequestId: '',
+                      feeMethod: 'fixed',
+                      feeValue: '',
+                      currency: 'AED',
+                      feeTrigger: 'joining',
+                      advanceEnabled: false,
+                      advancePercentage: '50',
+                      refundPolicy: 'refund_if_no_selection',
+                      termsText: form.termsText,
+                    });
+                    setMessage(t('Agreement created. Form cleared — see the list below. Client must accept before profiles are shared.'));
                     load();
                   } catch (err) {
                     setError(err.message);
@@ -150,6 +164,7 @@ export function RecruitmentFinance() {
                   <th>{t('Advance')}</th>
                   <th>{t('Trigger')}</th>
                   <th>{t('Status')}</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -161,6 +176,22 @@ export function RecruitmentFinance() {
                     <td>{row.advanceEnabled ? `${row.advancePercentage}%` : '—'}</td>
                     <td>{row.feeTrigger}</td>
                     <td>{row.status}</td>
+                    <td className="row-actions">
+                      <button
+                        className="button button-quiet"
+                        type="button"
+                        onClick={() => setPdfPreview({
+                          title: row.agreementReference,
+                          src: api.recruitmentAgreementPdfUrl(row.id),
+                          downloadHref: api.recruitmentAgreementPdfUrl(row.id, { download: true }),
+                        })}
+                      >
+                        {t('PDF')}
+                      </button>
+                      <a className="button button-quiet" href={api.recruitmentAgreementPdfUrl(row.id, { download: true })}>
+                        {t('Download')}
+                      </a>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -214,6 +245,7 @@ export function RecruitmentFinance() {
                   <th>{t('Due')}</th>
                   <th>{t('Paid')}</th>
                   <th>{t('Status')}</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -225,6 +257,22 @@ export function RecruitmentFinance() {
                     <td>{row.amountDue} {row.currency}</td>
                     <td>{row.amountPaid}</td>
                     <td>{row.status}</td>
+                    <td className="row-actions">
+                      <button
+                        className="button button-quiet"
+                        type="button"
+                        onClick={() => setPdfPreview({
+                          title: row.invoiceReference,
+                          src: api.recruitmentInvoicePdfUrl(row.id),
+                          downloadHref: api.recruitmentInvoicePdfUrl(row.id, { download: true }),
+                        })}
+                      >
+                        {t('PDF')}
+                      </button>
+                      <a className="button button-quiet" href={api.recruitmentInvoicePdfUrl(row.id, { download: true })}>
+                        {t('Download')}
+                      </a>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -297,6 +345,13 @@ export function RecruitmentFinance() {
           </table>
         </div>
       ) : null}
+
+      <PdfPreviewModal
+        title={pdfPreview?.title}
+        src={pdfPreview?.src}
+        downloadHref={pdfPreview?.downloadHref}
+        onClose={() => setPdfPreview(null)}
+      />
     </ListShell>
   );
 }

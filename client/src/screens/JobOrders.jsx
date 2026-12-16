@@ -37,9 +37,10 @@ export function JobOrders() {
   const [clients, setClients] = useState([]);
   const [sites, setSites] = useState([]);
   const [draft, setDraft] = useState({
-    clientId: '', siteId: '', trade: '', headcount: '1', dayCount: '1', clientBillAmount: '',
+    clientId: '', siteId: '', contractId: '', trade: '', headcount: '1', dayCount: '1', clientBillAmount: '',
     startDate: '', requestRef: '', notes: '',
   });
+  const [contracts, setContracts] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [search, setSearch] = useState('');
@@ -54,8 +55,18 @@ export function JobOrders() {
   }, [user]);
 
   useEffect(() => {
-    if (!draft.clientId) { setSites([]); return; }
+    if (!draft.clientId) {
+      setSites([]);
+      setContracts([]);
+      return;
+    }
     api.sites({ clientId: draft.clientId }).then((data) => setSites(data.sites || [])).catch(() => setSites([]));
+    api.contracts()
+      .then((data) => {
+        const list = (data.contracts || []).filter((c) => String(c.clientId) === String(draft.clientId));
+        setContracts(list);
+      })
+      .catch(() => setContracts([]));
   }, [draft.clientId]);
 
   const counts = useMemo(() => ({
@@ -155,6 +166,7 @@ export function JobOrders() {
               ...draft,
               clientId: Number(draft.clientId),
               siteId: draft.siteId ? Number(draft.siteId) : null,
+              contractId: draft.contractId ? Number(draft.contractId) : null,
               headcount: Number(draft.headcount || 1),
               dayCount: Number(draft.dayCount || 1),
               clientBillAmount: draft.clientBillAmount,
@@ -162,7 +174,7 @@ export function JobOrders() {
             });
             setMessage('Job order saved.');
             setDraft({
-              clientId: '', siteId: '', trade: '', headcount: '1', dayCount: '1', clientBillAmount: '',
+              clientId: '', siteId: '', contractId: '', trade: '', headcount: '1', dayCount: '1', clientBillAmount: '',
               startDate: '', requestRef: '', notes: '',
             });
             setCreating(false);
@@ -184,7 +196,11 @@ export function JobOrders() {
               <button className="button button-quiet" type="button" onClick={applyRequestPrefill}>{t('Prefill from request')}</button>
             </div>
             <label>Client
-              <select required value={draft.clientId} onChange={(e) => setDraft({ ...draft, clientId: e.target.value, siteId: '' })}>
+              <select
+                required
+                value={draft.clientId}
+                onChange={(e) => setDraft({ ...draft, clientId: e.target.value, siteId: '', contractId: '' })}
+              >
                 <option value="">Choose…</option>
                 {clients.map((c) => <option key={c.id} value={c.id}>{c.legalName}</option>)}
               </select>
@@ -193,6 +209,22 @@ export function JobOrders() {
               <select value={draft.siteId} onChange={(e) => setDraft({ ...draft, siteId: e.target.value })}>
                 <option value="">Choose…</option>
                 {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </label>
+            <label>Contract (optional)
+              <select
+                value={draft.contractId}
+                onChange={(e) => setDraft({ ...draft, contractId: e.target.value })}
+                disabled={!draft.clientId}
+              >
+                <option value="">None — link later if needed</option>
+                {contracts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.reference || `CTR #${c.id}`}
+                    {c.status ? ` · ${c.status}` : ''}
+                    {c.type ? ` · ${String(c.type).replace(/_/g, ' ')}` : ''}
+                  </option>
+                ))}
               </select>
             </label>
             <label>{t('Trade')}<input value={draft.trade} onChange={(e) => setDraft({ ...draft, trade: e.target.value })} /></label>
