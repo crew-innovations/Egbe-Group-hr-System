@@ -628,26 +628,30 @@ async function maybeIssueFeeInvoice(placement, actorUserId) {
   if (existing.rowCount) return null;
 
   const totalFee = feeFromAgreement(agreement, placement.offer_salary);
-  let advancePaid = 0;
+  let advanceCredited = 0;
   if (agreement.advance_enabled) {
     const advances = await query(
-      `SELECT amount_paid, amount_due, status FROM recruitment_invoices
+      `SELECT amount_paid, amount_due, advance_amount, status FROM recruitment_invoices
        WHERE recruitment_request_id = $1 AND invoice_type = 'advance' AND status IN ('paid', 'partially_paid', 'issued', 'awaiting_payment')`,
       [placement.recruitment_request_id],
     );
     for (const inv of advances.rows) {
-      advancePaid += money(inv.amount_paid);
+      const paid = money(inv.amount_paid);
+      const reserved = money(inv.advance_amount) || money(inv.amount_due);
+      // Prefer what was paid; otherwise reserve the advance due so the balance is the remaining half.
+      advanceCredited += paid > 0 ? paid : reserved;
     }
   }
-  const balance = Math.max(0, roundMoney(totalFee - advancePaid));
+  const balance = Math.max(0, roundMoney(totalFee - advanceCredited));
+  if (balance <= 0) return null;
   const invoice = await createInvoiceRecord({
     clientId: placement.client_id,
     requestId: placement.recruitment_request_id,
     placementId: placement.id,
     agreementId: agreement.id,
-    invoiceType: advancePaid > 0 ? 'balance' : 'final',
+    invoiceType: advanceCredited > 0 ? 'balance' : 'final',
     totalFee,
-    advanceAmount: advancePaid,
+    advanceAmount: advanceCredited,
     balanceAmount: balance,
     amountDue: balance,
     currency: agreement.currency || 'AED',
@@ -665,6 +669,37 @@ async function maybeIssueFeeInvoice(placement, actorUserId) {
     kind: 'request',
   });
   return invoice;
+}
+
+/** Ensure a placement row exists for a selected submission, then try fee invoicing. */
+async function ensurePlacementAndMaybeInvoice(submission, actorUserId, { offerSalary = '', expectedJoiningDate = '' } = {}) {
+  let placement = await query(
+    `SELECT * FROM recruitment_placements
+     WHERE submission_id = $1 AND status <> 'placement_cancelled'
+     ORDER BY id DESC LIMIT 1`,
+    [submission.id],
+  );
+  if (!placement.rowCount) {
+    const inserted = await query(
+      `INSERT INTO recruitment_placements
+        (submission_id, recruitment_request_id, client_id, candidate_id, selected_at,
+         offer_status, offer_salary, expected_joining_date, status)
+       VALUES ($1,$2,$3,$4,now(),'selected_by_client',$5,$6,'selected_by_client')
+       RETURNING *`,
+      [
+        submission.id,
+        submission.recruitment_request_id,
+        submission.client_id,
+        submission.candidate_id,
+        String(offerSalary || '').trim(),
+        String(expectedJoiningDate || '').trim(),
+      ],
+    );
+    placement = inserted;
+  }
+  const row = placement.rows[0];
+  await maybeIssueFeeInvoice(row, actorUserId).catch(() => null);
+  return row;
 }
 
 export function registerRecruitmentRoutes(app, ctx) {
@@ -1597,6 +1632,12 @@ export function registerRecruitmentRoutes(app, ctx) {
         `UPDATE recruitment_submissions SET client_status = 'selected', updated_at = now() WHERE id = $1`,
         [current.submission_id],
       );
+      const sub = await query('SELECT * FROM recruitment_submissions WHERE id = $1', [current.submission_id]);
+      if (sub.rowCount) {
+        await ensurePlacementAndMaybeInvoice(sub.rows[0], req.user.id).catch(() => null);
+        await pushRequestStatus(sub.rows[0].recruitment_request_id, 'candidate_selected', req.user.id, sub.rows[0].anonymous_code).catch(() => {});
+        await syncRequestStatusFromProgress(sub.rows[0].recruitment_request_id, req.user.id).catch(() => {});
+      }
     } else if (req.body.result === 'rejected' || req.body.decision === 'rejected') {
       await query(
         `UPDATE recruitment_submissions SET client_status = 'not_selected', updated_at = now() WHERE id = $1`,
@@ -1725,23 +1766,10 @@ export function registerRecruitmentRoutes(app, ctx) {
       kind: 'request',
     }).catch(() => {});
     if (action === 'select') {
-      const existing = await query(
-        `SELECT id FROM recruitment_placements WHERE submission_id = $1 AND status <> 'placement_cancelled'`,
-        [row.id],
-      );
-      if (!existing.rowCount) {
-        await query(
-          `INSERT INTO recruitment_placements
-            (submission_id, recruitment_request_id, client_id, candidate_id, selected_at,
-             offer_status, offer_salary, expected_joining_date, status)
-           VALUES ($1,$2,$3,$4,now(),'selected_by_client',$5,$6,'selected_by_client')`,
-          [
-            row.id, row.recruitment_request_id, row.client_id, row.candidate_id,
-            String(req.body.offerSalary || '').trim(),
-            String(req.body.expectedJoiningDate || '').trim(),
-          ],
-        );
-      }
+      await ensurePlacementAndMaybeInvoice(row, req.user.id, {
+        offerSalary: req.body.offerSalary,
+        expectedJoiningDate: req.body.expectedJoiningDate,
+      });
       await pushRequestStatus(row.recruitment_request_id, 'candidate_selected', req.user.id, row.anonymous_code);
       await syncRequestStatusFromProgress(row.recruitment_request_id, req.user.id).catch(() => {});
     }
