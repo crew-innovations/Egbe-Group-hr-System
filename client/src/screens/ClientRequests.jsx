@@ -36,6 +36,32 @@ export function ClientRequests() {
     if (user.caps.clientRead) load();
   }, [user, tab]);
 
+  // Website leads arrive on their own: check on open and every couple of minutes.
+  const canSync = Boolean(user.caps.clientRead && (user.caps.clientWrite || user.caps.candidateWrite));
+  useEffect(() => {
+    if (!canSync) return undefined;
+    let alive = true;
+    const run = async () => {
+      setSyncing(true);
+      try {
+        const result = await api.syncClientRequests();
+        if (!alive) return;
+        if ((result.imported || 0) + (result.updated || 0)) load();
+        if (result.errors?.length && !result.cached) setError(result.errors.slice(0, 2).join(' · '));
+      } catch {
+        /* background check — the list still shows what is stored */
+      } finally {
+        if (alive) setSyncing(false);
+      }
+    };
+    run();
+    const timer = window.setInterval(run, 2 * 60 * 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [canSync, tab]);
+
   const counts = useMemo(() => {
     const base = { all: rows.length };
     for (const item of STATUS_TABS) {
@@ -53,32 +79,12 @@ export function ClientRequests() {
     <ListShell
       eyebrow={t('Clients')}
       title={t('Client requests')}
-      lede={t('Website Employers / Request Manpower leads (EG-…). Sync from WordPress, then open a job order.')}
-      primary={user.caps.clientWrite || user.caps.candidateWrite ? (
-        <button
-          className="button"
-          type="button"
-          disabled={syncing}
-          onClick={async () => {
-            setSyncing(true);
-            setError('');
-            try {
-              const result = await api.syncClientRequests();
-              setMessage(t('Synced {imported} new, {updated} updated.', {
-                imported: result.imported || 0,
-                updated: result.updated || 0,
-              }));
-              if (result.errors?.length) setError(result.errors.slice(0, 2).join(' · '));
-              load();
-            } catch (err) {
-              setError(err.message);
-            } finally {
-              setSyncing(false);
-            }
-          }}
-        >
-          {syncing ? t('Syncing…') : t('Sync from website')}
-        </button>
+      lede={t('Website Employers / Request Manpower leads (EG-…). They arrive from WordPress automatically — open one to create a job order.')}
+      primary={canSync ? (
+        <span className="sync-status" aria-live="polite">
+          <span className={syncing ? 'sync-dot is-busy' : 'sync-dot'} aria-hidden="true" />
+          {syncing ? t('Checking website…') : t('Website requests update automatically')}
+        </span>
       ) : null}
       tabs={STATUS_TABS.map((item) => ({
         value: item.value,

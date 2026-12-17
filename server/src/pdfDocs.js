@@ -92,10 +92,70 @@ function parseInvoiceLineWorker(line) {
   };
 }
 
-/** Collapse stored invoice lines into the official employee-row template shape. */
+/** Invoice format that follows the EGBE paper template (monthly salary pro-rated by duty days). */
+export const PRORATA_FORMAT = 'monthly_prorata';
+
+export function isProRataInvoice(invoice) {
+  return String(invoice?.invoice_format || invoice?.invoiceFormat || invoice?.format || '') === PRORATA_FORMAT;
+}
+
+/** Pro-rata divisor for the template invoice (the paper template divides by 28). */
+export function proRataDivisor(settings = {}) {
+  return Number(settings.invoiceProRataDays || 28) || 28;
+}
+
+/** Template daily rate: monthly ÷ divisor, cut (not rounded) to 2 decimals — 1650 ÷ 28 = 58.92. */
+export function proRataDailyRate(monthly, divisor) {
+  const value = Number(monthly) || 0;
+  const days = Number(divisor) || 28;
+  if (value <= 0) return 0;
+  return Math.floor((value / days) * 100 + 1e-7) / 100;
+}
+
+/** Template line amount: duty days × template daily rate, rounded to fils. */
+export function proRataLineAmount(days, monthly, divisor) {
+  return Math.round((Number(days) || 0) * proRataDailyRate(monthly, divisor) * 100) / 100;
+}
+
+function roundDays(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+/** Pro-rata template rows: hours = duty days, bill_rate = monthly salary, amount = stored line amount. */
+function buildProRataInvoiceRows(lines, settings = {}) {
+  const workingDays = proRataDivisor(settings);
+  const byWorker = new Map();
+  for (const line of lines || []) {
+    const parsed = parseInvoiceLineWorker(line);
+    const key = parsed.name.toLowerCase();
+    if (!byWorker.has(key)) byWorker.set(key, { name: parsed.name, days: 0, amount: 0, rates: [] });
+    const row = byWorker.get(key);
+    row.days += Number(parsed.hours) || 0;
+    row.amount += parsed.amount;
+    if (parsed.billRate > 0) row.rates.push(parsed.billRate);
+  }
+  const rows = [...byWorker.values()].map((row) => {
+    const monthlySalary = row.rates.length ? row.rates.reduce((sum, value) => sum + value, 0) / row.rates.length : 0;
+    return {
+      name: row.name,
+      monthlySalary,
+      dutyDays: roundDays(row.days),
+      dailyRate: proRataDailyRate(monthlySalary, workingDays),
+      netSalary: Math.round(row.amount * 100) / 100,
+    };
+  });
+  return { rows, workingDays };
+}
+
+/**
+ * Collapse stored invoice lines into the official employee-row template shape.
+ * Manual manpower lines store: hours = duty days, bill_rate = monthly salary,
+ * amount = days × (monthly ÷ workingDays). Timesheet prefill may still use real hours.
+ */
 function buildOfficialInvoiceRows(lines, settings = {}) {
   const dayHours = Number(settings.standardDayHours || 8) || 8;
-  const workingDays = Number(settings.invoiceWorkingDays || 26) || 26;
+  // Official EGBE tax-invoice template uses a 28-day pro-rata divisor.
+  const workingDays = Number(settings.invoiceWorkingDays || 28) || 28;
   const byWorker = new Map();
 
   for (const line of lines || []) {
@@ -119,15 +179,29 @@ function buildOfficialInvoiceRows(lines, settings = {}) {
 
   const rows = [...byWorker.values()].map((row) => {
     const dutyFromDates = row.dates.size;
-    const dutyFromHours = row.hours > 0 ? Math.round((row.hours / dayHours) * 100) / 100 : 0;
-    const dutyDays = dutyFromDates || dutyFromHours || (row.amount > 0 ? 1 : 0);
-    const avgHourly = row.rateSamples.length
+    const avgRate = row.rateSamples.length
       ? row.rateSamples.reduce((sum, value) => sum + value, 0) / row.rateSamples.length
       : 0;
+    // Duty-day manpower entry: days are 1–31 and rate is a monthly salary (not an hourly rate).
+    const dutyDayMode = !dutyFromDates && row.hours > 0 && row.hours <= 31 && avgRate >= 100;
+    const dutyFromHours = row.hours > 0
+      ? (dutyDayMode ? Math.round(row.hours * 100) / 100 : Math.round((row.hours / dayHours) * 100) / 100)
+      : 0;
+    const dutyDays = dutyFromDates || dutyFromHours || (row.amount > 0 ? 1 : 0);
+
     let dailyRate = 0;
-    if (dutyDays > 0 && row.amount > 0) dailyRate = row.amount / dutyDays;
-    else if (avgHourly > 0) dailyRate = avgHourly * dayHours;
-    const monthlySalary = dailyRate > 0 ? dailyRate * workingDays : 0;
+    let monthlySalary = 0;
+    if (dutyDayMode && avgRate > 0) {
+      monthlySalary = avgRate;
+      dailyRate = monthlySalary / workingDays;
+    } else if (dutyDays > 0 && row.amount > 0) {
+      dailyRate = row.amount / dutyDays;
+      monthlySalary = dailyRate * workingDays;
+    } else if (avgRate > 0) {
+      dailyRate = avgRate * dayHours;
+      monthlySalary = dailyRate * workingDays;
+    }
+
     return {
       name: row.name,
       monthlySalary,
@@ -155,6 +229,26 @@ function drawInvoiceBrandBar(doc, y, width = 552) {
   doc.rect(22, y + 11, width, 2.5).fill(INVOICE_GOLD);
   doc.restore();
   return y + 18;
+}
+
+/** Footer: green brand bar, then company phone · email · website from Settings beneath it. */
+function drawInvoiceFooter(doc, company = {}, width = 552) {
+  const parts = [
+    company.phone ? `Tel: ${String(company.phone).trim()}` : '',
+    company.email ? `Email: ${String(company.email).trim()}` : '',
+    company.website ? `Web: ${String(company.website).trim()}` : '',
+  ].filter(Boolean);
+  const barY = doc.page.height - (parts.length ? 42 : 34);
+  drawInvoiceBrandBar(doc, barY, width);
+  if (!parts.length) return;
+  // Text sits inside the bottom margin, so lift the margin while drawing to avoid an automatic page break.
+  const bottom = doc.page.margins.bottom;
+  doc.page.margins.bottom = 0;
+  doc.save();
+  doc.fillColor(INVOICE_INK).font('Helvetica').fontSize(9)
+    .text(parts.join('     |     '), 22, barY + 19, { width, align: 'center', lineBreak: false });
+  doc.restore();
+  doc.page.margins.bottom = bottom;
 }
 
 function resolveCompany(company) {
@@ -447,7 +541,10 @@ export function buildInvoicePdf(payload) {
   const company = resolveCompany(payload.company);
   const settings = payload.settings || {};
   const lines = Array.isArray(payload.lines) ? payload.lines : [];
-  const { rows: employeeRows, workingDays } = buildOfficialInvoiceRows(lines, settings);
+  const proRata = isProRataInvoice(invoice);
+  const { rows: employeeRows, workingDays } = proRata
+    ? buildProRataInvoiceRows(lines, settings)
+    : buildOfficialInvoiceRows(lines, settings);
 
   const issuedAt = invoice.issuedAt || invoice.issued_at || invoice.createdAt || invoice.created_at || new Date();
   const invoiceDate = formatInvoiceDate(issuedAt);
@@ -455,10 +552,9 @@ export function buildInvoicePdf(payload) {
   const dutyMonthLabel = periodMonth || 'Month';
   const invoiceNo = invoice.number || `INV-${invoice.id || ''}`;
   const clientName = client.legalName || client.legal_name || invoice.clientName || invoice.client_name || 'Client';
-  const clientAddress = String(client.address || '').trim();
+  const clientAddress = String(client.address || client.registeredAddress || client.registered_address || '').trim();
+  const clientTrn = String(client.trn || invoice.trn || '').trim();
   const companyTrn = String(company.trn || DEFAULT_COMPANY.trn).trim();
-  // Invoice "VAT;…" line comes from Settings (companyVat), same as address / TRN.
-  const companyVat = String(company.vat || company.trn || DEFAULT_COMPANY.vat || DEFAULT_COMPANY.trn).trim();
   const companyAddress = String(company.address || DEFAULT_COMPANY.address).trim();
 
   const pageWidth = doc.page.width;
@@ -505,20 +601,18 @@ export function buildInvoicePdf(payload) {
 
   y += 24;
   doc.font('Helvetica').fontSize(10).fillColor(INVOICE_INK)
-    .text(clientName, contentLeft, y, { width: 360 });
+    .text(clientName, contentLeft, y, { width: 420 });
   y += 14;
   if (clientAddress) {
-    const addressHeight = doc.heightOfString(clientAddress, { width: 360 });
-    doc.text(clientAddress, contentLeft, y, { width: 360 });
+    const addressHeight = doc.heightOfString(clientAddress, { width: 420 });
+    doc.text(clientAddress, contentLeft, y, { width: 420 });
     y += Math.max(14, addressHeight + 2);
   }
-  doc.text('DUBAI | UNITED ARAB EMIRATES', contentLeft, y, { width: 360 });
-  y += 16;
-  // Reference template: "VAT;{number}" under client block — number from Settings companyVat.
-  if (companyVat) {
+  // Reference template: client TRN under bill-to block.
+  if (clientTrn) {
     doc.fillColor(INVOICE_MUTED).font('Helvetica').fontSize(10)
-      .text(`VAT;${companyVat}`, contentLeft, y, { width: 360 });
-    y += 18;
+      .text(`TRN NO: ${clientTrn}`, contentLeft, y, { width: 360 });
+    y += 16;
   }
 
   y += 8;
@@ -531,14 +625,12 @@ export function buildInvoicePdf(payload) {
     );
   y += 28;
 
-  // --- Employee table ---
+  // --- Employee table (official template: Employees | Duty days | Monthly | Amount) ---
   const cols = [
-    { key: 'no', x: contentLeft, width: 24 },
-    { key: 'name', x: contentLeft + 24, width: 118 },
-    { key: 'monthly', x: contentLeft + 142, width: 105 },
-    { key: 'days', x: contentLeft + 247, width: 85 },
-    { key: 'daily', x: contentLeft + 332, width: 114 },
-    { key: 'net', x: contentLeft + 446, width: contentWidth - 446 },
+    { key: 'name', x: contentLeft, width: 170 },
+    { key: 'days', x: contentLeft + 170, width: 110 },
+    { key: 'monthly', x: contentLeft + 280, width: 130 },
+    { key: 'amount', x: contentLeft + 410, width: contentWidth - 410 },
   ];
   const headerHeight = 28;
   const rowHeight = 16;
@@ -559,18 +651,16 @@ export function buildInvoicePdf(payload) {
     doc.restore();
     drawTableGrid(topY, topY + headerHeight);
     doc.fillColor(INVOICE_INK).font('Helvetica-Bold').fontSize(11);
-    doc.text('No.', cols[0].x + 4, topY + 8, { width: cols[0].width - 6, align: 'center' });
-    doc.text('Employee Name', cols[1].x + 4, topY + 8, { width: cols[1].width - 8 });
+    doc.text('Employees', cols[0].x + 6, topY + 8, { width: cols[0].width - 10 });
+    doc.text(`Duty Days\n(${dutyMonthLabel})`, cols[1].x + 4, topY + 3, { width: cols[1].width - 8, align: 'center', lineGap: 0 });
     doc.text('Monthly Salary\n(AED)', cols[2].x + 4, topY + 3, { width: cols[2].width - 8, align: 'center', lineGap: 0 });
-    doc.text(`Duty days\n(${dutyMonthLabel})`, cols[3].x + 4, topY + 3, { width: cols[3].width - 8, align: 'center', lineGap: 0 });
-    doc.text('Daily rate', cols[4].x + 4, topY + 8, { width: cols[4].width - 8, align: 'center' });
-    doc.text('Net Salary (AED)', cols[5].x + 4, topY + 8, { width: cols[5].width - 8, align: 'center' });
+    doc.text('Amount (AED)', cols[3].x + 4, topY + 8, { width: cols[3].width - 8, align: 'center' });
     return topY + headerHeight;
   }
 
   function ensureTableSpace(needed) {
     if (y + needed <= doc.page.height - 120) return;
-    drawInvoiceBrandBar(doc, doc.page.height - 34, contentWidth);
+    drawInvoiceFooter(doc, company, contentWidth);
     doc.addPage({ size: [597, 843], margin: 22 });
     y = drawInvoiceBrandBar(doc, 24, contentWidth) + 12;
     y = drawHeaderRow(y);
@@ -590,21 +680,19 @@ export function buildInvoicePdf(payload) {
     y += rowHeight;
     drawTableGrid(top, y);
     doc.fillColor(INVOICE_MUTED).font('Helvetica').fontSize(10)
-      .text('No employee lines on this invoice.', cols[1].x + 4, top + 3, { width: 300 });
+      .text('No employee lines on this invoice.', cols[0].x + 6, top + 3, { width: 300 });
   }
 
-  employeeRows.forEach((row, index) => {
+  employeeRows.forEach((row) => {
     ensureTableSpace(rowHeight);
     const top = y;
     y += rowHeight;
     drawTableGrid(top, y);
     doc.fillColor(INVOICE_INK).font('Helvetica').fontSize(11);
-    doc.text(String(index + 1), cols[0].x + 2, top + 2, { width: cols[0].width - 4, align: 'center' });
-    doc.text(row.name, cols[1].x + 4, top + 2, { width: cols[1].width - 8 });
+    doc.text(row.name, cols[0].x + 6, top + 2, { width: cols[0].width - 10 });
+    doc.text(String(row.dutyDays), cols[1].x + 4, top + 2, { width: cols[1].width - 8, align: 'center' });
     doc.text(moneyText(row.monthlySalary), cols[2].x + 4, top + 2, { width: cols[2].width - 8, align: 'right' });
-    doc.text(String(row.dutyDays), cols[3].x + 4, top + 2, { width: cols[3].width - 8, align: 'center' });
-    doc.text(moneyText(row.dailyRate), cols[4].x + 4, top + 2, { width: cols[4].width - 8, align: 'right' });
-    doc.text(moneyText(row.netSalary), cols[5].x + 4, top + 2, { width: cols[5].width - 8, align: 'right' });
+    doc.text(moneyText(row.netSalary), cols[3].x + 4, top + 2, { width: cols[3].width - 8, align: 'right' });
     totalMonthly += Number(row.monthlySalary || 0);
     totalDays += Number(row.dutyDays || 0);
     totalNet += Number(row.netSalary || 0);
@@ -618,29 +706,38 @@ export function buildInvoicePdf(payload) {
     y += rowHeight;
     drawTableGrid(top, y);
     doc.fillColor(INVOICE_INK).font('Helvetica-Bold').fontSize(11);
-    doc.text('TOTAL', cols[1].x + 4, top + 2, { width: cols[1].width - 8 });
+    doc.text('TOTAL', cols[0].x + 6, top + 2, { width: cols[0].width - 10 });
+    doc.text(String(roundDays(totalDays)), cols[1].x + 4, top + 2, { width: cols[1].width - 8, align: 'center' });
     doc.text(moneyText(totalMonthly), cols[2].x + 4, top + 2, { width: cols[2].width - 8, align: 'right' });
-    doc.text(String(totalDays), cols[3].x + 4, top + 2, { width: cols[3].width - 8, align: 'center' });
-    doc.text(moneyText(totalNet), cols[5].x + 4, top + 2, { width: cols[5].width - 8, align: 'right' });
+    doc.text(moneyText(totalNet), cols[3].x + 4, top + 2, { width: cols[3].width - 8, align: 'right' });
   }
 
-  // --- Summary block (official template) ---
+  // --- Summary block (matches official template order) ---
   y += 28;
   const vatAmount = money(invoice.vat);
-  const payable = money(invoice.total) || (totalNet + vatAmount);
+  const deductionAmount = money(invoice.deduction || invoice.deductions || 0);
+  const payable = money(invoice.total) || Math.max(0, totalNet + vatAmount - deductionAmount);
   const monthlyPerEmployee = sampleMonthly || (sampleDaily ? sampleDaily * workingDays : 0);
-  const dailyProRata = sampleDaily || (monthlyPerEmployee ? monthlyPerEmployee / workingDays : 0);
+  const dailyProRata = proRata
+    ? proRataDailyRate(monthlyPerEmployee, workingDays)
+    : sampleDaily || (monthlyPerEmployee ? monthlyPerEmployee / workingDays : 0);
   const summaryRows = [
     ['Monthly salary per employee', moneyText(monthlyPerEmployee)],
     [`Daily pro-rata rate (AED ${moneyText(monthlyPerEmployee)} ÷ ${workingDays})`, moneyText(dailyProRata)],
-    ['Total duty days', String(totalDays)],
-    ['Vat', moneyText(vatAmount)],
+    ['VAT', moneyText(vatAmount)],
+    ['Total duty days', String(roundDays(totalDays))],
+    ['Deduction', moneyText(deductionAmount)],
     ['Total amount payable', moneyText(payable)],
   ];
+  if (proRata) {
+    doc.fillColor(INVOICE_INK).font('Helvetica-Bold').fontSize(11)
+      .text('Calculation Basis', contentLeft + 8, y);
+    y += 16;
+  }
 
-  const summaryWidth = 320;
+  const summaryWidth = 340;
   const summaryLeft = contentLeft + 8;
-  const summaryValueWidth = 100;
+  const summaryValueWidth = 110;
   const summaryLabelWidth = summaryWidth - summaryValueWidth;
   const summaryPadX = 6;
   const summaryPadY = 3;
@@ -656,11 +753,11 @@ export function buildInvoicePdf(payload) {
       12,
       doc.heightOfString(pair[1], { width: summaryValueWidth - summaryPadX * 2 }),
     );
-    const rowHeight = Math.max(16, Math.ceil(Math.max(labelHeight, valueHeight) + summaryPadY * 2));
+    const boxHeight = Math.max(16, Math.ceil(Math.max(labelHeight, valueHeight) + summaryPadY * 2));
     doc.save();
     doc.lineWidth(0.6).strokeColor('#808080');
-    doc.rect(summaryLeft, summaryY, summaryLabelWidth, rowHeight).stroke();
-    doc.rect(summaryLeft + summaryLabelWidth, summaryY, summaryValueWidth, rowHeight).stroke();
+    doc.rect(summaryLeft, summaryY, summaryLabelWidth, boxHeight).stroke();
+    doc.rect(summaryLeft + summaryLabelWidth, summaryY, summaryValueWidth, boxHeight).stroke();
     doc.restore();
     doc.fillColor(INVOICE_INK).font('Helvetica').fontSize(summaryFontSize)
       .text(pair[0], summaryLeft + summaryPadX, summaryY + summaryPadY, {
@@ -670,7 +767,7 @@ export function buildInvoicePdf(payload) {
         width: summaryValueWidth - summaryPadX * 2,
         align: 'right',
       });
-    summaryY += rowHeight;
+    summaryY += boxHeight;
   });
   y = summaryY + 22;
 
@@ -682,7 +779,7 @@ export function buildInvoicePdf(payload) {
     .font('Helvetica').fontSize(11)
     .text('   .');
 
-  // Stamp / seal
+  // Stamp / seal (place invoice-stamp.png in server/assets to match paper template)
   const stamp = invoiceAsset('invoice-stamp.png');
   if (stamp) {
     try {
@@ -692,7 +789,7 @@ export function buildInvoicePdf(payload) {
     }
   }
 
-  drawInvoiceBrandBar(doc, doc.page.height - 34, contentWidth);
+  drawInvoiceFooter(doc, company, contentWidth);
   doc.end();
 
   return new Promise((resolve, reject) => {
@@ -897,7 +994,7 @@ export function buildRecruitmentInvoicePdf(payload) {
     }
   }
 
-  drawInvoiceBrandBar(doc, doc.page.height - 34, contentWidth);
+  drawInvoiceFooter(doc, company, contentWidth);
   doc.end();
 
   return new Promise((resolve, reject) => {

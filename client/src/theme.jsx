@@ -5,11 +5,11 @@ import { Icon } from './icons';
 /*
  * Light / dark appearance. Purely visual: sets data-theme on <html> and
  * remembers the choice per browser in localStorage ("egbe-theme").
- * Default is dark; toggle switches to light.
+ * Default is light; toggle switches to dark.
  * index.html applies the stored value before first paint to avoid a flash.
  */
 const STORAGE_KEY = 'egbe-theme';
-const ThemeContext = createContext({ theme: 'dark', setTheme: () => {}, toggleTheme: () => {} });
+const ThemeContext = createContext({ theme: 'light', setTheme: () => {}, toggleTheme: () => {} });
 
 function readTheme() {
   try {
@@ -18,7 +18,7 @@ function readTheme() {
   } catch {
     /* ignore */
   }
-  return 'dark';
+  return 'light';
 }
 
 export function ThemeProvider({ children }) {

@@ -4,16 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <meta name="theme-color" content="#0d1210" />
+    <meta name="theme-color" content="#f6f7f6" />
     <title>EGBE HR</title>
     <script>
       (function () {
         try {
           var t = localStorage.getItem('egbe-theme');
-          t = t === 'light' ? 'light' : 'dark';
+          t = t === 'dark' ? 'dark' : 'light';
           document.documentElement.dataset.theme = t;
           document.documentElement.style.colorScheme = t;
-        } catch (e) { document.documentElement.dataset.theme = 'dark'; }
+        } catch (e) { document.documentElement.dataset.theme = 'light'; }
       })();
     </script>
     <link rel="icon" href="/egbe-logo.png" />

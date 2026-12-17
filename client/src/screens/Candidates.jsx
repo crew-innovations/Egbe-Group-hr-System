@@ -26,6 +26,26 @@ function receivedLabel(value) {
   return d.toLocaleDateString('en-GB');
 }
 
+const CLIENT_STATUS_TONE = {
+  awaiting_review: 'pill pill-wait',
+  viewed: 'pill pill-wait',
+  shortlisted: 'pill pill-blue',
+  interview_requested: 'pill pill-blue',
+  interview_scheduled: 'pill pill-blue',
+  interview_completed: 'pill pill-blue',
+  on_hold: 'pill pill-warn',
+  selected: 'pill pill-ok',
+  rejected: 'pill pill-bad',
+  not_selected: 'pill pill-bad',
+};
+
+function clientStatusText(value) {
+  const text = String(value || 'awaiting_review').replace(/_/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+const AUTO_SYNC_MS = 2 * 60 * 1000;
+
 export function Candidates() {
   const { user } = useAuth();
   const { t } = useT();
@@ -50,12 +70,41 @@ export function Candidates() {
     load();
   }, [user.caps.candidateRead]);
 
+  // Website applications arrive on their own: check when the screen opens and every
+  // couple of minutes while it stays open (the server also polls in the background).
+  useEffect(() => {
+    if (!user.caps.candidateRead || !user.caps.candidateWrite) return undefined;
+    let alive = true;
+    const run = async () => {
+      setSyncing(true);
+      try {
+        const result = await api.syncCandidates();
+        if (!alive) return;
+        if (result.configured === false) return;
+        const changed = (result.imported || 0) + (result.updated || 0) + (result.removed || 0) + (result.unlinked || 0);
+        if (changed) load();
+        if (result.errors?.length && !result.cached) setError(result.errors.slice(0, 3).join(' · '));
+      } catch {
+        /* background check — the list still shows what is stored */
+      } finally {
+        if (alive) setSyncing(false);
+      }
+    };
+    run();
+    const timer = window.setInterval(run, AUTO_SYNC_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [user.caps.candidateRead, user.caps.candidateWrite]);
+
   const counts = useMemo(() => {
     const base = {
-      all: rows.length, new: 0, screening: 0, interview: 0, offer: 0, hold: 0, placed: 0, rejected: 0, today: 0,
+      all: rows.length, new: 0, screening: 0, interview: 0, offer: 0, hold: 0, placed: 0, rejected: 0, today: 0, shared: 0,
     };
     for (const row of rows) {
       if (base[row.status] != null) base[row.status] += 1;
+      if (row.clientShare) base.shared += 1;
       if (isToday(row.createdAt || row.receivedAt || row.created_at)) base.today += 1;
     }
     return base;
@@ -69,9 +118,12 @@ export function Candidates() {
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((row) => {
-      if (status !== 'all' && row.status !== status) return false;
+      if (status === 'shared') {
+        if (!row.clientShare) return false;
+      } else if (status !== 'all' && row.status !== status) return false;
       if (!q) return true;
-      return [row.name, row.phone, row.email, row.reference, row.trade, row.vacancyTitle]
+      return [row.name, row.phone, row.email, row.reference, row.trade, row.vacancyTitle,
+        row.clientShare?.clientName, row.clientShare?.requestReference]
         .filter(Boolean)
         .some((part) => String(part).toLowerCase().includes(q));
     });
@@ -84,33 +136,6 @@ export function Candidates() {
     if (value && value !== 'all') next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
-  }
-
-  async function syncFromWebsite() {
-    setError('');
-    setMessage('');
-    setSyncing(true);
-    try {
-      const result = await api.syncCandidates();
-      if (!result.configured) {
-        setError(result.errors?.[0] || 'Website credentials are not set.');
-      } else {
-        const bits = [
-          `Imported ${result.imported || 0}`,
-          `updated ${result.updated || 0}`,
-        ];
-        if (result.removed) bits.push(`removed ${result.removed}`);
-        if (result.unlinked) bits.push(`unlinked ${result.unlinked}`);
-        if (result.errors?.length) bits.push(`${result.errors.length} warning(s)`);
-        setMessage(`${bits.join(', ')}.`);
-        if (result.errors?.length) setError(result.errors.slice(0, 3).join(' · '));
-      }
-      load();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSyncing(false);
-    }
   }
 
   async function bulkHire() {
@@ -136,9 +161,11 @@ export function Candidates() {
 
   function exportCsv() {
     const lines = [
-      ['Reference', 'Name', 'Phone', 'Trade', 'Vacancy', 'Status', 'Source'],
+      ['Reference', 'Name', 'Phone', 'Trade', 'Vacancy', 'Status', 'Source', 'Client', 'Request', 'Client status'],
       ...visible.map((row) => [
         row.reference, row.name, row.phone || '', row.trade || '', row.vacancyTitle || '', row.status, row.wpId ? 'Website' : 'Manual',
+        row.clientShare?.clientName || '', row.clientShare?.requestReference || '',
+        row.clientShare ? clientStatusText(row.clientShare.clientStatus) : '',
       ]),
     ];
     const csv = lines.map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -159,9 +186,10 @@ export function Candidates() {
         lede={t('candidates.lede')}
         secondary={<button className="button button-quiet" type="button" onClick={exportCsv}>{t('Export')}</button>}
         primary={user.caps.candidateWrite ? (
-          <button className="button" type="button" disabled={syncing} onClick={syncFromWebsite}>
-            {syncing ? t('candidates.syncing') : t('candidates.sync')}
-          </button>
+          <span className="sync-status" aria-live="polite">
+            <span className={syncing ? 'sync-dot is-busy' : 'sync-dot'} aria-hidden="true" />
+            {syncing ? t('Checking website…') : t('Website applications update automatically')}
+          </span>
         ) : null}
         stats={[
           { key: 'today', label: t('New today'), value: counts.today, hint: t('Received today'), tone: 'gold', icon: '✦' },
@@ -177,6 +205,7 @@ export function Candidates() {
           { value: 'hold', label: t('On hold'), count: counts.hold },
           { value: 'placed', label: t('Hired'), count: counts.placed },
           { value: 'rejected', label: t('Rejected'), count: counts.rejected },
+          { value: 'shared', label: t('Sent to clients'), count: counts.shared },
           { value: 'all', label: t('All'), count: counts.all },
         ]}
         tab={status}
@@ -226,6 +255,7 @@ export function Candidates() {
                   <th>{t('Source')}</th>
                   <th>{t('Stage')}</th>
                   <th>{t('Vacancy')}</th>
+                  <th>{t('Client')}</th>
                   <th>{t('Received')}</th>
                   {user.caps.candidateWrite ? <th></th> : null}
                 </tr>
@@ -254,6 +284,23 @@ export function Candidates() {
                     <td>{row.wpId ? <span className="pill">{t('Website')}</span> : <span className="pill">{t('Manual')}</span>}</td>
                     <td><span className={row.status === 'rejected' ? 'pill pill-bad' : row.status === 'new' ? 'pill pill-warn' : 'pill'}>{statusLabel(t, row.status)}</span></td>
                     <td>{row.vacancyTitle || '—'}</td>
+                    <td>
+                      {row.clientShare ? (
+                        <>
+                          <span className={CLIENT_STATUS_TONE[row.clientShare.clientStatus] || 'pill'}>
+                            {t(clientStatusText(row.clientShare.clientStatus))}
+                          </span>
+                          <div className="hint">
+                            {row.clientShare.requestId ? (
+                              <Link to={`/hr/recruitment/requests/${row.clientShare.requestId}`}>
+                                {row.clientShare.clientName || t('Client')} · {row.clientShare.requestReference}
+                              </Link>
+                            ) : (row.clientShare.clientName || '—')}
+                            {row.clientShare.count > 1 ? ` · +${row.clientShare.count - 1}` : ''}
+                          </div>
+                        </>
+                      ) : <span className="hint">—</span>}
+                    </td>
                     <td>{receivedLabel(row.createdAt || row.receivedAt || row.created_at)}</td>
                     {user.caps.candidateWrite ? (
                       <td>

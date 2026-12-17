@@ -634,10 +634,43 @@ export async function pullWebsiteClientRequests() {
   return { configured: true, imported, updated, errors, source: useIndex === 0 ? 'egbe/v1' : 'wp/v2' };
 }
 
-export function startCandidatePoll(intervalMs = 5 * 60 * 1000) {
+// Shared, throttled pulls: the background poll and screens opening share one in-flight
+// request, and a pull that finished moments ago is not repeated against WordPress.
+const pullState = new Map();
+const NO_CHANGE = { imported: 0, updated: 0, removed: 0, unlinked: 0 };
+
+function throttledPull(key, fn, minGapMs) {
+  const state = pullState.get(key);
+  if (state?.running) return state.running;
+  if (state?.result && Date.now() - state.at < minGapMs) {
+    return Promise.resolve({ ...state.result, ...NO_CHANGE, cached: true });
+  }
+  const running = fn().then(
+    (result) => {
+      pullState.set(key, { at: Date.now(), result });
+      return result;
+    },
+    (error) => {
+      pullState.delete(key);
+      throw error;
+    },
+  );
+  pullState.set(key, { ...(state || {}), running });
+  return running;
+}
+
+export function autoPullWebsiteCandidates(minGapMs = 30 * 1000) {
+  return throttledPull('candidates', pullWebsiteCandidates, minGapMs);
+}
+
+export function autoPullWebsiteClientRequests(minGapMs = 30 * 1000) {
+  return throttledPull('clientRequests', pullWebsiteClientRequests, minGapMs);
+}
+
+export function startCandidatePoll(intervalMs = 2 * 60 * 1000) {
   if (!websiteConfigured() && !syncKey()) return;
   const run = () => {
-    pullWebsiteCandidates()
+    autoPullWebsiteCandidates()
       .then((result) => {
         if (result.imported || result.updated) {
           console.log(`Website candidates: imported ${result.imported}, updated ${result.updated}`);
@@ -645,7 +678,7 @@ export function startCandidatePoll(intervalMs = 5 * 60 * 1000) {
         if (result.errors?.length) console.error(result.errors.join(' | '));
       })
       .catch((error) => console.error(error.message));
-    pullWebsiteClientRequests()
+    autoPullWebsiteClientRequests()
       .then((result) => {
         if (result.imported || result.updated) {
           console.log(`Website client requests: imported ${result.imported}, updated ${result.updated}`);

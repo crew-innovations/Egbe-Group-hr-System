@@ -8,3 +8,7 @@ server/uploads
 server/scripts/neon-export/
 _invoice_template_frames/
 *.pdf
+raw-footage
+Reference
+
+*.mp4

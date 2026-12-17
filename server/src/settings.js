@@ -35,7 +35,7 @@ const DEFAULTS = {
   bankIban: '',
   bankAccountNumber: '',
   bankSwift: '',
-  invoiceWorkingDays: 26,
+  invoiceWorkingDays: 28,
   publicHolidays: [],
   restWeekday: 5,
   nightOtStartHour: 21,

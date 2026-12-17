@@ -8,7 +8,9 @@ import {
 } from './ledger.js';
 import { notifyOfficeCap, notifyWorkerUsers } from './notify.js';
 import { findRateForDay } from './attendance.js';
-import { buildInvoicePdf, buildPayslipPdf, sendPdf } from './pdfDocs.js';
+import {
+  buildInvoicePdf, buildPayslipPdf, sendPdf, PRORATA_FORMAT, proRataDivisor, proRataLineAmount,
+} from './pdfDocs.js';
 import {
   getSettings, saveSettings, publicSettings, companyFromSettings, money, moneyText, monthBounds, inclusiveDays,
 } from './settings.js';
@@ -197,6 +199,8 @@ export function registerMoneyRoutes(app, ctx) {
       balance: moneyText(money(row.total) - money(row.paid_total)),
       notes: row.notes || '',
       period: row.period || '',
+      format: row.invoice_format || 'standard',
+      deduction: row.deduction || '0',
       issuedAt: row.issued_at,
       createdAt: row.created_at,
     };
@@ -671,7 +675,7 @@ export function registerMoneyRoutes(app, ctx) {
     if (!req.user.caps.staffManage) {
       const allowedKeys = [
         'companyLegalName', 'companyTradeName', 'companyTagline', 'companyAddress', 'companyTrn', 'companyVat',
-        'companyPhone', 'companyEmail', 'bankName', 'bankAccountName', 'bankIban', 'bankAccountNumber', 'bankSwift',
+        'companyPhone', 'companyEmail', 'companyWebsite', 'bankName', 'bankAccountName', 'bankIban', 'bankAccountNumber', 'bankSwift',
         'signInByTime', 'signInRuleFrom', 'signInRuleTo',
       ];
       patch = {};
@@ -2985,7 +2989,12 @@ export function registerMoneyRoutes(app, ctx) {
     await assertClientBillable(client.rows[0], req.body.total, req.user);
 
     const { from, to, month } = monthBounds(req.body.period);
+    const invoiceFormat = req.body.format === PRORATA_FORMAT ? PRORATA_FORMAT : 'standard';
+    const proRata = invoiceFormat === PRORATA_FORMAT;
+    const genSettings = proRata ? await getSettings() : {};
+    const divisor = proRataDivisor(genSettings);
     let invoiceLines = Array.isArray(req.body.lines) ? req.body.lines : [];
+    if (!invoiceLines.length && proRata) throw new HttpError(400, 'Add at least one employee line.');
     if (!invoiceLines.length) {
       const jo = await buildJobOrderInvoiceLines(clientId, from, to);
       if (jo.usedJo) invoiceLines = jo.lines;
@@ -3003,9 +3012,12 @@ export function registerMoneyRoutes(app, ctx) {
         description: String(line.description || '').trim() || 'Line',
         hours: Number(line.hours || 0),
         billRate: moneyText(line.billRate),
-        amount: moneyText(line.amount !== undefined && line.amount !== ''
-          ? line.amount
-          : Number(line.hours || 0) * money(line.billRate)),
+        // Pro-rata template: amount = duty days × (monthly ÷ divisor, cut to 2 decimals), computed here.
+        amount: moneyText(proRata && Number(line.hours || 0) > 0 && money(line.billRate) > 0
+          ? proRataLineAmount(line.hours, money(line.billRate), divisor)
+          : line.amount !== undefined && line.amount !== ''
+            ? line.amount
+            : Number(line.hours || 0) * money(line.billRate)),
         payCost: moneyText(line.payCost || 0),
       }))
       .filter((line) => money(line.amount) > 0 || line.description);
@@ -3034,20 +3046,26 @@ export function registerMoneyRoutes(app, ctx) {
     }
 
     const subtotal = invoiceLines.reduce((sum, line) => sum + money(line.amount), 0);
-    // VAT is never auto-applied — only when explicitly entered.
-    const vat = req.body.vat !== undefined && req.body.vat !== '' ? money(req.body.vat) : 0;
-    const total = subtotal + vat;
+    // Standard: VAT only when explicitly entered. Pro-rata template: blank VAT means the VAT % from settings.
+    const vatEntered = req.body.vat !== undefined && req.body.vat !== '';
+    const vatPercent = Number.isFinite(Number(genSettings.vatPercent)) ? Number(genSettings.vatPercent) : 5;
+    const vat = vatEntered
+      ? money(req.body.vat)
+      : proRata ? Math.round(subtotal * vatPercent) / 100 : 0;
+    const deduction = proRata ? Math.max(0, money(req.body.deduction)) : 0;
+    const total = Math.max(0, subtotal + vat - deduction);
 
     const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
     const number = String(req.body.number || '').trim()
       || `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
 
     const created = await query(
-      `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, period, created_by)
-       VALUES ($1,$2,'draft',$3,$4,$5,'0',$6,$7,$8) RETURNING *`,
+      `INSERT INTO invoices (
+         client_id, number, status, subtotal, vat, total, paid_total, notes, period, created_by, invoice_format, deduction
+       ) VALUES ($1,$2,'draft',$3,$4,$5,'0',$6,$7,$8,$9,$10) RETURNING *`,
       [
         clientId, number, moneyText(subtotal), moneyText(vat), moneyText(total),
-        String(req.body.notes || '').trim(), month, req.user.id,
+        String(req.body.notes || '').trim(), month, req.user.id, invoiceFormat, moneyText(deduction),
       ],
     );
 
@@ -3075,7 +3093,7 @@ export function registerMoneyRoutes(app, ctx) {
       action: 'invoice.generate',
       entityType: 'invoice',
       entityId: created.rows[0].id,
-      after: { number, total: moneyText(total), period: month },
+      after: { number, total: moneyText(total), period: month, format: invoiceFormat },
     });
 
     res.status(201).json(publicInvoice({ ...created.rows[0], client_name: client.rows[0].legal_name }));
@@ -3332,7 +3350,7 @@ export function registerMoneyRoutes(app, ctx) {
 
   async function loadInvoiceForPdf(id, user) {
     const found = await query(
-      `SELECT i.*, c.legal_name AS client_name, c.trn, c.address, c.payment_terms
+      `SELECT i.*, c.legal_name AS client_name, c.trn, c.address, c.registered_address, c.payment_terms
        FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1`,
       [id],
     );
@@ -3534,7 +3552,8 @@ export function registerMoneyRoutes(app, ctx) {
       client: {
         legalName: invoice.client_name,
         trn: invoice.trn,
-        address: invoice.address,
+        address: invoice.registered_address || invoice.address,
+        registeredAddress: invoice.registered_address || invoice.address,
         paymentTerms: invoice.payment_terms,
       },
       company: companyFromSettings(settings),

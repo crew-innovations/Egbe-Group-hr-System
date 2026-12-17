@@ -1,6 +1,6 @@
 /* ==========================================================================
    EGBE design system — tokens
-   Dark is the default (data-theme="dark" on <html>); light via toggle.
+   Light is the default; [data-theme="dark"] on <html> switches to dark.
    Brand colours (green, gold) are fixed; everything else is semantic.
    ========================================================================== */
 :root {

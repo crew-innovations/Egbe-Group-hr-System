@@ -396,7 +396,17 @@ export function RecruitmentRequestDetail() {
             ) : (
               <div className="empty-card" style={{ margin: 0 }}>
                 <p>{t('No agreement yet — you can still share profiles.')}</p>
-                <Link className="button" to="/hr/recruitment/finance">{t('Create agreement')}</Link>
+                <Link
+                  className="button"
+                  to={`/hr/recruitment/finance?${new URLSearchParams({
+                    clientId: String(request.clientId || ''),
+                    requestId: String(id),
+                    ref: request.requestReference || '',
+                    client: request.clientName || '',
+                  }).toString()}`}
+                >
+                  {t('Create agreement')}
+                </Link>
               </div>
             )}
           </section>

@@ -15,7 +15,8 @@ import {
 } from './attendance.js';
 import { createNotification, mapNotification, notifyAllWorkers, notifyOfficeCap, notifyWorkerUsers } from './notify.js';
 import {
-  publishVacancy, pullWebsiteCandidates, pullWebsiteClientRequests, pushCandidateStatus, removeWebsiteVacancy,
+  autoPullWebsiteCandidates, autoPullWebsiteClientRequests,
+  publishVacancy, pushCandidateStatus, removeWebsiteVacancy,
   upsertWebsiteCandidate, websiteSyncKey,
 } from './website.js';
 import { postLedgerEntry, removeLedgerRef } from './ledger.js';
@@ -1276,9 +1277,22 @@ async function leaveMonthSummary(workerId, period, pay) {
 }
 
 const candidateSql = `
-  SELECT c.*, v.title AS vacancy_title
+  SELECT c.*, v.title AS vacancy_title,
+         sh.client_share_count, ls.id AS share_submission_id, ls.client_status AS share_client_status,
+         ls.shared_at AS share_shared_at, ls.anonymous_code AS share_anonymous_code,
+         lr.id AS share_request_id, lr.request_reference AS share_request_reference,
+         lc.legal_name AS share_client_name
   FROM candidates c
   LEFT JOIN vacancies v ON v.id = c.vacancy_id
+  LEFT JOIN (
+    SELECT candidate_id, COUNT(*) AS client_share_count, MAX(id) AS last_share_id
+    FROM recruitment_submissions
+    WHERE approval_status = 'shared'
+    GROUP BY candidate_id
+  ) sh ON sh.candidate_id = c.id
+  LEFT JOIN recruitment_submissions ls ON ls.id = sh.last_share_id
+  LEFT JOIN recruitment_requests lr ON lr.id = ls.recruitment_request_id
+  LEFT JOIN clients lc ON lc.id = ls.client_id
 `;
 
 function publicVacancy(row, extra = {}) {
@@ -1371,6 +1385,17 @@ function publicCandidate(row) {
     createdAt: row.created_at || null,
     workerId: row.worker_id,
     wpId: row.wp_id || null,
+    // Latest profile shared with a client (any client response), from recruitment submissions.
+    clientShare: row.share_submission_id ? {
+      count: Number(row.client_share_count) || 1,
+      submissionId: row.share_submission_id,
+      clientStatus: row.share_client_status || '',
+      sharedAt: row.share_shared_at || null,
+      anonymousCode: row.share_anonymous_code || '',
+      requestId: row.share_request_id || null,
+      requestReference: row.share_request_reference || '',
+      clientName: row.share_client_name || '',
+    } : null,
     whatsappUrl: (() => {
       const digits = String(row.phone || '').replace(/\D/g, '');
       if (!digits) return '';
@@ -2714,7 +2739,7 @@ export function registerRoutes(app) {
 
   app.post('/api/candidates/sync', async (req, res) => {
     requireCandidateWrite(req.user);
-    const result = await pullWebsiteCandidates();
+    const result = await autoPullWebsiteCandidates();
     res.json(result);
   });
 
@@ -2760,7 +2785,7 @@ export function registerRoutes(app) {
     if (!req.user.caps.clientWrite && !req.user.caps.candidateWrite) {
       throw new HttpError(403, 'You cannot sync client requests.');
     }
-    const result = await pullWebsiteClientRequests();
+    const result = await autoPullWebsiteClientRequests();
     res.json(result);
   });
 

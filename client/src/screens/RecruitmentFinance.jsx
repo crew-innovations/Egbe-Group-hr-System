@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
@@ -10,6 +11,11 @@ export function RecruitmentFinance() {
   const { user } = useAuth();
   const { t } = useT();
   const [tab, setTab] = useState('agreements');
+  // Opened from a request's Agreement step: client and request come pre-selected.
+  const [params, setParams] = useSearchParams();
+  const linkedClientId = params.get('clientId') || '';
+  const linkedRequestId = params.get('requestId') || '';
+  const fromRequest = Boolean(linkedClientId && linkedRequestId);
   const [agreements, setAgreements] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [refunds, setRefunds] = useState([]);
@@ -19,8 +25,8 @@ export function RecruitmentFinance() {
   const [message, setMessage] = useState('');
   const [pdfPreview, setPdfPreview] = useState(null);
   const [form, setForm] = useState({
-    clientId: '',
-    recruitmentRequestId: '',
+    clientId: linkedClientId,
+    recruitmentRequestId: linkedRequestId,
     feeMethod: 'fixed',
     feeValue: '',
     currency: 'AED',
@@ -77,7 +83,30 @@ export function RecruitmentFinance() {
         <>
           {user.caps.recruitmentFinance ? (
             <SectionCard title={t('New agreement')}>
+              {fromRequest ? (
+                <div className="linked-record">
+                  <div>
+                    <span className="hint">{t('For request')}</span>
+                    <strong>{params.get('ref') || `#${linkedRequestId}`}</strong>
+                    <span>{params.get('client') || (clients.find((c) => String(c.id) === linkedClientId)?.legalName) || ''}</span>
+                  </div>
+                  <div className="actions">
+                    <Link className="button button-quiet" to={`/hr/recruitment/requests/${linkedRequestId}?step=agreement`}>{t('Back to request')}</Link>
+                    <button
+                      className="button button-quiet"
+                      type="button"
+                      onClick={() => {
+                        setParams({}, { replace: true });
+                        setForm((current) => ({ ...current, clientId: '', recruitmentRequestId: '' }));
+                      }}
+                    >
+                      {t('Choose another')}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               <div className="form-grid">
+                {fromRequest ? null : (<>
                 <label>{t('Client')}
                   <select required value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })}>
                     <option value="">{t('Select…')}</option>
@@ -94,6 +123,7 @@ export function RecruitmentFinance() {
                     ))}
                   </select>
                 </label>
+                </>)}
                 <label>{t('Fee method')}
                   <select value={form.feeMethod} onChange={(e) => setForm({ ...form, feeMethod: e.target.value })}>
                     <option value="fixed">Fixed</option>
@@ -132,8 +162,8 @@ export function RecruitmentFinance() {
                       recruitmentRequestId: form.recruitmentRequestId ? Number(form.recruitmentRequestId) : null,
                     });
                     setForm({
-                      clientId: '',
-                      recruitmentRequestId: '',
+                      clientId: fromRequest ? linkedClientId : '',
+                      recruitmentRequestId: fromRequest ? linkedRequestId : '',
                       feeMethod: 'fixed',
                       feeValue: '',
                       currency: 'AED',

@@ -12,6 +12,17 @@ function monthNow() {
 }
 
 const emptyLine = () => ({ description: '', hours: '', billRate: '', amount: '' });
+const DEFAULT_WORKING_DAYS = 28;
+/** EGBE paper-template invoice: monthly salary pro-rated by duty days. */
+const PRORATA = 'monthly_prorata';
+const PRORATA_DAYS = 28;
+
+/** Template daily rate: monthly ÷ 28, cut (not rounded) to 2 decimals — 1650 ÷ 28 = 58.92. */
+function proRataDaily(monthly, divisor = PRORATA_DAYS) {
+  const value = money(monthly);
+  if (value <= 0) return 0;
+  return Math.floor((value / divisor) * 100 + 1e-7) / 100;
+}
 
 function money(value) {
   const n = Number(String(value ?? '').replace(/,/g, '').replace(/[^\d.-]/g, ''));
@@ -22,18 +33,35 @@ function moneyText(value) {
   return money(value).toFixed(2);
 }
 
-function lineAmount(line) {
+/** Official tax invoice: Amount = Duty days × (Monthly salary ÷ working days). */
+function lineAmount(line, workingDays = DEFAULT_WORKING_DAYS, format = 'standard') {
+  const days = money(line.hours);
+  const monthly = money(line.billRate);
+  if (format === PRORATA && days > 0 && monthly > 0) {
+    return Math.round(days * proRataDaily(monthly) * 100) / 100;
+  }
+  const daysDivisor = Number(workingDays) > 0 ? Number(workingDays) : DEFAULT_WORKING_DAYS;
+  if (days > 0 && monthly > 0) {
+    return days * (monthly / daysDivisor);
+  }
   if (line.amount !== undefined && line.amount !== '') return money(line.amount);
-  return money(line.hours) * money(line.billRate);
+  return 0;
 }
 
-function totalsFromLines(lines, vatValue = '0') {
-  const subtotal = (lines || []).reduce((sum, line) => sum + lineAmount(line), 0);
-  const vat = money(vatValue);
+/** Standard: VAT only when typed. Pro-rata: blank VAT = vatPercent of subtotal; deduction comes off the total. */
+function totalsFromLines(lines, vatValue = '0', workingDays = DEFAULT_WORKING_DAYS, opts = {}) {
+  const format = opts.format || 'standard';
+  const subtotal = (lines || []).reduce((sum, line) => sum + lineAmount(line, workingDays, format), 0);
+  const vatBlank = vatValue === '' || vatValue === undefined;
+  const vat = format === PRORATA && vatBlank
+    ? Math.round(subtotal * Number(opts.vatPercent ?? 5)) / 100
+    : money(vatValue);
+  const deduction = format === PRORATA ? Math.max(0, money(opts.deduction)) : 0;
   return {
     subtotal: moneyText(subtotal),
     vat: moneyText(vat),
-    total: moneyText(subtotal + vat),
+    deduction: moneyText(deduction),
+    total: moneyText(Math.max(0, subtotal + vat - deduction)),
   };
 }
 
@@ -51,6 +79,8 @@ export function Invoices() {
     subtotal: '0.00',
     vat: '',
     total: '0.00',
+    format: 'standard',
+    deduction: '',
   });
   const [error, setError] = useState('');
   const [prefillWarnings, setPrefillWarnings] = useState([]);
@@ -59,6 +89,8 @@ export function Invoices() {
   const [pdfPreview, setPdfPreview] = useState(null);
   const [aged, setAged] = useState(null);
   const [margin, setMargin] = useState(null);
+  const [workingDays, setWorkingDays] = useState(DEFAULT_WORKING_DAYS);
+  const [vatPercent, setVatPercent] = useState(5);
   const canWrite = user.caps.clientWrite || user.caps.workerEditPay;
 
   function load() {
@@ -66,6 +98,12 @@ export function Invoices() {
     api.clients().then((data) => setClients(data.clients || [])).catch(() => {});
     api.invoicesAged().then(setAged).catch(() => setAged(null));
     api.marginReport(draft.period).then(setMargin).catch(() => setMargin(null));
+    api.settings().then((data) => {
+      const days = Number(data.invoiceWorkingDays || DEFAULT_WORKING_DAYS);
+      setWorkingDays(days > 0 ? days : DEFAULT_WORKING_DAYS);
+      const pct = Number(data.vatPercent);
+      if (Number.isFinite(pct) && pct >= 0) setVatPercent(pct);
+    }).catch(() => {});
   }
 
   useEffect(() => {
@@ -74,14 +112,19 @@ export function Invoices() {
 
   if (!user.caps.clientRead) return <p className="page">You do not have access to this screen.</p>;
 
+  function totalsOpts(d) {
+    return { format: d.format, deduction: d.deduction, vatPercent };
+  }
+
   function applyTotals(nextDraft) {
-    const totals = totalsFromLines(nextDraft.lines, nextDraft.vat);
+    const totals = totalsFromLines(nextDraft.lines, nextDraft.vat, workingDays, totalsOpts(nextDraft));
     return {
       ...nextDraft,
       subtotal: totals.subtotal,
       total: totals.total,
+      autoVat: totals.vat,
       // Keep VAT blank until someone types it; blank means 0 on the invoice.
-      vat: nextDraft.vat === '' || nextDraft.vat === undefined ? '' : totals.vat,
+      vat: nextDraft.vat === '' || nextDraft.vat === undefined ? '' : moneyText(money(nextDraft.vat)),
     };
   }
 
@@ -135,9 +178,8 @@ export function Invoices() {
         if (i !== index) return line;
         const next = { ...line, ...patch };
         if ((patch.hours !== undefined || patch.billRate !== undefined) && patch.amount === undefined) {
-          const hours = money(next.hours);
-          const rate = money(next.billRate);
-          if (hours && rate) next.amount = moneyText(hours * rate);
+          const computed = lineAmount(next, workingDays, current.format);
+          if (computed > 0) next.amount = moneyText(computed);
         }
         return next;
       });
@@ -145,28 +187,47 @@ export function Invoices() {
     });
   }
 
+  function setFormat(format) {
+    setDraft((current) => {
+      const lines = current.lines.map((line) => {
+        const computed = lineAmount({ ...line, amount: '' }, workingDays, format);
+        return computed > 0 ? { ...line, amount: moneyText(computed) } : line;
+      });
+      return applyTotals({ ...current, format, lines });
+    });
+  }
+
+  function applyVatPercent() {
+    const subtotal = money(totalsFromLines(draft.lines, '0', workingDays, { format: draft.format }).subtotal);
+    const vat = moneyText(subtotal * (vatPercent / 100));
+    setDraft((current) => applyTotals({ ...current, vat }));
+  }
+
   async function create(event, { preview = false } = {}) {
     event.preventDefault();
     setError('');
     try {
-      const totals = totalsFromLines(draft.lines, draft.vat);
+      const totals = totalsFromLines(draft.lines, draft.vat, workingDays, totalsOpts(draft));
       const body = {
         clientId: Number(draft.clientId),
         period: draft.period,
         notes: draft.notes,
+        format: draft.format,
+        deduction: draft.format === PRORATA ? moneyText(money(draft.deduction)) : '0',
+        total: totals.total,
         lines: draft.lines
           .filter((line) => line.description || line.amount)
           .map((line) => ({
             description: line.description,
             hours: Number(line.hours || 0),
             billRate: line.billRate,
-            amount: moneyText(lineAmount(line)),
+            amount: moneyText(lineAmount(line, workingDays, draft.format)),
             timesheetLineId: line.timesheetLineId || null,
             jobOrderId: line.jobOrderId || null,
             sourceKey: line.sourceKey || '',
             payCost: line.payCost || '0',
           })),
-        vat: draft.vat === '' || draft.vat === undefined ? '' : totals.vat,
+        vat: draft.vat === '' || draft.vat === undefined ? '' : moneyText(money(draft.vat)),
       };
       const created = await api.generateInvoice(body);
       toast.success(`Draft ${created.number} created · total ${created.total} AED.`);
@@ -190,7 +251,9 @@ export function Invoices() {
         <div>
           <p className="eyebrow">{t('Finance')}</p>
           <h1>{t('invoices.title')}</h1>
-          <p className="lede">Prefers job-order worker-days; falls back to locked hours. Company details come from Settings.</p>
+          <p className="lede">
+            Tax invoice lines use <strong>Duty days</strong> × (Monthly salary ÷ {workingDays}). Prefill can still pull job-order / hours data.
+          </p>
         </div>
       </div>
       {error ? <p className="banner banner-bad">{error}</p> : null}
@@ -242,6 +305,14 @@ export function Invoices() {
       {canWrite ? (
         <form className="panel form-card" onSubmit={(event) => create(event)}>
           <h2>{t('Generate invoice')}</h2>
+          <div className="chips" role="group" aria-label={t('Invoice format')}>
+            <button type="button" className={draft.format !== PRORATA ? 'chip chip-on' : 'chip'} aria-pressed={draft.format !== PRORATA} onClick={() => setFormat('standard')}>
+              {t('Standard')}
+            </button>
+            <button type="button" className={draft.format === PRORATA ? 'chip chip-on' : 'chip'} aria-pressed={draft.format === PRORATA} onClick={() => setFormat(PRORATA)}>
+              {t('EGBE monthly pro-rata')}
+            </button>
+          </div>
           <div className="grid">
             <label>Client
               <select required value={draft.clientId} onChange={(e) => setDraft({ ...draft, clientId: e.target.value })}>
@@ -255,32 +326,71 @@ export function Invoices() {
             <label>Notes
               <input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
             </label>
-            <label>VAT (optional — enter only if charging VAT)
+            <label>{draft.format === PRORATA ? `VAT (blank = ${vatPercent}%)` : 'VAT (optional)'}
               <input
                 value={draft.vat}
-                placeholder="0.00"
+                placeholder={draft.format === PRORATA ? draft.autoVat || '0.00' : '0.00'}
                 onChange={(e) => {
                   setDraft((current) => applyTotals({ ...current, vat: e.target.value }));
                 }}
               />
             </label>
+            {draft.format === PRORATA ? (
+              <label>{t('Deduction')}
+                <input
+                  value={draft.deduction}
+                  placeholder="0.00"
+                  onChange={(e) => {
+                    setDraft((current) => applyTotals({ ...current, deduction: e.target.value }));
+                  }}
+                />
+              </label>
+            ) : null}
           </div>
+          {draft.format === PRORATA ? (
+            <p className="hint">
+              Matches the EGBE paper invoice: daily rate = monthly salary ÷ {PRORATA_DAYS}, cut to 2 decimals
+              (1650 ÷ {PRORATA_DAYS} = 58.92), amount = duty days × daily rate. Example: 29 days × 58.92 = 1708.68.
+              VAT is added at {vatPercent}% unless you type a value; deduction comes off the total.
+            </p>
+          ) : (
+            <p className="hint">
+              Enter employee name, duty days, and monthly salary. Amount auto-fills as days × (salary ÷ {workingDays}).
+              Example: 11 days × (1650 ÷ {workingDays}) = {moneyText(11 * (1650 / workingDays))}.
+            </p>
+          )}
           <div className="actions">
-            <button className="button button-quiet" type="button" onClick={prefill}>{t('Prefill unbilled hours')}</button>
+            {draft.format !== PRORATA ? (
+              <button className="button button-quiet" type="button" onClick={prefill}>{t('Prefill unbilled hours')}</button>
+            ) : null}
             <button className="button button-quiet" type="button" onClick={() => setDraft(applyTotals({ ...draft, lines: [...draft.lines, emptyLine()] }))}>{t('Add line')}</button>
+            {draft.format !== PRORATA ? (
+              <button className="button button-quiet" type="button" onClick={applyVatPercent}>{t('Apply')} {vatPercent}% {t('VAT')}</button>
+            ) : null}
           </div>
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>{t('Description')}</th><th>{t('Hours')}</th><th>{t('Rate')}</th><th>{t('Amount')}</th></tr>
+                <tr>
+                  <th>{t('Employees')}</th>
+                  <th>{t('Duty days')}</th>
+                  <th>{t('Monthly salary (AED)')}</th>
+                  <th>{t('Amount (AED)')}</th>
+                </tr>
               </thead>
               <tbody>
                 {draft.lines.map((line, index) => (
                   <tr key={index}>
-                    <td><input value={line.description} onChange={(e) => updateLine(index, { description: e.target.value })} /></td>
-                    <td><input value={line.hours} onChange={(e) => updateLine(index, { hours: e.target.value })} /></td>
-                    <td><input value={line.billRate} onChange={(e) => updateLine(index, { billRate: e.target.value })} /></td>
-                    <td><input value={line.amount} onChange={(e) => updateLine(index, { amount: e.target.value })} /></td>
+                    <td><input value={line.description} onChange={(e) => updateLine(index, { description: e.target.value })} placeholder="Employee name" /></td>
+                    <td><input value={line.hours} onChange={(e) => updateLine(index, { hours: e.target.value })} placeholder="e.g. 29" /></td>
+                    <td><input value={line.billRate} onChange={(e) => updateLine(index, { billRate: e.target.value })} placeholder="e.g. 1650" /></td>
+                    <td>
+                      <input
+                        value={line.amount}
+                        readOnly={draft.format === PRORATA && money(line.hours) > 0 && money(line.billRate) > 0}
+                        onChange={(e) => updateLine(index, { amount: e.target.value })}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -288,7 +398,10 @@ export function Invoices() {
           </div>
           <div className="facts">
             <article className="fact"><span>{t('Subtotal')}</span><strong>{draft.subtotal}</strong></article>
-            <article className="fact"><span>{t('VAT')}</span><strong>{draft.vat || '0.00'}</strong></article>
+            <article className="fact"><span>{t('VAT')}</span><strong>{draft.format === PRORATA ? (draft.autoVat || '0.00') : (draft.vat || '0.00')}</strong></article>
+            {draft.format === PRORATA ? (
+              <article className="fact"><span>{t('Deduction')}</span><strong>{moneyText(money(draft.deduction))}</strong></article>
+            ) : null}
             <article className="fact"><span>{t('Invoice total')}</span><strong>{draft.total}</strong></article>
           </div>
           <div className="actions">

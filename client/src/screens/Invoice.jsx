@@ -35,6 +35,9 @@ export function Invoice() {
       <div className="facts">
         <article className="fact"><span>Subtotal (line amounts)</span><strong>{invoice.subtotal}</strong></article>
         <article className="fact"><span>{t('VAT')}</span><strong>{invoice.vat}</strong></article>
+        {invoice.format === 'monthly_prorata' ? (
+          <article className="fact"><span>{t('Deduction')}</span><strong>{invoice.deduction}</strong></article>
+        ) : null}
         <article className="fact"><span>{t('Total')}</span><strong>{invoice.total}</strong></article>
         <article className="fact"><span>{t('Balance')}</span><strong>{invoice.balance}</strong></article>
       </div>

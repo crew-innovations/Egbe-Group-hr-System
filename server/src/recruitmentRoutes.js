@@ -8,6 +8,7 @@ import { createNotification, notifyOfficeCap } from './notify.js';
 import { companyFromSettings, getSettings, money, moneyText } from './settings.js';
 import { sendMailSafe } from './mail.js';
 import { parseCvFile, toAnonymousShareProfile } from './cvParse.js';
+import { publishVacancy } from './website.js';
 import {
   buildRecruitmentAgreementPdf,
   buildRecruitmentInvoicePdf,
@@ -1061,6 +1062,15 @@ export function registerRecruitmentRoutes(app, ctx) {
       `UPDATE recruitment_requests SET vacancy_id = $2, updated_at = now() WHERE id = $1`,
       [request.id, vac.id],
     );
+    // Post to the website now (same path as saving a vacancy) — not only on close/reopen or restart.
+    const savedVacancy = await query('SELECT * FROM vacancies WHERE id = $1', [vac.id]);
+    if (savedVacancy.rowCount) {
+      setImmediate(() => {
+        publishVacancy(savedVacancy.rows[0]).catch((error) => {
+          console.error(`Vacancy ${vac.id} website sync failed: ${error.message}`);
+        });
+      });
+    }
     await pushRequestStatus(request.id, 'vacancy_published', req.user.id, `Vacancy ${reference}`);
     await writeAudit({
       actorId: req.user.id,
