@@ -120,47 +120,49 @@ export function ClientKyc() {
             </div>
           </div>
         ) : (
-          <form className="form-grid" onSubmit={submit}>
-            {REQUIRED.map((row) => (
-              <div key={row.type} className="premium-panel" style={{ padding: '1rem' }}>
-                <h3>{t(row.label)}</h3>
-                {hasType(row.type) ? (
-                  <p className="hint">{t('Already uploaded')}</p>
-                ) : (
-                  <>
-                    <label>{t('Document number')}
-                      <input
-                        value={drafts[row.type].number}
-                        onChange={(e) => setDrafts({
-                          ...drafts,
-                          [row.type]: { ...drafts[row.type], number: e.target.value },
-                        })}
-                      />
-                    </label>
-                    <label>{t('Expiry')}
-                      <input
-                        type="date"
-                        value={drafts[row.type].expiry}
-                        onChange={(e) => setDrafts({
-                          ...drafts,
-                          [row.type]: { ...drafts[row.type], expiry: e.target.value },
-                        })}
-                      />
-                    </label>
-                    <label>{t('File')}
-                      <input
-                        type="file"
-                        accept=".pdf,image/*"
-                        required={!hasType(row.type)}
-                        onChange={(e) => onFile(row.type, e.target.files?.[0])}
-                      />
-                    </label>
-                    {drafts[row.type].fileName ? <p className="hint">{drafts[row.type].fileName}</p> : null}
-                  </>
-                )}
-              </div>
-            ))}
-            <div className="form-actions recruit-form-span">
+          <form onSubmit={submit}>
+            <div className="client-kyc-docs">
+              {REQUIRED.map((row) => (
+                <div key={row.type} className="premium-panel client-kyc-doc">
+                  <h3>{t(row.label)}</h3>
+                  {hasType(row.type) ? (
+                    <p className="hint">{t('Already uploaded')}</p>
+                  ) : (
+                    <>
+                      <label>{t('Document number')}
+                        <input
+                          value={drafts[row.type].number}
+                          onChange={(e) => setDrafts({
+                            ...drafts,
+                            [row.type]: { ...drafts[row.type], number: e.target.value },
+                          })}
+                        />
+                      </label>
+                      <label>{t('Expiry')}
+                        <input
+                          type="date"
+                          value={drafts[row.type].expiry}
+                          onChange={(e) => setDrafts({
+                            ...drafts,
+                            [row.type]: { ...drafts[row.type], expiry: e.target.value },
+                          })}
+                        />
+                      </label>
+                      <label>{t('File')}
+                        <input
+                          type="file"
+                          accept=".pdf,image/*"
+                          required={!hasType(row.type)}
+                          onChange={(e) => onFile(row.type, e.target.files?.[0])}
+                        />
+                      </label>
+                      {drafts[row.type].fileName ? <p className="hint">{drafts[row.type].fileName}</p> : null}
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="client-kyc-actions">
               <button className="button" type="submit" disabled={busy}>
                 {t('Submit for verification')}
               </button>

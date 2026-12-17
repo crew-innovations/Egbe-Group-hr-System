@@ -6082,16 +6082,71 @@ html[dir='rtl'] .table-wrap table {
   border-color: rgba(240, 181, 1, 0.45);
   box-shadow: 0 0 0 3px rgba(240, 181, 1, 0.12), var(--shadow);
 }
+/* KYC gate — full viewport on tablet/laptop (shell has no sidebar) */
+.client-shell-kyc.shell {
+  grid-template-columns: 1fr;
+  width: 100%;
+  min-height: 100%;
+}
+.client-shell-kyc .main {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.client-shell-kyc .portal-top {
+  flex: 0 0 auto;
+}
 .client-kyc-page {
-  max-width: 42rem;
+  width: 100%;
+  max-width: 64rem;
   margin: 0 auto;
+  padding: 1.5rem 1.75rem 2.5rem;
+  box-sizing: border-box;
+}
+.client-kyc-card {
+  width: 100%;
 }
 .client-kyc-card h1 {
   margin: 0.2rem 0 0.45rem;
+  font-size: clamp(1.45rem, 2.4vw, 1.85rem);
 }
-.client-shell-kyc .main {
+.client-kyc-card > .lede {
   max-width: 48rem;
-  margin: 0 auto;
+}
+.client-kyc-docs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.client-kyc-doc {
+  display: grid;
+  gap: 0.65rem;
+  align-content: start;
+  padding: 1.1rem 1.15rem;
+  min-width: 0;
+}
+.client-kyc-doc h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.client-kyc-actions {
+  margin-top: 1.15rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+}
+@media (max-width: 800px) {
+  .client-kyc-page {
+    padding: 1.15rem 1.1rem 2rem;
+  }
+  .client-kyc-docs {
+    grid-template-columns: 1fr;
+  }
 }
 body.premium-drawer-open {
   overflow: hidden;
