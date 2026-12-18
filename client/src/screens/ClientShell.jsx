@@ -19,6 +19,7 @@ const items = [
   { to: '/client/recruitment/requests', labelKey: 'nav.employeeRequests', icon: 'candidates', count: 'clientRequestsAttention' },
   { to: '/client/recruitment/finance', labelKey: 'nav.feesAgreements', icon: 'contracts', count: 'clientFeesAttention' },
   { to: '/client/timesheets', labelKey: 'nav.timesheets', icon: 'timesheets' },
+  { to: '/client/invoices', labelKey: 'nav.invoices', icon: 'contracts' },
 ];
 
 const CLIENT_NAV_SEEN = [

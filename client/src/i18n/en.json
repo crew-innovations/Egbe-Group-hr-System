@@ -152,7 +152,7 @@
   "home.addWorker": "Add worker",
   "home.newJobOrder": "New job order",
   "home.needsAttention": "Needs attention",
-  "home.needsAttentionHint": "Incomplete docs or pay — still assignable",
+  "home.needsAttentionHint": "Incomplete docs or pay — cannot be rostered until ready",
   "home.leaveWaiting": "Leave waiting",
   "home.leaveWaitingHint": "Paid or unpaid leave to decide",
   "home.lettersRequests": "Letters & requests",

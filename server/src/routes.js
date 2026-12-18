@@ -108,6 +108,7 @@ const caps = {
     portal: true, workerRead: true, workerEditIdentity: false, workerEditImmigration: false,
     workerEditPay: true, workerEditPlacements: false, staffManage: false, siteScoped: false, me: false,
     ...officeRead,
+    candidateRead: false, clientWrite: false,
     attendance: true, timesheetApprove: true, timesheetLock: true,
     recruitmentRead: false, recruitmentWrite: false, recruitmentApprove: false, recruitmentFinance: false,
   },
@@ -663,7 +664,20 @@ function resolveContractDates({ startDate, endDate, durationDays }) {
   if (start && days > 0 && !end) end = addDaysIso(start, days);
   else if (start && end && !days) days = daysBetweenIso(start, end);
   else if (start && days > 0 && endDate === undefined) end = addDaysIso(start, days);
+  if (start && end && end < start) {
+    throw new HttpError(400, 'End date must be on or after the start date.');
+  }
   return { startDate: start, endDate: end, durationDays: days || 0 };
+}
+
+function assertPhone(value, label = 'phone number') {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 7 || /[A-Za-z]/.test(raw)) {
+    throw new HttpError(400, `Enter a valid ${label}.`);
+  }
+  return raw;
 }
 
 function mapRate(row) {
@@ -2648,6 +2662,7 @@ export function registerRoutes(app) {
       const vacancy = await query(`SELECT id FROM vacancies WHERE id = $1 AND status = 'open'`, [vacancyId]);
       if (!vacancy.rowCount) throw new HttpError(400, 'Choose an open vacancy.');
     }
+    const phone = assertPhone(req.body.phone, 'phone number');
     const pending = `pending-${randomBytes(6).toString('hex')}`;
     const created = await query(
       `INSERT INTO candidates
@@ -2658,7 +2673,7 @@ export function registerRoutes(app) {
         vacancyId,
         name,
         email,
-        String(req.body.phone || '').trim(),
+        phone,
         String(req.body.nationality || '').trim(),
         String(req.body.trade || '').trim(),
         String(req.body.visaNote || '').trim(),
@@ -3024,6 +3039,10 @@ export function registerRoutes(app) {
         await query('UPDATE workers SET hire_type = $2 WHERE id = $1', [workerId, hireType]);
         await insertOnboardingSteps({ query }, workerId, hireTypes[hireType].steps);
       }
+      const placed = await query('SELECT * FROM candidates WHERE id = $1', [candidate.id]);
+      if (placed.rows[0]?.wp_id) {
+        try { await pushCandidateStatus(placed.rows[0]); } catch (error) { /* website optional */ }
+      }
       created.push({ candidateId: candidate.id, workerId });
     }
     await writeAudit({
@@ -3229,7 +3248,12 @@ export function registerRoutes(app) {
     if (waiting.rowCount) throw new HttpError(409, 'You already have a change waiting for HR.');
     const fields = {};
     for (const key of changeFields) {
-      if (req.body[key] !== undefined) fields[key] = String(req.body[key]).trim();
+      if (req.body[key] !== undefined) {
+        const value = String(req.body[key]).trim();
+        fields[key] = (key === 'phone' || key === 'emergencyPhone')
+          ? assertPhone(value, key === 'phone' ? 'phone number' : 'emergency phone')
+          : value;
+      }
     }
     if (!Object.keys(fields).length) throw new HttpError(400, 'Enter the detail you want changed.');
     const changed = Object.entries(fields).some(([key, value]) => String(worker.identity[key] || '') !== value);
@@ -3484,7 +3508,13 @@ export function registerRoutes(app) {
         const workerResult = await client.query('SELECT * FROM workers WHERE id = $1', [row.worker_id]);
         const worker = mapWorker(workerResult.rows[0]);
         for (const key of changeFields) {
-          if (row.fields?.[key] !== undefined) worker.identity[key] = row.fields[key];
+          if (row.fields?.[key] !== undefined) {
+            if (key === 'phone' || key === 'emergencyPhone') {
+              worker.identity[key] = assertPhone(row.fields[key], key === 'phone' ? 'phone number' : 'emergency phone');
+            } else {
+              worker.identity[key] = row.fields[key];
+            }
+          }
         }
         await client.query('UPDATE workers SET identity = $2 WHERE id = $1', [worker.id, worker.identity]);
       }
@@ -4029,6 +4059,10 @@ export function registerRoutes(app) {
     const found = await query('SELECT * FROM clients WHERE id = $1', [req.params.id]);
     if (!found.rowCount) throw new HttpError(404, 'That client was not found.');
     const type = CLIENT_DOC_TYPES.has(req.body.type) ? req.body.type : 'other';
+    const expiry = String(req.body.expiry || '').trim();
+    if (expiry && expiry < isoDays(0)) {
+      throw new HttpError(400, 'Document expiry cannot be in the past.');
+    }
     const storedName = storeDocFile(req.body.fileName, req.body.fileData);
     if (!storedName && !req.body.fileName) throw new HttpError(400, 'Attach a document file.');
     const created = await query(
@@ -4038,7 +4072,7 @@ export function registerRoutes(app) {
         req.params.id,
         type,
         String(req.body.number || '').trim(),
-        String(req.body.expiry || '').trim(),
+        expiry,
         storedName || String(req.body.fileName || '').trim(),
         req.user.id || null,
       ],
@@ -4295,7 +4329,7 @@ export function registerRoutes(app) {
     if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
     const type = ['hourly', 'fixed_monthly', 'project', 'recruitment', 'pro_fee'].includes(req.body.type) ? req.body.type : 'hourly';
     const status = ['draft', 'active', 'expired', 'terminated'].includes(req.body.status) ? req.body.status : 'draft';
-    const adminOverride = isOfficeAdmin(req.user) || (Boolean(req.body.complianceOverride) && req.user.role === 'administrator');
+    const adminOverride = Boolean(req.body.complianceOverride) && req.user.role === 'administrator';
     if (status === 'active') assertClientContractReady(client.rows[0], { adminOverride });
     const dates = resolveContractDates({
       startDate: req.body.startDate,
@@ -4426,7 +4460,7 @@ export function registerRoutes(app) {
     const status = req.body.status !== undefined
       ? (['draft', 'active', 'expired', 'terminated'].includes(req.body.status) ? req.body.status : row.status)
       : (row.status || 'draft');
-    const adminOverride = isOfficeAdmin(req.user) || (Boolean(req.body.complianceOverride) && req.user.role === 'administrator');
+    const adminOverride = Boolean(req.body.complianceOverride) && req.user.role === 'administrator';
     if (status === 'active' && (row.status || 'draft') !== 'active') {
       assertClientContractReady(client.rows[0], { adminOverride });
     }
@@ -5301,7 +5335,9 @@ export function registerRoutes(app) {
 
   app.get('/api/workers/:id/face-photo', async (req, res) => {
     requirePortal(req.user);
-    if (!req.user.caps.workerRead) throw new HttpError(403, 'You do not have access to this screen.');
+    if (!req.user.caps.workerEditIdentity && !req.user.caps.attendance && !req.user.caps.staffManage) {
+      throw new HttpError(403, 'You do not have access to face photos.');
+    }
     const found = await query('SELECT face_photo FROM workers WHERE id = $1', [req.params.id]);
     if (!found.rowCount || !found.rows[0].face_photo) throw new HttpError(404, 'No face photo.');
     const file = path.resolve(uploadDir, path.basename(found.rows[0].face_photo));
@@ -5500,6 +5536,36 @@ export function registerRoutes(app) {
     const workDate = String(req.body.workDate || dubaiDate());
     const punchedAt = req.body.punchedAt ? new Date(req.body.punchedAt) : new Date();
     if (Number.isNaN(punchedAt.getTime())) throw new HttpError(400, 'Enter a valid time.');
+    if (kind === 'in') {
+      const alreadyIn = await query(
+        `SELECT id FROM punches
+         WHERE worker_id = $1 AND work_date = $2 AND kind = 'in' AND status IN ('accepted', 'pending')
+         LIMIT 1`,
+        [workerId, workDate],
+      );
+      if (alreadyIn.rowCount) {
+        throw new HttpError(400, 'This worker already has an In punch for that date.');
+      }
+    } else {
+      const openIn = await query(
+        `SELECT id FROM punches
+         WHERE worker_id = $1 AND work_date = $2 AND kind = 'in' AND status IN ('accepted', 'pending')
+         LIMIT 1`,
+        [workerId, workDate],
+      );
+      if (!openIn.rowCount) {
+        throw new HttpError(400, 'Record an In punch before Out for that date.');
+      }
+      const alreadyOut = await query(
+        `SELECT id FROM punches
+         WHERE worker_id = $1 AND work_date = $2 AND kind = 'out' AND status IN ('accepted', 'pending')
+         LIMIT 1`,
+        [workerId, workDate],
+      );
+      if (alreadyOut.rowCount) {
+        throw new HttpError(400, 'This worker already has an Out punch for that date.');
+      }
+    }
     const created = await query(
       `INSERT INTO punches (
          worker_id, site_id, punched_at, kind, source, face_result, exception, exception_reason, status, work_date, decided_by
@@ -5598,7 +5664,11 @@ export function registerRoutes(app) {
     const row = found.rows[0];
     if (isScoped(req.user) && !siteAllowed(row.site_name, req.user.sites)) throw new HttpError(403, 'You cannot approve this timesheet.');
     if (row.status !== 'draft') throw new HttpError(400, 'Only draft lines can be approved.');
-    if (!row.pay_rate || !row.bill_rate) {
+    // Re-resolve rates in case a rate card was added after the timesheet was created.
+    await rebuildTimesheetLine(row.worker_id, row.site_id, row.work_date);
+    const refreshed = await query(`${timesheetSql('WHERE t.id = $1')}`, [row.id]);
+    const current = refreshed.rows[0] || row;
+    if (!current.pay_rate || !current.bill_rate) {
       throw new HttpError(400, 'Add a contract rate card (pay + bill rate) for this trade/site before approving.');
     }
     await query(`UPDATE timesheet_lines SET status = 'approved' WHERE id = $1`, [row.id]);
@@ -6389,6 +6459,27 @@ export function registerRoutes(app) {
       if (deploy.status === 'blocked' || !readyAllowed(worker)) {
         throw new HttpError(400, `${worker.name} is not ready to deploy and cannot be clocked.`);
       }
+      if (kind === 'in') {
+        const alreadyIn = await query(
+          `SELECT id FROM punches
+           WHERE worker_id = $1 AND work_date = $2 AND kind = 'in' AND status IN ('accepted', 'pending')
+           LIMIT 1`,
+          [workerId, workDate],
+        );
+        if (alreadyIn.rowCount) {
+          throw new HttpError(400, `${worker.name} already has an In punch for today.`);
+        }
+      } else {
+        const openIn = await query(
+          `SELECT id FROM punches
+           WHERE worker_id = $1 AND work_date = $2 AND kind = 'in' AND status IN ('accepted', 'pending')
+           LIMIT 1`,
+          [workerId, workDate],
+        );
+        if (!openIn.rowCount) {
+          throw new HttpError(400, `${worker.name} needs an In punch before Out.`);
+        }
+      }
       const punch = await query(
         `INSERT INTO punches (
            worker_id, site_id, punched_at, kind, source, face_result, exception, exception_reason, status, work_date
@@ -6440,7 +6531,7 @@ export function registerRoutes(app) {
     const contactName = String(req.body.name || req.body.contactName || '').trim();
     const email = emailOf(req.body.email);
     const password = String(req.body.password || '');
-    const phone = String(req.body.phone || req.body.contactPhone || '').trim();
+    const phone = assertPhone(req.body.phone || req.body.contactPhone || '', 'phone number');
     if (!legalName) throw new HttpError(400, 'Enter your company legal name.');
     assertAccount(contactName, email, password);
     const duplicate = await query('SELECT id FROM users WHERE lower(email) = $1', [email]);
@@ -6972,6 +7063,10 @@ export function registerRoutes(app) {
     if (!req.user.caps.clientRead) throw new HttpError(403, 'You do not have access to this screen.');
     const found = await query('SELECT * FROM clients WHERE id = $1', [req.params.id]);
     if (!found.rowCount) throw new HttpError(404, 'That client was not found.');
+    const docs = await loadClientDocuments(req.params.id);
+    if (clientComplianceExpired(found.rows[0], docs) && !req.body.overrideExpired) {
+      throw new HttpError(400, 'One or more company documents are expired. Ask the client to upload replacements, or confirm override.');
+    }
     await query(
       `UPDATE clients SET compliance_status = 'verified' WHERE id = $1`,
       [req.params.id],
@@ -7067,9 +7162,22 @@ export function registerRoutes(app) {
     const allowedKyc = new Set(['trade_licence', 'trn_certificate']);
     const type = allowedKyc.has(req.body.type) ? req.body.type : '';
     if (!type) throw new HttpError(400, 'Only trade licence and TRN certificate are accepted (max 2 documents).');
+    const expiry = String(req.body.expiry || '').trim();
+    if (expiry && expiry < isoDays(0)) {
+      throw new HttpError(400, 'Document expiry cannot be in the past.');
+    }
     const existing = await loadClientDocuments(clientId);
-    if (existing.some((d) => d.type === type)) {
+    const sameType = existing.filter((d) => d.type === type);
+    const today = isoDays(0);
+    const canReplace = found.rows[0].compliance_status === 'expired'
+      || sameType.some((d) => d.expiry && String(d.expiry) < today);
+    if (sameType.length && !canReplace) {
       throw new HttpError(400, 'That document type is already uploaded. Remove it first to replace.');
+    }
+    if (sameType.length && canReplace) {
+      for (const doc of sameType) {
+        await query('DELETE FROM client_documents WHERE id = $1 AND client_id = $2', [doc.id, clientId]);
+      }
     }
     const storedName = storeDocFile(req.body.fileName, req.body.fileData);
     if (!storedName && !req.body.fileName) throw new HttpError(400, 'Attach a document file.');
@@ -7080,16 +7188,17 @@ export function registerRoutes(app) {
         clientId,
         type,
         String(req.body.number || '').trim(),
-        String(req.body.expiry || '').trim(),
+        expiry,
         storedName || String(req.body.fileName || '').trim(),
         req.user.id || null,
       ],
     );
     const docs = await loadClientDocuments(clientId);
-    // Keep docs_pending until the client explicitly submits KYC for review.
-    const compliance = found.rows[0].compliance_status === 'verified'
-      ? 'verified'
-      : (found.rows[0].compliance_status === 'under_review' ? 'under_review' : 'docs_pending');
+    // After replace/upload from expired state, send back for review.
+    let compliance = found.rows[0].compliance_status || 'docs_pending';
+    if (compliance === 'expired' || canReplace) compliance = 'under_review';
+    else if (compliance === 'verified') compliance = 'verified';
+    else if (compliance !== 'under_review') compliance = 'docs_pending';
     if (compliance !== found.rows[0].compliance_status) {
       await query('UPDATE clients SET compliance_status = $2 WHERE id = $1', [clientId, compliance]);
     }

@@ -152,7 +152,7 @@
   "home.addWorker": "إضافة عامل",
   "home.newJobOrder": "أمر عمل جديد",
   "home.needsAttention": "يحتاج انتباهًا",
-  "home.needsAttentionHint": "مستندات أو راتب غير مكتمل — ما زال قابلاً للتعيين",
+  "home.needsAttentionHint": "مستندات أو راتب غير مكتمل — لا يمكن إضافته للجدول حتى يصبح جاهزاً",
   "home.leaveWaiting": "إجازات بانتظار القرار",
   "home.leaveWaitingHint": "إجازة مدفوعة أو غير مدفوعة للبت فيها",
   "home.lettersRequests": "خطابات وطلبات",

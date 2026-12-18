@@ -81,7 +81,7 @@ export function Finance({ forcedTab } = {}) {
   const canWorkers = user.caps.requestManage || user.caps.workerEditPay;
   const canPay = user.caps.workerEditPay;
   const canClients = user.caps.clientRead || user.caps.workerEditPay;
-  const canCollect = user.caps.clientWrite || user.caps.workerEditPay;
+  const canCollect = user.caps.clientWrite;
   const queueFilter = ['all', 'advances', 'loans', 'expenses', 'allowances'].includes(params.get('queue'))
     ? params.get('queue')
     : 'all';
@@ -123,6 +123,8 @@ export function Finance({ forcedTab } = {}) {
   }, [tab]);
 
   useEffect(() => {
+    setSelectedId('');
+    setLedger(null);
     setPanel('ledger');
     setPartySearch('');
   }, [tab]);

@@ -4,6 +4,13 @@ import { Notice } from '../toast';
 
 const defaultCenter = [25.2697, 55.3095];
 
+function hasMapPin(lat, lng) {
+  if (lat == null || lng == null || lat === '' || lng === '') return false;
+  const la = Number(lat);
+  const ln = Number(lng);
+  return Number.isFinite(la) && Number.isFinite(ln);
+}
+
 /** Public raster basemaps — OSM.org is often blocked; Esri + OSM.fr are more reliable. */
 const TILE_LAYERS = [
   {
@@ -85,12 +92,12 @@ export function SiteMapPicker({
         iconAnchor: [11, 11],
       });
 
-      const start = Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
+      const start = hasMapPin(lat, lng)
         ? [Number(lat), Number(lng)]
         : defaultCenter;
       const map = L.map(mapRef.current, {
         center: start,
-        zoom: Number.isFinite(Number(lat)) ? 16 : 12,
+        zoom: hasMapPin(lat, lng) ? 16 : 12,
         scrollWheelZoom: true,
       });
 
@@ -151,7 +158,7 @@ export function SiteMapPicker({
         }
       }
 
-      if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+      if (hasMapPin(lat, lng)) {
         place(Number(lat), Number(lng));
       }
 
@@ -194,7 +201,7 @@ export function SiteMapPicker({
     const map = mapObj.current;
     const L = leafletRef.current;
     if (!map || !L || !ready) return;
-    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return;
+    if (!hasMapPin(lat, lng)) return;
     const next = [Number(lat), Number(lng)];
     if (!markerRef.current) {
       markerRef.current = L.marker(next, { icon: pinIconRef.current, draggable: !disabled }).addTo(map);
@@ -230,7 +237,7 @@ export function SiteMapPicker({
       <p className="hint">{disabled ? 'Site pin on the map.' : 'Click the map (or drag the pin) to set the exact site location.'}</p>
       <Notice error={tileError} onShown={() => setTileError('')} />
       <div ref={mapRef} className="site-map" />
-      {Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? (
+      {hasMapPin(lat, lng) ? (
         <p className="hint">Pin set · fence {Number(radiusM) || 150}m</p>
       ) : (
         <p className="hint">No pin yet — click the map.</p>

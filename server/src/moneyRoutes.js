@@ -289,6 +289,9 @@ export function registerMoneyRoutes(app, ctx) {
         note: row.note || row.category, entryDate: row.created_at, upsert: true,
       });
     }
+    const workerForBackfill = await query('SELECT * FROM workers WHERE id = $1', [workerId]);
+    const hasBasicBackfill = workerForBackfill.rowCount
+      && money(mapWorker(workerForBackfill.rows[0]).pay?.basic) > 0;
     for (const row of slips.rows) {
       if (money(row.advance_recovery) > 0) {
         await postLedgerEntry({
@@ -297,7 +300,8 @@ export function registerMoneyRoutes(app, ctx) {
           note: `Payslip recovery · ${row.period}`, entryDate: row.issued_at || row.created_at, upsert: true,
         });
       }
-      if (money(row.net) > 0) {
+      // Monthly salary uses profile accrual; do not also credit payslip net.
+      if (!hasBasicBackfill && money(row.net) > 0) {
         await postLedgerEntry({
           partyType: 'worker', partyId: workerId, kind: 'payslip', direction: 'credit',
           amount: row.net, refType: 'payslip', refId: row.id, period: row.period,
@@ -975,6 +979,17 @@ export function registerMoneyRoutes(app, ctx) {
     if (!worker.rows[0].deduction_consent_at && !req.body.consentRef) {
       throw new HttpError(400, 'Store written consent on the worker before the first deduction.');
     }
+    const mappedWorker = mapWorker(worker.rows[0]);
+    const settings = await getSettings();
+    const capPercent = Number(settings.deductionCapPercent || 50);
+    const wage = money(mappedWorker.pay?.basic);
+    const cap = wage * (capPercent / 100);
+    if (wage > 0 && amount > cap + 0.001) {
+      throw new HttpError(
+        400,
+        `Deductions are capped at ${capPercent}% of wage (max AED ${moneyText(cap)}).`,
+      );
+    }
     if (req.body.consentAt) {
       await query('UPDATE workers SET deduction_consent_at = now() WHERE id = $1', [workerId]);
     }
@@ -1438,8 +1453,8 @@ export function registerMoneyRoutes(app, ctx) {
           ? rateAmount * dayHours
           : (daysInMonth ? rateAmount / daysInMonth : 0);
       const unpaidDeduction = daily * unpaidDays;
-      // Leave pay uses basic daily only (not allowances).
-      const leavePay = daily * paidLeaveDays;
+      // Monthly basic already covers paid leave; only add leave pay for daily/hourly.
+      const leavePay = basis === 'monthly' ? 0 : daily * paidLeaveDays;
       const deductions = await query(
         `SELECT category, amount FROM deductions
          WHERE worker_id = $1 AND status = 'active'
@@ -1900,7 +1915,14 @@ export function registerMoneyRoutes(app, ctx) {
           [line.worker_id, run.period],
         );
         const slipId = slip.rows[0]?.id || `${line.worker_id}-${run.period}`;
-        if (money(line.net) > 0) {
+        const lockWorker = await query('SELECT * FROM workers WHERE id = $1', [line.worker_id]);
+        const lockMapped = lockWorker.rowCount ? mapWorker(lockWorker.rows[0]) : null;
+        const hasBasic = lockMapped && money(lockMapped.pay?.basic) > 0;
+        if (lockMapped) {
+          await ensureProfileAccrual(lockMapped, run.period, req.user.id);
+        }
+        // Monthly salary uses profile accrual; do not also credit payslip net.
+        if (!hasBasic && money(line.net) > 0) {
           await postLedgerEntry({
             partyType: 'worker', partyId: line.worker_id, kind: 'payslip', direction: 'credit',
             amount: line.net, refType: 'payslip', refId: slipId, period: run.period,
@@ -1921,7 +1943,6 @@ export function registerMoneyRoutes(app, ctx) {
             note: `Unpaid leave · ${run.period}`, createdBy: req.user.id, upsert: true,
           });
         }
-        await ensureProfileAccrual(mapWorker({ id: line.worker_id, pay: line.pay, name: line.name }), run.period, req.user.id);
       }
       await query(
         `UPDATE advances SET status = 'closed' WHERE status = 'recovering'
@@ -2110,7 +2131,16 @@ export function registerMoneyRoutes(app, ctx) {
         amount: line.advanceRecovery, refType: 'payslip_recovery', refId: slipId, period,
         note: `Payslip recovery · ${period}`, createdBy, upsert: true,
       });
+      await query(
+        `UPDATE advances SET status = 'closed' WHERE worker_id = $1 AND status = 'recovering'`,
+        [workerId],
+      );
     }
+    await query(
+      `UPDATE deductions SET status = 'applied' WHERE worker_id = $1 AND status = 'active'
+         AND (period = '' OR period IS NULL OR period = $2)`,
+      [workerId, period],
+    );
     if (markPaid && money(line.net) > 0) {
       await postLedgerEntry({
         partyType: 'worker', partyId: workerId, kind: 'salary_payment', direction: 'debit',
@@ -2705,7 +2735,7 @@ export function registerMoneyRoutes(app, ctx) {
        JOIN clients c ON c.id = i.client_id
        LEFT JOIN timesheet_lines t ON t.id = il.timesheet_line_id
        LEFT JOIN sites s ON s.id = t.site_id
-       WHERE i.status IN ('draft','final')
+       WHERE i.status = 'final'
          AND COALESCE(i.issued_at, i.created_at) >= $1
          AND COALESCE(i.issued_at, i.created_at) < DATE_ADD($2, INTERVAL 1 DAY)
        GROUP BY c.id, c.legal_name, t.site_id, s.name, t.contract_id
@@ -3055,9 +3085,11 @@ export function registerMoneyRoutes(app, ctx) {
       .filter((line) => money(line.amount) > 0 || line.description);
 
     if (!invoiceLines.length) throw new HttpError(400, 'Add at least one invoice line.');
-    const negativeLine = invoiceLines.find((line) => line.hours < 0 || money(line.billRate) < 0 || money(line.amount) < 0);
+    const negativeLine = invoiceLines.find((line) => (
+      line.hours <= 0 || line.hours > 31 || money(line.billRate) < 0 || money(line.amount) < 0
+    ));
     if (negativeLine) {
-      throw new HttpError(400, `"${negativeLine.description}" has a negative days/hours, rate or amount. Please enter positive numbers.`);
+      throw new HttpError(400, `"${negativeLine.description}" needs duty days between 1 and 31, with a non-negative rate and amount.`);
     }
     if (req.body.vat !== undefined && req.body.vat !== '' && money(req.body.vat) < 0) {
       throw new HttpError(400, 'VAT cannot be negative.');
@@ -3353,9 +3385,9 @@ export function registerMoneyRoutes(app, ctx) {
         };
       }).filter((line) => line.amount > 0 || line.description);
       if (!lines.length) throw new HttpError(400, 'Keep at least one invoice line.');
-      const negative = lines.find((line) => line.hours < 0 || line.billRate < 0 || line.amount < 0);
+      const negative = lines.find((line) => line.hours <= 0 || line.hours > 31 || line.billRate < 0 || line.amount < 0);
       if (negative) {
-        throw new HttpError(400, `"${negative.description}" has a negative days/hours, rate or amount. Please enter positive numbers.`);
+        throw new HttpError(400, `"${negative.description}" needs duty days between 1 and 31, with a non-negative rate and amount.`);
       }
     }
     const subtotal = lines
@@ -3543,7 +3575,7 @@ export function registerMoneyRoutes(app, ctx) {
 
   app.post('/api/invoices/:id/payments', async (req, res) => {
     requirePortal(req.user);
-    if (!req.user.caps.clientWrite && !req.user.caps.workerEditPay) {
+    if (!req.user.caps.clientWrite) {
       throw new HttpError(403, 'You cannot record payments.');
     }
     const found = await query(`SELECT * FROM invoices WHERE id = $1`, [req.params.id]);
@@ -3753,6 +3785,20 @@ export function registerMoneyRoutes(app, ctx) {
     const gross = basic + allowHousing + allowTransport + allowFood + allowOther + overtimePay + leavePay;
     const net = Math.max(0, gross - advanceRecovery - otherDeductions - unpaidDeduction);
     const issue = req.body.issue !== false;
+    if (issue && basic <= 0) {
+      throw new HttpError(400, 'Cannot issue a payslip with no basic salary.');
+    }
+    const settings = await getSettings();
+    const capPercent = Number(settings.deductionCapPercent || 50);
+    const wage = money(worker.pay?.basic) || basic;
+    const cap = wage * (capPercent / 100);
+    const cappedDeductions = otherDeductions + unpaidDeduction;
+    if (wage > 0 && cappedDeductions > cap + 0.001) {
+      throw new HttpError(
+        400,
+        `Deductions are capped at ${capPercent}% of wage (max AED ${moneyText(cap)}).`,
+      );
+    }
     const status = issue ? 'issued' : 'draft';
     const slipLines = Array.isArray(req.body.lines) && req.body.lines.length
       ? req.body.lines.map((line) => ({ label: String(line.label || ''), amount: moneyText(line.amount) }))
@@ -3790,6 +3836,42 @@ export function registerMoneyRoutes(app, ctx) {
     );
 
     if (issue) {
+      const slipId = saved.rows[0].id;
+      const hasBasic = money(worker.pay?.basic) > 0 || basic > 0;
+      await ensureProfileAccrual(worker, period, req.user.id);
+      if (!hasBasic && net > 0) {
+        await postLedgerEntry({
+          partyType: 'worker', partyId: workerId, kind: 'payslip', direction: 'credit',
+          amount: moneyText(net), refType: 'payslip', refId: slipId, period,
+          note: `Payslip net · ${period}`, createdBy: req.user.id, upsert: true,
+        });
+      } else if (hasBasic) {
+        // Drop any prior payslip credit so monthly salary is not double-counted.
+        await removeLedgerRef('worker', workerId, 'payslip', 'payslip', slipId).catch(() => {});
+      }
+      if (advanceRecovery > 0) {
+        await postLedgerEntry({
+          partyType: 'worker', partyId: workerId, kind: 'payslip_recovery', direction: 'debit',
+          amount: moneyText(advanceRecovery), refType: 'payslip_recovery', refId: slipId, period,
+          note: `Payslip recovery · ${period}`, createdBy: req.user.id, upsert: true,
+        });
+        await query(
+          `UPDATE advances SET status = 'closed' WHERE worker_id = $1 AND status = 'recovering'`,
+          [workerId],
+        );
+      }
+      if (unpaidDeduction > 0) {
+        await postLedgerEntry({
+          partyType: 'worker', partyId: workerId, kind: 'unpaid_leave', direction: 'debit',
+          amount: moneyText(unpaidDeduction), refType: 'payslip_leave', refId: slipId, period,
+          note: `Unpaid leave · ${period}`, createdBy: req.user.id, upsert: true,
+        });
+      }
+      await query(
+        `UPDATE deductions SET status = 'applied' WHERE worker_id = $1 AND status = 'active'
+           AND (period = '' OR period IS NULL OR period = $2)`,
+        [workerId, period],
+      );
       await notifyWorkerUsers(workerId, {
         title: 'Pay receipt ready',
         body: `Your ${period} pay receipt is available. Net ${moneyText(net)} AED.`,
@@ -4504,7 +4586,7 @@ export function registerMoneyRoutes(app, ctx) {
 
   app.post('/api/invoices/from-job-orders', async (req, res) => {
     requirePortal(req.user);
-    if (!req.user.caps.clientWrite && !req.user.caps.workerEditPay) {
+    if (!req.user.caps.clientWrite) {
       throw new HttpError(403, 'You cannot generate invoices.');
     }
     const clientId = Number(req.body.clientId);
@@ -4544,11 +4626,20 @@ export function registerMoneyRoutes(app, ctx) {
          WHERE job_order_id = $1 AND worker_id IS NOT NULL`,
         [order.id],
       );
+      const workerCount = Number(workers.rows[0].count || 0);
+      if (workerCount <= 0) {
+        throw new HttpError(
+          400,
+          `Job order #${order.id} has no workers assigned. Assign workers before invoicing.`,
+        );
+      }
+      const dayCount = Math.max(1, Number(order.day_count || 1));
+      const workDate = String(order.work_date || order.start_date || '').slice(0, 10);
       lines.push({
         jobOrderId: order.id,
         sourceKey,
-        description: `JO-${String(order.id).padStart(5, '0')} · ${order.trade || 'Manpower'} · ${order.headcount}×${Math.max(1, Number(order.day_count || 1))} days · ${workers.rows[0].count} workers`,
-        hours: 1,
+        description: `JO#${order.id} · ${order.trade || 'Manpower'} · ${workDate || `${dayCount} day(s)`}`,
+        hours: dayCount,
         billRate: moneyText(amount),
         amount: moneyText(amount),
         payCost: '0.00',
@@ -4558,15 +4649,19 @@ export function registerMoneyRoutes(app, ctx) {
 
     const subtotal = lines.reduce((sum, line) => sum + money(line.amount), 0);
     await assertClientBillable(client.rows[0], subtotal, req.user);
+    const settings = await getSettings();
+    const vatRate = Number(settings.vatPercent || 5) / 100;
+    const vat = Math.round(subtotal * vatRate * 100) / 100;
+    const total = Math.round((subtotal + vat) * 100) / 100;
     const typedNumber = String(req.body.number || '').trim();
     if (typedNumber) await assertInvoiceNumberFree(typedNumber);
     const number = typedNumber || await nextInvoiceNumber();
     const joPeriod = monthBounds(req.body.period).month;
     const created = await query(
       `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, period, created_by, issued_at, finalized_by)
-       VALUES ($1,$2,'final',$3,'0',$3,'0',$4,$5,$6,now(),$6) RETURNING *`,
+       VALUES ($1,$2,'final',$3,$4,$5,'0',$6,$7,$8,now(),$8) RETURNING *`,
       [
-        clientId, number, moneyText(subtotal),
+        clientId, number, moneyText(subtotal), moneyText(vat), moneyText(total),
         String(req.body.notes || 'Job order billing').trim(), joPeriod, req.user.id,
       ],
     );
@@ -4678,7 +4773,7 @@ export function registerMoneyRoutes(app, ctx) {
 
   app.get('/api/audit', async (req, res) => {
     requirePortal(req.user);
-    if (!req.user.caps.staffManage && !req.user.caps.workerEditPay) {
+    if (!req.user.caps.staffManage) {
       throw new HttpError(403, 'You cannot open the audit log.');
     }
     const clauses = [];

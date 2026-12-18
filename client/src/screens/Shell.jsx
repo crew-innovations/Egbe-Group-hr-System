@@ -93,7 +93,7 @@ const navGroups = [
       { to: '/hr/reports', labelKey: 'nav.reports', icon: 'timesheets', anyCaps: ['attendance', 'roster', 'workerEditPay'] },
       { to: '/hr/settings', labelKey: 'nav.settings', icon: 'staff', anyCaps: ['staffManage', 'clientWrite', 'workerEditPay'] },
       { to: '/hr/guide', labelKey: 'nav.guide', icon: 'onboarding', cap: null },
-      { to: '/hr/audit', labelKey: 'nav.audit', icon: 'staff', anyCaps: ['staffManage', 'workerEditPay'] },
+      { to: '/hr/audit', labelKey: 'nav.audit', icon: 'staff', cap: 'staffManage' },
       { to: '/hr/staff', labelKey: 'nav.staff', icon: 'staff', cap: 'staffManage' },
     ],
   },

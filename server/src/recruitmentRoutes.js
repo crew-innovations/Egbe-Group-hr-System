@@ -706,6 +706,39 @@ async function ensurePlacementAndMaybeInvoice(submission, actorUserId, { offerSa
 export function registerRecruitmentRoutes(app, ctx) {
   const { HttpError, requirePortal, uploadDir } = ctx;
 
+  function todayIso() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function assertSalaryRange(minRaw, maxRaw) {
+    const min = String(minRaw || '').trim();
+    const max = String(maxRaw || '').trim();
+    if (!min || !max) return;
+    const minN = Number(min);
+    const maxN = Number(max);
+    if (Number.isFinite(minN) && Number.isFinite(maxN) && maxN < minN) {
+      throw new HttpError(400, 'Maximum salary must be greater than or equal to minimum salary.');
+    }
+  }
+
+  function assertNotPastDate(value, label) {
+    const date = String(value || '').trim().slice(0, 10);
+    if (!date) return;
+    if (date < todayIso()) {
+      throw new HttpError(400, `${label} cannot be in the past.`);
+    }
+  }
+
+  async function assertCandidateAvailable(candidateId) {
+    const candidate = await query('SELECT id, status, worker_id, name FROM candidates WHERE id = $1', [candidateId]);
+    if (!candidate.rowCount) throw new HttpError(404, 'That candidate was not found.');
+    const row = candidate.rows[0];
+    if (row.status === 'placed' || row.worker_id) {
+      throw new HttpError(400, `${row.name || 'That candidate'} is already hired and cannot be offered to another client.`);
+    }
+    return row;
+  }
+
   const upload = multer({
     storage: multer.diskStorage({
       destination: uploadDir,
@@ -848,6 +881,8 @@ export function registerRecruitmentRoutes(app, ctx) {
     if (!client.rowCount) throw new HttpError(404, 'That client was not found.');
     const title = String(req.body.title || req.body.jobTitle || '').trim();
     if (!title) throw new HttpError(400, 'Enter a request title.');
+    assertSalaryRange(req.body.salaryMin, req.body.salaryMax);
+    assertNotPastDate(req.body.requiredJoiningDate, 'Joining date');
     const status = req.body.submit ? 'submitted' : 'draft';
     const inserted = await query(
       `INSERT INTO recruitment_requests
@@ -1133,9 +1168,7 @@ export function registerRecruitmentRoutes(app, ctx) {
     const candidateId = Number(req.body.candidateId);
     if (!requestId || !candidateId) throw new HttpError(400, 'Candidate and request are required.');
     const request = await getRequestOr404(requestId);
-    const candidate = await query('SELECT * FROM candidates WHERE id = $1', [candidateId]);
-    if (!candidate.rowCount) throw new HttpError(404, 'That candidate was not found.');
-    const cand = candidate.rows[0];
+    const cand = await assertCandidateAvailable(candidateId);
     const profile = asJson(req.body.anonymousProfile, {
       experience: cand.experience || '',
       education: cand.education || '',
@@ -1358,6 +1391,7 @@ export function registerRecruitmentRoutes(app, ctx) {
     // Share with client — no agreement gate; recruitment write or approve may share.
     requireRecruitmentWrite(req.user);
     const current = await getSubmissionOr404(req.params.id);
+    await assertCandidateAvailable(current.candidate_id);
     const profile = asJson(current.anonymous_profile);
     const hasContent = Boolean(
       profile.summary
@@ -1517,6 +1551,8 @@ export function registerRecruitmentRoutes(app, ctx) {
     const interviewType = String(req.body.interviewType || 'online').toLowerCase() === 'physical'
       ? 'physical'
       : 'online';
+    assertNotPastDate(req.body.preferredDate, 'Interview date');
+    assertNotPastDate(req.body.scheduledAt, 'Interview date');
     const inserted = await query(
       `INSERT INTO recruitment_interviews
         (submission_id, interview_reference, round_number, interview_type, scheduled_at, timezone,
@@ -1868,7 +1904,7 @@ export function registerRecruitmentRoutes(app, ctx) {
       );
       return res.json({ agreements: result.rows.map(mapAgreement) });
     }
-    requireRecruitmentRead(req.user);
+    requireRecruitmentFinance(req.user);
     const result = await query(
       `SELECT a.*, c.legal_name AS client_name FROM recruitment_agreements a
        JOIN clients c ON c.id = a.client_id
@@ -2114,7 +2150,7 @@ export function registerRecruitmentRoutes(app, ctx) {
       );
       return res.json({ invoices: result.rows.map(mapInvoice) });
     }
-    requireRecruitmentRead(req.user);
+    requireRecruitmentFinance(req.user);
     const result = await query(
       `SELECT i.*, c.legal_name AS client_name FROM recruitment_invoices i
        JOIN clients c ON c.id = i.client_id
@@ -2166,33 +2202,24 @@ export function registerRecruitmentRoutes(app, ctx) {
   });
 
   app.post('/api/recruitment/invoices/:id/payments', async (req, res) => {
-    const isClient = req.user?.portal === 'client';
-    let invoice;
-    if (isClient) {
-      requireClientUser(req.user);
-      const found = await query(
-        'SELECT * FROM recruitment_invoices WHERE id = $1 AND client_id = $2',
-        [req.params.id, req.user.clientId],
-      );
-      if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
-      invoice = found.rows[0];
-    } else {
-      requireRecruitmentFinance(req.user);
-      const found = await query('SELECT * FROM recruitment_invoices WHERE id = $1', [req.params.id]);
-      if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
-      invoice = found.rows[0];
+    // Only EGBE office finance may mark recruitment invoices paid.
+    if (req.user?.portal === 'client') {
+      throw new HttpError(403, 'EGBE must confirm payment before an invoice can be marked paid.');
     }
+    requireRecruitmentFinance(req.user);
+    const found = await query('SELECT * FROM recruitment_invoices WHERE id = $1', [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+    const invoice = found.rows[0];
     if (['paid', 'cancelled', 'void'].includes(String(invoice.status || ''))) {
       throw new HttpError(400, 'This invoice cannot accept further payments.');
     }
     const remaining = roundMoney(money(invoice.amount_due) - money(invoice.amount_paid));
-    let amount = roundMoney(req.body.amount);
-    if (isClient && (!amount || amount <= 0)) amount = remaining;
+    const amount = roundMoney(req.body.amount);
     if (amount <= 0) throw new HttpError(400, 'Enter a payment amount.');
     if (amount > remaining + 0.001) {
       throw new HttpError(400, `The payment (${amount.toFixed(2)}) is more than the outstanding balance (${remaining.toFixed(2)}).`);
     }
-    const verify = isClient ? false : req.body.verify !== false;
+    const verify = req.body.verify !== false;
     const payment = await query(
       `INSERT INTO recruitment_payments
         (invoice_id, client_id, amount, currency, payment_method, transaction_reference, payment_date,
@@ -2201,12 +2228,12 @@ export function registerRecruitmentRoutes(app, ctx) {
        RETURNING *`,
       [
         invoice.id, invoice.client_id, decimalMoney(amount), invoice.currency || 'AED',
-        String(req.body.paymentMethod || (isClient ? 'bank' : '')).trim(),
+        String(req.body.paymentMethod || '').trim(),
         String(req.body.transactionReference || '').trim(),
         String(req.body.paymentDate || new Date().toISOString().slice(0, 10)),
         verify ? 'verified' : 'pending',
         verify ? req.user.id : null,
-        String(req.body.notes || (isClient ? 'Marked paid by client' : '')).trim(),
+        String(req.body.notes || '').trim(),
       ],
     );
     const paid = roundMoney(money(invoice.amount_paid) + amount);
@@ -2219,21 +2246,12 @@ export function registerRecruitmentRoutes(app, ctx) {
        WHERE id = $1`,
       [invoice.id, decimalMoney(paid), status],
     );
-    if (isClient) {
-      await notifyOfficeCap('recruitmentFinance', {
-        title: status === 'paid' ? 'Client marked recruitment invoice paid' : 'Client reported recruitment payment',
-        body: invoice.invoice_reference,
-        link: '/hr/recruitment/finance',
-        kind: 'request',
-      });
-    } else {
-      await notifyClientUsers(invoice.client_id, {
-        title: status === 'paid' ? 'Recruitment payment recorded' : 'Partial recruitment payment recorded',
-        body: invoice.invoice_reference,
-        link: '/client/recruitment/finance',
-        kind: 'request',
-      });
-    }
+    await notifyClientUsers(invoice.client_id, {
+      title: status === 'paid' ? 'Recruitment payment recorded' : 'Partial recruitment payment recorded',
+      body: invoice.invoice_reference,
+      link: '/client/recruitment/finance',
+      kind: 'request',
+    });
     res.status(201).json({
       payment: {
         id: payment.rows[0].id,
@@ -2455,6 +2473,8 @@ export function registerRecruitmentRoutes(app, ctx) {
     }
     const title = String(req.body.title || req.body.jobTitle || '').trim();
     if (!title) throw new HttpError(400, 'Enter a request title.');
+    assertSalaryRange(req.body.salaryMin, req.body.salaryMax);
+    assertNotPastDate(req.body.requiredJoiningDate, 'Joining date');
     const status = req.body.submit ? 'submitted' : 'draft';
     const inserted = await query(
       `INSERT INTO recruitment_requests
@@ -2688,19 +2708,7 @@ export function registerRecruitmentRoutes(app, ctx) {
     requireRecruitmentRead(req.user);
     const from = String(req.query.from || '').trim();
     const to = String(req.query.to || '').trim();
-    const params = [];
-    const dateClause = (alias) => {
-      const parts = [];
-      if (from) {
-        params.push(from);
-        parts.push(`${alias}.created_at >= $${params.length}`);
-      }
-      if (to) {
-        params.push(`${to} 23:59:59`);
-        parts.push(`${alias}.created_at <= $${params.length}`);
-      }
-      return parts.length ? `WHERE ${parts.join(' AND ')}` : '';
-    };
+    const canSeeFees = Boolean(req.user.caps.recruitmentFinance);
     // Separate param spaces — run independent queries
     const requests = await query(
       `SELECT status, COUNT(*)::int AS count FROM recruitment_requests
@@ -2711,21 +2719,29 @@ export function registerRecruitmentRoutes(app, ctx) {
     const placements = await query(
       `SELECT status, COUNT(*)::int AS count FROM recruitment_placements GROUP BY status`,
     );
-    const fees = await query(
-      `SELECT COALESCE(SUM(CAST(amount_paid AS DECIMAL(20,4))), 0) AS paid,
-              COALESCE(SUM(CAST(amount_due AS DECIMAL(20,4))), 0) AS due
-       FROM recruitment_invoices WHERE status <> 'cancelled'`,
-    );
-    const refunds = await query(
-      `SELECT COALESCE(SUM(CAST(amount AS DECIMAL(20,4))), 0) AS refunded
-       FROM recruitment_refunds WHERE approval_status = 'refunded'`,
-    );
+    let feesPaid = '0.00';
+    let feesDue = '0.00';
+    let refunded = '0.00';
+    if (canSeeFees) {
+      const fees = await query(
+        `SELECT COALESCE(SUM(CAST(amount_paid AS DECIMAL(20,4))), 0) AS paid,
+                COALESCE(SUM(CAST(amount_due AS DECIMAL(20,4))), 0) AS due
+         FROM recruitment_invoices WHERE status <> 'cancelled'`,
+      );
+      const refunds = await query(
+        `SELECT COALESCE(SUM(CAST(amount AS DECIMAL(20,4))), 0) AS refunded
+         FROM recruitment_refunds WHERE approval_status = 'refunded'`,
+      );
+      feesPaid = decimalMoney(fees.rows[0]?.paid || 0);
+      feesDue = decimalMoney(fees.rows[0]?.due || 0);
+      refunded = decimalMoney(refunds.rows[0]?.refunded || 0);
+    }
     res.json({
       requests: requests.rows,
       placements: placements.rows,
-      feesPaid: decimalMoney(fees.rows[0]?.paid || 0),
-      feesDue: decimalMoney(fees.rows[0]?.due || 0),
-      refunded: decimalMoney(refunds.rows[0]?.refunded || 0),
+      feesPaid,
+      feesDue,
+      refunded,
       filters: { from, to },
     });
   });

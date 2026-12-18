@@ -91,7 +91,7 @@ export function Invoices() {
   const [margin, setMargin] = useState(null);
   const [workingDays, setWorkingDays] = useState(DEFAULT_WORKING_DAYS);
   const [vatPercent, setVatPercent] = useState(5);
-  const canWrite = user.caps.clientWrite || user.caps.workerEditPay;
+  const canWrite = user.caps.clientWrite;
 
   const isAdmin = user?.role === 'administrator';
 
@@ -193,7 +193,7 @@ export function Invoices() {
         const next = { ...line, ...patch };
         if ((patch.hours !== undefined || patch.billRate !== undefined) && patch.amount === undefined) {
           const computed = lineAmount(next, workingDays, current.format);
-          if (computed > 0) next.amount = moneyText(computed);
+          next.amount = moneyText(Math.max(0, computed));
         }
         return next;
       });
@@ -221,6 +221,14 @@ export function Invoices() {
     event.preventDefault();
     setError('');
     try {
+      const badLine = draft.lines.find((line) => {
+        if (!line.description && !line.amount) return false;
+        const hours = Number(line.hours || 0);
+        return hours <= 0 || hours > 31;
+      });
+      if (badLine) {
+        throw new Error('Duty days must be between 1 and 31 on each invoice line.');
+      }
       const totals = totalsFromLines(draft.lines, draft.vat, workingDays, totalsOpts(draft));
       const body = {
         clientId: Number(draft.clientId),

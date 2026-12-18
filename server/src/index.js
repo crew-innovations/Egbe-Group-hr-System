@@ -12,6 +12,12 @@ import { friendlyError } from './friendlyErrors.js';
 const app = express();
 // Live reverse proxies (Hostinger / nginx) terminate TLS — trust X-Forwarded-* for secure cookies.
 app.set('trust proxy', 1);
+app.use((req, res, next) => {
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
 app.use(express.json({ limit: '8mb' }));
 app.use(cookieParser());
 

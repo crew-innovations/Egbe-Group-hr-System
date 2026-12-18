@@ -132,9 +132,9 @@ export function MeDocuments() {
                 <tbody>
                   {documents.map((doc) => (
                     <tr key={doc.id}>
-                      <td><strong>{doc.type}</strong></td>
+                      <td><strong>{doc.type || doc.label}</strong></td>
                       <td>{doc.number || '—'}</td>
-                      <td>{doc.expiry || '—'}</td>
+                      <td>{doc.expiry || doc.date || '—'}</td>
                       <td>{doc.band ? <span className={bandClass(doc.band)}>{bandText(t, doc.band)}</span> : '—'}</td>
                       <td>
                         <div className="row-actions">

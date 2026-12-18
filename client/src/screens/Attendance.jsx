@@ -64,7 +64,7 @@ export function Attendance() {
   const [workers, setWorkers] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [office, setOffice] = useState({ workerId: '', siteId: '', kind: 'in', workDate: '' });
+  const [office, setOffice] = useState({ workerId: '', siteId: '', kind: 'in', workDate: '', workTime: '' });
   const [crew, setCrew] = useState({ siteId: '', kind: 'in', workerIds: '' });
   const [reason, setReason] = useState({});
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -145,14 +145,20 @@ export function Attendance() {
     setError('');
     setMessage('');
     try {
+      const workDate = office.workDate || date;
+      const workTime = office.workTime || new Date().toTimeString().slice(0, 5);
+      const punchedAt = workDate && workTime
+        ? new Date(`${workDate}T${workTime}:00`).toISOString()
+        : undefined;
       await api.officePunch({
         workerId: Number(office.workerId),
         siteId: Number(office.siteId),
         kind: office.kind,
-        workDate: office.workDate || date,
+        workDate,
+        punchedAt,
       });
       setMessage('Office punch saved.');
-      setOffice({ workerId: '', siteId: office.siteId || siteId, kind: 'in', workDate: '' });
+      setOffice({ workerId: '', siteId: office.siteId || siteId, kind: 'in', workDate: '', workTime: '' });
       if (needsPunches) {
         setData(await api.attendance({ date, siteId, exceptions: exceptionsOnly ? '1' : '' }));
       } else {
@@ -333,6 +339,7 @@ export function Attendance() {
                 </select>
               </label>
               <label>{t('Work date')}<input type="date" value={office.workDate || date} onChange={(e) => setOffice({ ...office, workDate: e.target.value })} /></label>
+              <label>{t('Time')}<input type="time" required value={office.workTime} onChange={(e) => setOffice({ ...office, workTime: e.target.value })} /></label>
             </div>
             <div className="form-actions"><button className="button" type="submit">{t('Save office punch')}</button></div>
           </form>

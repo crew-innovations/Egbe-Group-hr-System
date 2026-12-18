@@ -1075,14 +1075,7 @@ export function ClientRecruitmentRequestDetail() {
                             {t('Download')}
                           </a>
                           {canPay ? (
-                            <button
-                              className="button"
-                              type="button"
-                              disabled={payingId === row.id}
-                              onClick={() => markFeePaid(row)}
-                            >
-                              {payingId === row.id ? t('Saving…') : t('Mark paid')}
-                            </button>
+                            <span className="hint">{t('Awaiting EGBE payment confirmation')}</span>
                           ) : null}
                         </td>
                       </tr>
@@ -1368,14 +1361,7 @@ export function ClientRecruitmentFinance() {
                           {t('Download')}
                         </a>
                         {canPay ? (
-                          <button
-                            className="button"
-                            type="button"
-                            disabled={payingId === row.id}
-                            onClick={() => markInvoicePaid(row)}
-                          >
-                            {payingId === row.id ? t('Saving…') : t('Mark paid')}
-                          </button>
+                          <span className="hint">{t('Awaiting EGBE payment confirmation')}</span>
                         ) : null}
                       </td>
                     </tr>

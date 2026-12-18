@@ -147,6 +147,10 @@ export function readinessOf(worker) {
   if (!skip.has('visa') && (!immigration.visaExpiry || immigration.visaExpiry < today)) reasons.push('Visa is missing or expired.');
   if (!skip.has('eid') && (!immigration.eidExpiry || immigration.eidExpiry < today)) reasons.push('Emirates ID is missing or expired.');
   if (!skip.has('permit') && (!immigration.permitExpiry || immigration.permitExpiry < today)) reasons.push('Work permit is missing or expired.');
+  if (!skip.has('passport') && !String(immigration.passportNo || '').trim()) reasons.push('Passport number is missing.');
+  if (!skip.has('visa') && !String(immigration.visaNo || '').trim()) reasons.push('Visa number is missing.');
+  if (!skip.has('eid') && !String(immigration.eidNo || '').trim()) reasons.push('Emirates ID number is missing.');
+  if (!skip.has('permit') && !String(immigration.permitNo || '').trim()) reasons.push('Work permit number is missing.');
   if (pay.basic === '' || pay.basic === null || pay.basic === undefined) reasons.push('Basic salary is empty.');
   const onboarding = onboardingState(worker);
   reasons.push(...onboarding.reasons);

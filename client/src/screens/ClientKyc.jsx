@@ -47,6 +47,12 @@ export function ClientKyc() {
     return (docs || []).some((d) => d.type === type);
   }
 
+  function docNeedsReplace(type) {
+    const today = new Date().toISOString().slice(0, 10);
+    if (ready?.complianceStatus === 'expired') return true;
+    return (docs || []).some((d) => d.type === type && d.expiry && String(d.expiry) < today);
+  }
+
   async function onFile(type, file) {
     if (!file) return;
     const reader = new FileReader();
@@ -82,7 +88,7 @@ export function ClientKyc() {
     setMessage('');
     try {
       for (const row of REQUIRED) {
-        if (!hasType(row.type)) await uploadOne(row.type);
+        if (!hasType(row.type) || docNeedsReplace(row.type)) await uploadOne(row.type);
       }
       const result = await api.submitClientKyc();
       setMessage(t('Documents submitted. EGBE will verify your company.'));
@@ -126,10 +132,13 @@ export function ClientKyc() {
               {REQUIRED.map((row) => (
                 <div key={row.type} className="premium-panel client-kyc-doc">
                   <h3>{t(row.label)}</h3>
-                  {hasType(row.type) ? (
+                  {hasType(row.type) && !docNeedsReplace(row.type) ? (
                     <p className="hint">{t('Already uploaded')}</p>
                   ) : (
                     <>
+                      {docNeedsReplace(row.type) ? (
+                        <p className="hint">{t('Replace the expired document to continue.')}</p>
+                      ) : null}
                       <label>{t('Document number')}
                         <input
                           value={drafts[row.type].number}
@@ -142,6 +151,8 @@ export function ClientKyc() {
                       <label>{t('Expiry')}
                         <input
                           type="date"
+                          required
+                          min={new Date().toISOString().slice(0, 10)}
                           value={drafts[row.type].expiry}
                           onChange={(e) => setDrafts({
                             ...drafts,
@@ -153,7 +164,7 @@ export function ClientKyc() {
                         <input
                           type="file"
                           accept=".pdf,image/*"
-                          required={!hasType(row.type)}
+                          required={!hasType(row.type) || docNeedsReplace(row.type)}
                           onChange={(e) => onFile(row.type, e.target.files?.[0])}
                         />
                       </label>

@@ -76,7 +76,7 @@ function parseInvoiceLineWorker(line) {
   const parts = desc.split('·').map((part) => part.trim()).filter(Boolean);
   let name = desc || '—';
   let date = '';
-  if (parts.length >= 3 && /^JO#?\d+/i.test(parts[0])) {
+  if (parts.length >= 3 && /^JO[#-]?\d+/i.test(parts[0])) {
     name = parts[1] || name;
     date = parts[2] || '';
   } else if (parts.length >= 2) {
@@ -159,8 +159,12 @@ function buildOfficialInvoiceRows(lines, settings = {}) {
   const byWorker = new Map();
 
   for (const line of lines || []) {
+    const desc = String(line.description || '').trim();
+    const sourceKey = String(line.source_key || line.sourceKey || '');
+    // Flat job-order bills are fees, not monthly-salary duty-day rows.
+    const joFee = sourceKey.startsWith('jo-bill:') || /^JO[#-]?\d+/i.test(desc.split('·')[0] || '');
     const parsed = parseInvoiceLineWorker(line);
-    const key = parsed.name.toLowerCase();
+    const key = `${joFee ? 'jo:' : ''}${parsed.name.toLowerCase()}`;
     if (!byWorker.has(key)) {
       byWorker.set(key, {
         name: parsed.name,
@@ -168,9 +172,11 @@ function buildOfficialInvoiceRows(lines, settings = {}) {
         hours: 0,
         amount: 0,
         rateSamples: [],
+        joFee: false,
       });
     }
     const row = byWorker.get(key);
+    if (joFee) row.joFee = true;
     if (parsed.date) row.dates.add(parsed.date);
     row.hours += parsed.hours;
     row.amount += parsed.amount;
@@ -178,6 +184,17 @@ function buildOfficialInvoiceRows(lines, settings = {}) {
   }
 
   const rows = [...byWorker.values()].map((row) => {
+    if (row.joFee) {
+      const dutyDays = row.dates.size
+        || (row.hours > 0 && row.hours <= 31 ? row.hours : 1);
+      return {
+        name: row.name,
+        monthlySalary: row.amount,
+        dutyDays,
+        dailyRate: dutyDays > 0 ? row.amount / dutyDays : row.amount,
+        netSalary: row.amount,
+      };
+    }
     const dutyFromDates = row.dates.size;
     const avgRate = row.rateSamples.length
       ? row.rateSamples.reduce((sum, value) => sum + value, 0) / row.rateSamples.length

@@ -73,7 +73,7 @@ export function Invoice() {
         if (invoice.format !== 'monthly_prorata' && ('hours' in patch || 'billRate' in patch)) {
           const hours = Number(next.hours || 0);
           const rate = Number(next.billRate || 0);
-          if (hours > 0 && rate > 0) next.amount = (hours * rate).toFixed(2);
+          next.amount = (Math.max(0, hours) * Math.max(0, rate)).toFixed(2);
         }
         return next;
       });
@@ -85,6 +85,13 @@ export function Invoice() {
     event.preventDefault();
     setSaving(true);
     try {
+      if (!linesLocked) {
+        const badLine = edit.lines.find((line) => {
+          const hours = Number(line.hours || 0);
+          return hours <= 0 || hours > 31;
+        });
+        if (badLine) throw new Error('Duty days must be between 1 and 31 on each invoice line.');
+      }
       const body = {
         number: edit.number,
         period: edit.period,

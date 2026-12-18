@@ -4751,7 +4751,7 @@ a.stat-card:hover {
   }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 980px) {
   .me-shell {
     grid-template-columns: 1fr !important;
     min-height: 100dvh;

@@ -17,7 +17,7 @@ export function Audit() {
   const { user } = useAuth();
   const { t } = useT();
   const caps = user?.caps || {};
-  const canOpen = Boolean(caps.staffManage || caps.workerEditPay);
+  const canOpen = Boolean(caps.staffManage);
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);

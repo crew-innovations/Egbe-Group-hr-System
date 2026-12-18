@@ -29,6 +29,7 @@ const ClientRequests = lazy(() => import('./screens/ClientRequests').then((m) =>
 const ClientShell = lazy(() => import('./screens/ClientShell').then((m) => ({ default: m.ClientShell })));
 const ClientKyc = lazy(() => import('./screens/ClientKyc').then((m) => ({ default: m.ClientKyc })));
 const ClientTimesheets = lazy(() => import('./screens/ClientTimesheets').then((m) => ({ default: m.ClientTimesheets })));
+const ClientInvoices = lazy(() => import('./screens/ClientInvoices').then((m) => ({ default: m.ClientInvoices })));
 const Contract = lazy(() => import('./screens/Contract').then((m) => ({ default: m.Contract })));
 const Contracts = lazy(() => import('./screens/Contracts').then((m) => ({ default: m.Contracts })));
 const ForgotPassword = lazy(() => import('./screens/ForgotPassword').then((m) => ({ default: m.ForgotPassword })));
@@ -199,7 +200,7 @@ export function App() {
           <Route path="contracts" element={<ClientContracts />} />
           <Route path="contracts/:id" element={<ClientContractDetail />} />
           <Route path="timesheets" element={<ClientTimesheets />} />
-          <Route path="invoices" element={<Navigate to="/client/recruitment/finance" replace />} />
+          <Route path="invoices" element={<ClientInvoices />} />
           <Route path="recruitment" element={<Navigate to="/client/recruitment/requests" replace />} />
           <Route path="recruitment/requests" element={<ClientRecruitmentRequests />} />
           <Route path="recruitment/requests/new" element={<ClientRecruitmentRequestNew />} />
