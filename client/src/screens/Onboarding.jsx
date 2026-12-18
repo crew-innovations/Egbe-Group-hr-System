@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { Notice } from '../toast';
 
 export function Onboarding() {
   const { t } = useT();
@@ -36,7 +37,7 @@ export function Onboarding() {
       <p className="eyebrow">{t('nav.workers')}</p>
       <h1>{t('onboarding.title')}</h1>
       <p className="lede">{t('onboarding.lede')}</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
 
       <div className="panel form-card">
         <label>

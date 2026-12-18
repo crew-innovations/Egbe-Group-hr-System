@@ -5,7 +5,7 @@ import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { LedgerSummary, LedgerTable } from '../components/LedgerTable';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
@@ -33,6 +33,24 @@ export function MePay() {
   const [ledger, setLedger] = useState(null);
   const [pdfPreview, setPdfPreview] = useState(null);
   const [tab, setTab] = useState('overview');
+  // Set while changing a still-pending advance request.
+  const [editingAdvanceId, setEditingAdvanceId] = useState(null);
+
+  async function cancelAdvance(row) {
+    if (!window.confirm(t('Cancel this request? HR has not acted on it yet.'))) return;
+    try {
+      await api.deleteMyAdvance(row.id);
+      toast.success(t('Request cancelled.'));
+      if (editingAdvanceId === row.id) {
+        setEditingAdvanceId(null);
+        setAdvance({ kind: 'advance', amount: '', note: '' });
+      }
+      load();
+      window.dispatchEvent(new Event('egbe-queues'));
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
 
   function load(nextMonth = month) {
     api.myPay(nextMonth || undefined).then((payload) => {
@@ -102,7 +120,7 @@ export function MePay() {
         </label>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
 
       {tab === 'overview' ? (
         <div className="finance-layout me-finance-layout">
@@ -227,8 +245,14 @@ export function MePay() {
             <form onSubmit={async (event) => {
               event.preventDefault();
               try {
-                await api.requestAdvance(advance);
-                toast.success(`${advance.kind === 'loan' ? t('Loan') : t('Advance')} ${t('requested.')}`);
+                if (editingAdvanceId) {
+                  await api.updateMyAdvance(editingAdvanceId, advance);
+                  toast.success(t('Request updated.'));
+                  setEditingAdvanceId(null);
+                } else {
+                  await api.requestAdvance(advance);
+                  toast.success(`${advance.kind === 'loan' ? t('Loan') : t('Advance')} ${t('requested.')}`);
+                }
                 setAdvance({ kind: 'advance', amount: '', note: '' });
                 load();
                 window.dispatchEvent(new Event('egbe-queues'));
@@ -247,13 +271,54 @@ export function MePay() {
                 <label>{t('Amount')}<input required value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} /></label>
                 <label>{t('Note')}<input value={advance.note} onChange={(e) => setAdvance({ ...advance, note: e.target.value })} /></label>
               </div>
-              <div className="form-actions"><button className="button" type="submit">{t('Send request')}</button></div>
+              <div className="form-actions">
+                <button className="button" type="submit">{editingAdvanceId ? t('Save changes') : t('Send request')}</button>
+                {editingAdvanceId ? (
+                  <button
+                    className="button button-quiet"
+                    type="button"
+                    onClick={() => {
+                      setEditingAdvanceId(null);
+                      setAdvance({ kind: 'advance', amount: '', note: '' });
+                    }}
+                  >
+                    {t('Cancel')}
+                  </button>
+                ) : null}
+              </div>
             </form>
             {advances.length ? (
               <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
                 <table>
-                  <thead><tr><th>{t('Type')}</th><th>{t('Amount')}</th><th>{t('Status')}</th></tr></thead>
-                  <tbody>{advances.slice(0, 8).map((row) => <tr key={row.id}><td>{row.kind || 'advance'}</td><td>{row.amount}</td><td><span className="pill">{statusLabel(t, row.status)}</span></td></tr>)}</tbody>
+                  <thead><tr><th>{t('Type')}</th><th>{t('Amount')}</th><th>{t('Status')}</th><th /></tr></thead>
+                  <tbody>
+                    {advances.slice(0, 8).map((row) => (
+                      <tr key={row.id}>
+                        <td>{row.kind || 'advance'}</td>
+                        <td>{row.amount}</td>
+                        <td><span className="pill">{statusLabel(t, row.status)}</span></td>
+                        <td className="row-actions">
+                          {row.status === 'requested' ? (
+                            <>
+                              <button
+                                className="button button-quiet"
+                                type="button"
+                                onClick={() => {
+                                  setEditingAdvanceId(row.id);
+                                  setAdvance({ kind: row.kind || 'advance', amount: String(row.amount || ''), note: row.note || '' });
+                                }}
+                              >
+                                {t('Edit')}
+                              </button>
+                              <button className="button button-quiet button-danger-quiet" type="button" onClick={() => cancelAdvance(row)}>
+                                {t('Cancel request')}
+                              </button>
+                            </>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
                 </table>
               </div>
             ) : null}

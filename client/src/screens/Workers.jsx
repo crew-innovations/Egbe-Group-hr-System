@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
+import { Notice } from '../toast';
 
 export function Workers() {
   const { user } = useAuth();
@@ -91,8 +92,8 @@ export function Workers() {
       stats={[
         { key: 'all', label: t('workers.allWorkers'), value: counts.all, tone: 'green', icon: 'W' },
         { key: 'ready', label: t('common.ready'), value: counts.ready, to: '/hr/workers?tab=ready', tone: 'gold', icon: '✓' },
-        { key: 'blocked', label: t('common.blocked'), value: counts.blocked, to: '/hr/workers?tab=blocked', tone: 'green', icon: '!' },
-        { key: 'login', label: t('workers.noLogin'), value: counts.noLogin, to: '/hr/workers?tab=nologin', tone: 'green', icon: 'L' },
+        { key: 'blocked', label: t('common.blocked'), value: counts.blocked, to: '/hr/workers?tab=blocked', tone: counts.blocked > 0 ? 'bad' : 'green', icon: '!' },
+        { key: 'login', label: t('workers.noLogin'), value: counts.noLogin, to: '/hr/workers?tab=nologin', tone: counts.noLogin > 0 ? 'amber' : 'green', icon: 'L' },
       ]}
       tabs={[
         { value: 'all', label: t('common.all'), count: counts.all },
@@ -137,7 +138,7 @@ export function Workers() {
         </>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       {visible.length === 0 ? <div className="empty-card">{t('workers.empty')}</div> : (
         <div className="table-wrap">
           <table>

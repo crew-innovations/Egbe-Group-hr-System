@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
 import { ListTabs } from '../components/ListShell';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 
 function monthNow() {
@@ -176,7 +176,7 @@ export function Payroll() {
           </p>
         </div>
       </div>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
 
       <ListTabs
         tabs={[

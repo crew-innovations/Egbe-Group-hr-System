@@ -9,6 +9,7 @@ import { Icon } from '../icons';
 import { PendingShifts } from './PendingShifts';
 import { ShiftDetailModal } from './ShiftDetailModal';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 function weekdayLabel(date) {
   try {
@@ -107,8 +108,8 @@ export function MeHome() {
 
   return (
     <section className="page me-page">
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       <div className="clock-dash">
         <p className="clock-greet">{greeting(t)}</p>

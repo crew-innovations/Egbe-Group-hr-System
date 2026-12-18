@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
+import { Notice } from '../toast';
 
 const blank = {
   legalName: '', tradeLicence: '', tradeLicenceExpiry: '', trn: '', registeredAddress: '', billingAddress: '',
@@ -104,7 +105,7 @@ export function Clients() {
         { key: 'all', label: t('All clients'), value: counts.all, tone: 'green', icon: 'C' },
         { key: 'active', label: t('Active'), value: counts.active, to: '/hr/clients?tab=active', tone: 'gold', icon: 'A' },
         { key: 'verified', label: t('KYC verified'), value: counts.verified, to: '/hr/clients?tab=verified', tone: 'green', icon: '✓' },
-        { key: 'pending', label: t('Docs pending'), value: counts.pending, to: '/hr/clients?tab=pending', tone: 'green', icon: '!' },
+        { key: 'pending', label: t('Docs pending'), value: counts.pending, to: '/hr/clients?tab=pending', tone: counts.pending > 0 ? 'amber' : 'green', icon: '!' },
       ]}
       tabs={[
         { value: 'all', label: t('All'), count: counts.all },
@@ -123,8 +124,8 @@ export function Clients() {
         </label>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {creating && user.caps.clientWrite ? (
         <form className="section-card" style={{ marginTop: '1rem' }} onSubmit={create}>

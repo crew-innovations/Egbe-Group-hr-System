@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { LangToggle, useT } from '../i18n';
 import { ThemeToggle } from '../theme';
 import { BootSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 export function ClientRegister() {
   const { user, loading } = useAuth();
@@ -57,7 +58,7 @@ export function ClientRegister() {
             </div>
           </div>
           <h2>{t('Create client account')}</h2>
-          {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}
+          <Notice error={error} onShown={() => setError('')} />
           <label>{t('Company legal name')}<input required value={form.legalName} onChange={setField('legalName')} autoComplete="organization" /></label>
           <label>{t('Your name')}<input required value={form.name} onChange={setField('name')} autoComplete="name" /></label>
           <label>{t('Work email')}<input name="email" type="email" required value={form.email} onChange={setField('email')} autoComplete="email" /></label>

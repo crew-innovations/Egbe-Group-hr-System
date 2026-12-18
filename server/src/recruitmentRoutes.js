@@ -2010,6 +2010,98 @@ export function registerRecruitmentRoutes(app, ctx) {
     res.json({ agreement: mapAgreement(full.rows[0]) });
   });
 
+  async function agreementOr404(id) {
+    const found = await query(`SELECT * FROM recruitment_agreements WHERE id = $1`, [id]);
+    if (!found.rowCount) throw new HttpError(404, 'That agreement was not found.');
+    return found.rows[0];
+  }
+
+  // Edit an agreement only while the client has not accepted it yet.
+  app.patch('/api/recruitment/agreements/:id', async (req, res) => {
+    requireRecruitmentFinance(req.user);
+    const row = await agreementOr404(req.params.id);
+    if (row.status === 'accepted') {
+      throw new HttpError(400, 'The client has already accepted this agreement, so it can no longer be edited. Create a new agreement instead.');
+    }
+    const text = (key, current) => (req.body[key] !== undefined ? String(req.body[key] ?? '').trim() : current);
+    const feeValue = req.body.feeValue !== undefined ? decimalMoney(req.body.feeValue || 0) : row.fee_value;
+    if (money(feeValue) < 0) throw new HttpError(400, 'The fee cannot be negative.');
+    await query(
+      `UPDATE recruitment_agreements SET
+         fee_method = $2, fee_value = $3, currency = $4, fee_trigger = $5, advance_enabled = $6,
+         advance_percentage = $7, refund_policy = $8, protection_period_days = $9, terms_text = $10,
+         recruitment_request_id = $11, updated_at = now()
+       WHERE id = $1`,
+      [
+        row.id,
+        text('feeMethod', row.fee_method),
+        feeValue,
+        text('currency', row.currency) || 'AED',
+        text('feeTrigger', row.fee_trigger),
+        req.body.advanceEnabled !== undefined ? (req.body.advanceEnabled ? 1 : 0) : row.advance_enabled,
+        text('advancePercentage', row.advance_percentage),
+        text('refundPolicy', row.refund_policy),
+        req.body.protectionPeriodDays !== undefined ? (Number(req.body.protectionPeriodDays) || 365) : row.protection_period_days,
+        text('termsText', row.terms_text),
+        req.body.recruitmentRequestId !== undefined
+          ? (req.body.recruitmentRequestId ? Number(req.body.recruitmentRequestId) : null)
+          : row.recruitment_request_id,
+      ],
+    );
+    await logActivity({
+      actorUserId: req.user.id, clientId: row.client_id, entityType: 'recruitment_agreement', entityId: row.id, action: 'updated',
+    }).catch(() => {});
+    const full = await query(
+      `SELECT a.*, c.legal_name AS client_name FROM recruitment_agreements a
+       JOIN clients c ON c.id = a.client_id WHERE a.id = $1`,
+      [row.id],
+    );
+    res.json({ agreement: mapAgreement(full.rows[0]) });
+  });
+
+  // Delete an agreement the client has not accepted. Its unpaid advance invoice is cancelled with it.
+  app.delete('/api/recruitment/agreements/:id', async (req, res) => {
+    requireRecruitmentFinance(req.user);
+    const row = await agreementOr404(req.params.id);
+    if (row.status === 'accepted') {
+      throw new HttpError(400, 'The client has already accepted this agreement, so it cannot be deleted.');
+    }
+    const paid = await query(
+      `SELECT invoice_reference FROM recruitment_invoices
+       WHERE agreement_id = $1 AND CAST(amount_paid AS DECIMAL(20,4)) > 0 LIMIT 1`,
+      [row.id],
+    );
+    if (paid.rowCount) {
+      throw new HttpError(400, `Invoice ${paid.rows[0].invoice_reference} for this agreement already has a payment, so the agreement cannot be deleted.`);
+    }
+    await query(
+      `UPDATE recruitment_invoices SET status = 'cancelled', updated_at = now() WHERE agreement_id = $1 AND status <> 'cancelled'`,
+      [row.id],
+    );
+    await query(`DELETE FROM recruitment_agreements WHERE id = $1`, [row.id]);
+    await logActivity({
+      actorUserId: req.user.id, clientId: row.client_id, entityType: 'recruitment_agreement', entityId: row.id, action: 'deleted',
+    }).catch(() => {});
+    res.json({ ok: true });
+  });
+
+  // Delete a recruitment invoice that has no payments.
+  app.delete('/api/recruitment/invoices/:id', async (req, res) => {
+    requireRecruitmentFinance(req.user);
+    const found = await query(`SELECT * FROM recruitment_invoices WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+    const inv = found.rows[0];
+    const payments = await query(`SELECT COUNT(*)::int AS count FROM recruitment_payments WHERE invoice_id = $1`, [inv.id]);
+    if (money(inv.amount_paid) > 0.001 || payments.rows[0].count) {
+      throw new HttpError(400, 'This invoice already has payments recorded, so it cannot be deleted. Issue a refund instead.');
+    }
+    await query(`DELETE FROM recruitment_invoices WHERE id = $1`, [inv.id]);
+    await logActivity({
+      actorUserId: req.user.id, clientId: inv.client_id, entityType: 'recruitment_invoice', entityId: inv.id, action: 'deleted',
+    }).catch(() => {});
+    res.json({ ok: true });
+  });
+
   // ─── Invoices / payments ─────────────────────────────────────
   app.get('/api/recruitment/invoices', async (req, res) => {
     if (req.user?.portal === 'client') {
@@ -2097,8 +2189,8 @@ export function registerRecruitmentRoutes(app, ctx) {
     let amount = roundMoney(req.body.amount);
     if (isClient && (!amount || amount <= 0)) amount = remaining;
     if (amount <= 0) throw new HttpError(400, 'Enter a payment amount.');
-    if (isClient && amount > remaining + 0.001) {
-      throw new HttpError(400, 'Payment cannot exceed the outstanding balance.');
+    if (amount > remaining + 0.001) {
+      throw new HttpError(400, `The payment (${amount.toFixed(2)}) is more than the outstanding balance (${remaining.toFixed(2)}).`);
     }
     const verify = isClient ? false : req.body.verify !== false;
     const payment = await query(
@@ -2528,6 +2620,54 @@ export function registerRecruitmentRoutes(app, ctx) {
     const mapped = mapRequest(await getRequestOr404(current.id, req.user.clientId));
     delete mapped.internalNotes;
     res.json({ request: mapped });
+  });
+
+  // Client withdraws their own request: drafts are removed, submitted ones are cancelled (office keeps the record).
+  app.delete('/api/client/recruitment/requests/:id', async (req, res) => {
+    requireClientUser(req.user);
+    const current = await getRequestOr404(req.params.id, req.user.clientId);
+    if (current.status === 'draft') {
+      await query(`UPDATE vacancies SET recruitment_request_id = NULL WHERE recruitment_request_id = $1`, [current.id]);
+      await query(`DELETE FROM recruitment_requests WHERE id = $1`, [current.id]);
+      return res.json({ ok: true, removed: true });
+    }
+    if (!['submitted', 'under_review', 'changes_requested'].includes(current.status)) {
+      throw new HttpError(400, 'EGBE is already working on this request, so it can no longer be cancelled here. Please contact your EGBE account manager.');
+    }
+    const subs = await query(`SELECT COUNT(*)::int AS count FROM recruitment_submissions WHERE recruitment_request_id = $1`, [current.id]);
+    if (subs.rows[0].count) {
+      throw new HttpError(400, 'Candidates have already been shared for this request. Please contact your EGBE account manager to cancel it.');
+    }
+    await pushRequestStatus(current.id, 'cancelled', req.user.id, 'Cancelled by client');
+    await notifyOfficeCap('recruitmentApprove', {
+      title: 'Client cancelled a recruitment request',
+      body: current.request_reference,
+      link: `/hr/recruitment/requests/${current.id}`,
+      kind: 'request',
+    }).catch(() => {});
+    res.json({ ok: true, cancelled: true });
+  });
+
+  // Office deletes a request that has no candidates, placements or live invoices yet.
+  app.delete('/api/recruitment/requests/:id', async (req, res) => {
+    requireRecruitmentWrite(req.user);
+    const current = await getRequestOr404(req.params.id);
+    const [subs, placements, invoices, accepted] = await Promise.all([
+      query(`SELECT COUNT(*)::int AS count FROM recruitment_submissions WHERE recruitment_request_id = $1`, [current.id]),
+      query(`SELECT COUNT(*)::int AS count FROM recruitment_placements WHERE recruitment_request_id = $1`, [current.id]),
+      query(`SELECT COUNT(*)::int AS count FROM recruitment_invoices WHERE recruitment_request_id = $1 AND status <> 'cancelled'`, [current.id]),
+      query(`SELECT COUNT(*)::int AS count FROM recruitment_agreements WHERE recruitment_request_id = $1 AND status = 'accepted'`, [current.id]),
+    ]);
+    if (placements.rows[0].count) throw new HttpError(400, 'This request has placements, so it cannot be deleted. Set its status to Cancelled or Closed instead.');
+    if (subs.rows[0].count) throw new HttpError(400, `This request has ${subs.rows[0].count} candidate submission(s). Set its status to Cancelled instead, or remove the submissions first.`);
+    if (invoices.rows[0].count) throw new HttpError(400, 'This request has recruitment invoices. Delete or cancel them first.');
+    if (accepted.rows[0].count) throw new HttpError(400, 'The client has accepted an agreement for this request. Set its status to Cancelled instead.');
+    await query(`UPDATE vacancies SET recruitment_request_id = NULL WHERE recruitment_request_id = $1`, [current.id]);
+    await query(`DELETE FROM recruitment_requests WHERE id = $1`, [current.id]);
+    await logActivity({
+      actorUserId: req.user.id, clientId: current.client_id, entityType: 'recruitment_request', entityId: current.id, action: 'deleted',
+    }).catch(() => {});
+    res.json({ ok: true });
   });
 
   app.post('/api/client/recruitment/requests/:id/more-candidates', async (req, res) => {

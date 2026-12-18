@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { PdfPreviewModal } from './PdfPreviewModal';
+import { Notice } from '../toast';
 
 export function RecruitmentFinance() {
   const { user } = useAuth();
@@ -37,6 +38,58 @@ export function RecruitmentFinance() {
     termsText: 'Candidates introduced by the agency are protected. Fees follow the agreed trigger. Where a refundable advance applies, if the interview process ends with no candidate selected, the advance is returned.',
   });
   const [payForm, setPayForm] = useState({ invoiceId: '', amount: '', paymentMethod: 'bank', transactionReference: '' });
+  // When set, the agreement form edits this (not yet accepted) agreement instead of creating one.
+  const [editingAgreement, setEditingAgreement] = useState(null);
+
+  function startAgreementEdit(row) {
+    setEditingAgreement(row);
+    setForm({
+      clientId: String(row.clientId || ''),
+      recruitmentRequestId: row.recruitmentRequestId ? String(row.recruitmentRequestId) : '',
+      feeMethod: row.feeMethod || 'fixed',
+      feeValue: String(row.feeValue ?? ''),
+      currency: row.currency || 'AED',
+      feeTrigger: row.feeTrigger || 'selection',
+      advanceEnabled: Boolean(row.advanceEnabled),
+      advancePercentage: String(row.advancePercentage || '50'),
+      refundPolicy: row.refundPolicy || 'refund_if_no_selection',
+      termsText: row.termsText || '',
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function cancelAgreementEdit() {
+    setEditingAgreement(null);
+    setForm((current) => ({
+      ...current,
+      clientId: fromRequest ? linkedClientId : '',
+      recruitmentRequestId: fromRequest ? linkedRequestId : '',
+      feeValue: '',
+    }));
+  }
+
+  async function removeAgreement(row) {
+    if (!window.confirm(`Delete agreement ${row.agreementReference} for ${row.clientName}? Any unpaid invoice raised from it will be cancelled. This cannot be undone.`)) return;
+    try {
+      await api.deleteRecruitmentAgreement(row.id);
+      if (editingAgreement?.id === row.id) cancelAgreementEdit();
+      setMessage(`Agreement ${row.agreementReference} deleted.`);
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function removeRecruitmentInvoice(row) {
+    if (!window.confirm(`Delete invoice ${row.invoiceReference} for ${row.clientName}? This cannot be undone.`)) return;
+    try {
+      await api.deleteRecruitmentInvoice(row.id);
+      setMessage(`Invoice ${row.invoiceReference} deleted.`);
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   function load() {
     Promise.all([
@@ -76,14 +129,17 @@ export function RecruitmentFinance() {
       tab={tab}
       onTab={setTab}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner banner-ok">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {tab === 'agreements' ? (
         <>
           {user.caps.recruitmentFinance ? (
-            <SectionCard title={t('New agreement')}>
-              {fromRequest ? (
+            <SectionCard title={editingAgreement ? `${t('Edit agreement')} · ${editingAgreement.agreementReference}` : t('New agreement')}>
+              {editingAgreement ? (
+                <p className="hint">{t('Only agreements the client has not accepted yet can be edited. The client will see the updated terms.')}</p>
+              ) : null}
+              {fromRequest && !editingAgreement ? (
                 <div className="linked-record">
                   <div>
                     <span className="hint">{t('For request')}</span>
@@ -155,6 +211,20 @@ export function RecruitmentFinance() {
                 className="button"
                 type="button"
                 onClick={async () => {
+                  if (editingAgreement) {
+                    try {
+                      await api.updateRecruitmentAgreement(editingAgreement.id, {
+                        ...form,
+                        recruitmentRequestId: form.recruitmentRequestId ? Number(form.recruitmentRequestId) : null,
+                      });
+                      setMessage(`Agreement ${editingAgreement.agreementReference} updated.`);
+                      cancelAgreementEdit();
+                      load();
+                    } catch (err) {
+                      setError(err.message);
+                    }
+                    return;
+                  }
                   try {
                     await api.createRecruitmentAgreement({
                       ...form,
@@ -180,8 +250,14 @@ export function RecruitmentFinance() {
                   }
                 }}
               >
-                {t('Create agreement')}
+                {editingAgreement ? t('Save agreement') : t('Create agreement')}
               </button>
+              {editingAgreement ? (
+                <>
+                  {' '}
+                  <button className="button button-quiet" type="button" onClick={cancelAgreementEdit}>{t('Cancel')}</button>
+                </>
+              ) : null}
             </SectionCard>
           ) : null}
           <div className="table-wrap">
@@ -221,6 +297,12 @@ export function RecruitmentFinance() {
                       <a className="button button-quiet" href={api.recruitmentAgreementPdfUrl(row.id, { download: true })}>
                         {t('Download')}
                       </a>
+                      {user.caps.recruitmentFinance && row.status !== 'accepted' ? (
+                        <>
+                          <button className="button button-quiet" type="button" onClick={() => startAgreementEdit(row)}>{t('Edit')}</button>
+                          <button className="button button-quiet button-danger-quiet" type="button" onClick={() => removeAgreement(row)}>{t('Delete')}</button>
+                        </>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -302,6 +384,9 @@ export function RecruitmentFinance() {
                       <a className="button button-quiet" href={api.recruitmentInvoicePdfUrl(row.id, { download: true })}>
                         {t('Download')}
                       </a>
+                      {user.caps.recruitmentFinance && Number(row.amountPaid || 0) <= 0 ? (
+                        <button className="button button-quiet button-danger-quiet" type="button" onClick={() => removeRecruitmentInvoice(row)}>{t('Delete')}</button>
+                      ) : null}
                     </td>
                   </tr>
                 ))}

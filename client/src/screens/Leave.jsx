@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { statusLabel, useT } from '../i18n';
+import { Notice } from '../toast';
 
 const filters = [
   { id: 'pending', label: 'Waiting' },
@@ -77,8 +78,8 @@ export function Leave() {
           <p className="lede">{t('leave.lede')}</p>
         </div>
       </div>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       <form className="panel form-card" onSubmit={create}>
         <h2>{t('leave.record')}</h2>

@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { ListShell } from '../components/ListShell';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 const PROFILE_TEXT_KEYS = [
   'summary',
@@ -143,7 +144,7 @@ export function RecruitmentSubmissions() {
         { key: 'shared', label: 'Shared', value: shared, tone: 'blue' },
       ]}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
       {!rows.length ? (
         <div className="empty-card">
           <p>{t('No submissions yet.')}</p>
@@ -261,8 +262,8 @@ export function RecruitmentSubmissionDetail() {
       ]}
     >
       <CvScanLoader active={scanning} />
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner banner-ok">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       <div className="detail-grid">
         <SectionCard title={t('Internal candidate')} lede={t('Office only — never shown to the client.')}>

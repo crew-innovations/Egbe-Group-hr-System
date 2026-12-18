@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { AuthImage } from '../components/AuthImage';
 import { ListShell } from '../components/ListShell';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 function shiftMonth(month, delta) {
   const [year, mon] = month.split('-').map(Number);
@@ -265,8 +266,8 @@ export function Attendance() {
         </>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {toolsOpen ? (
         <div className="att-tools">

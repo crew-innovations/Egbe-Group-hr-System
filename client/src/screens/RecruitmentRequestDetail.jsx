@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { DetailShell } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 const EMPTY_SUBMIT = { candidateId: '', recruiterSummary: '' };
 const EMPTY_VACANCY = { visibility: 'internal', applicationDeadline: '' };
@@ -148,6 +149,53 @@ export function RecruitmentRequestDetail() {
     }
   }
 
+  const navigate = useNavigate();
+  const [details, setDetails] = useState(null);
+
+  function openDetails() {
+    const r = data.request;
+    setDetails({
+      title: r.title || '',
+      jobTitle: r.jobTitle || '',
+      location: r.location || '',
+      numberOfOpenings: String(r.numberOfOpenings || 1),
+      salaryMin: r.salaryMin || '',
+      salaryMax: r.salaryMax || '',
+      workingHours: r.workingHours || '',
+      requiredJoiningDate: r.requiredJoiningDate || '',
+      priority: r.priority || 'normal',
+      jobDescription: r.jobDescription || '',
+    });
+  }
+
+  async function saveDetails(event) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await api.updateRecruitmentRequest(id, details);
+      setMessage(t('Request details saved.'));
+      setDetails(null);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeRequest() {
+    const r = data.request;
+    if (!window.confirm(`Delete request ${r.requestReference} for ${r.clientName}? This cannot be undone. If candidates were already shared, set it to Cancelled instead.`)) return;
+    setBusy(true);
+    try {
+      await api.deleteRecruitmentRequest(id);
+      navigate('/hr/recruitment/requests');
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+
   async function saveNotes() {
     setBusy(true);
     setError('');
@@ -190,8 +238,8 @@ export function RecruitmentRequestDetail() {
         </button>
       ) : null}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner banner-ok">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       <div className="guide-desk">
         <section className="guide-next premium-panel">
@@ -351,6 +399,46 @@ export function RecruitmentRequestDetail() {
                       <textarea rows={5} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t('Internal notes')} />
                       <button className="button button-quiet" type="button" disabled={busy} onClick={saveNotes}>{t('Save notes')}</button>
                     </label>
+                  </div>
+                ) : null}
+
+                {canWrite ? (
+                  <div className="premium-panel">
+                    <header className="premium-panel-head">
+                      <div>
+                        <p className="eyebrow">{t('Request')}</p>
+                        <h3>{t('Edit or delete')}</h3>
+                      </div>
+                    </header>
+                    {details ? (
+                      <form className="recruit-notes-field" onSubmit={saveDetails}>
+                        <label>{t('Title')}<input required value={details.title} onChange={(e) => setDetails({ ...details, title: e.target.value })} /></label>
+                        <label>{t('Job title')}<input value={details.jobTitle} onChange={(e) => setDetails({ ...details, jobTitle: e.target.value })} /></label>
+                        <label>{t('Location')}<input value={details.location} onChange={(e) => setDetails({ ...details, location: e.target.value })} /></label>
+                        <label>{t('Openings')}<input type="number" min="1" value={details.numberOfOpenings} onChange={(e) => setDetails({ ...details, numberOfOpenings: e.target.value })} /></label>
+                        <label>{t('Salary from')}<input value={details.salaryMin} onChange={(e) => setDetails({ ...details, salaryMin: e.target.value })} /></label>
+                        <label>{t('Salary to')}<input value={details.salaryMax} onChange={(e) => setDetails({ ...details, salaryMax: e.target.value })} /></label>
+                        <label>{t('Working hours')}<input value={details.workingHours} onChange={(e) => setDetails({ ...details, workingHours: e.target.value })} /></label>
+                        <label>{t('Joining date')}<input type="date" value={details.requiredJoiningDate} onChange={(e) => setDetails({ ...details, requiredJoiningDate: e.target.value })} /></label>
+                        <label>{t('Priority')}
+                          <select value={details.priority} onChange={(e) => setDetails({ ...details, priority: e.target.value })}>
+                            <option value="normal">{t('Normal')}</option>
+                            <option value="urgent">{t('Urgent')}</option>
+                            <option value="high">{t('High')}</option>
+                          </select>
+                        </label>
+                        <label>{t('Job description')}<textarea rows={4} value={details.jobDescription} onChange={(e) => setDetails({ ...details, jobDescription: e.target.value })} /></label>
+                        <div className="form-actions">
+                          <button className="button" type="submit" disabled={busy}>{t('Save details')}</button>
+                          <button className="button button-quiet" type="button" onClick={() => setDetails(null)}>{t('Cancel')}</button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="form-actions">
+                        <button className="button button-quiet" type="button" onClick={openDetails}>{t('Edit details')}</button>
+                        <button className="button button-quiet button-danger-quiet" type="button" disabled={busy} onClick={removeRequest}>{t('Delete request')}</button>
+                      </div>
+                    )}
                   </div>
                 ) : null}
 

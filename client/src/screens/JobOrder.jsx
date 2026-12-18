@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 function addDaysIso(start, days) {
   if (!start) return '';
@@ -237,8 +238,8 @@ export function JobOrder() {
       onTab={setTab}
       progress={{ title: 'Progress', steps: progressFor(order.status) }}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {tab === 'details' ? (
         <>
@@ -362,6 +363,25 @@ export function JobOrder() {
               <div className="form-actions">
                 <button className="button" type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
                 <button className="button button-quiet" type="button" onClick={() => navigate('/hr/job-orders')}>{t('Back to list')}</button>
+                <button
+                  className="button button-quiet button-danger-quiet"
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!window.confirm(`Delete job order ${order.ref || `JO-${order.id}`}? This cannot be undone.`)) return;
+                    setBusy(true);
+                    try {
+                      await api.deleteJobOrder(order.id);
+                      navigate('/hr/job-orders');
+                    } catch (err) {
+                      setError(err.message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {t('Delete job order')}
+                </button>
               </div>
             ) : null}
           </SectionCard>

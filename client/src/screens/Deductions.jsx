@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
+import { Notice } from '../toast';
 
 export function Deductions() {
   const { user } = useAuth();
@@ -45,8 +46,8 @@ export function Deductions() {
       <p className="eyebrow">{t('Payroll')}</p>
       <h1>{t('Deductions')}</h1>
       <p className="lede">Legal categories only. Recruitment fees cannot be deducted. Consent is required.</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
       <form className="panel form-card" onSubmit={create}>
         <div className="grid">
           <label>Worker

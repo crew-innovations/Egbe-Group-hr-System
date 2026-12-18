@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 
 const empty = {
   title: '', trade: '', location: '', description: '', employmentType: '', salary: '', openings: '',
@@ -168,8 +168,8 @@ export function Vacancies() {
         </label>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {creating && user.caps.candidateWrite ? (
         <form className="section-card" style={{ marginTop: '1rem' }} onSubmit={publish}>

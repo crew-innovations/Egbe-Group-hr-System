@@ -30,6 +30,31 @@ const ALLOWANCE_KINDS = {
   other: { amountKey: 'allowOther', enabledKey: 'allowOtherEnabled', label: 'Other allowance' },
 };
 
+/**
+ * Next free INV-YYYY-NNNN number. Uses the highest number already issued this year (not a row count),
+ * so deleting an invoice never makes the next one collide with an existing number.
+ */
+async function nextInvoiceNumber() {
+  const prefix = `INV-${new Date().getFullYear()}-`;
+  const rows = await query(`SELECT number FROM invoices WHERE number LIKE $1`, [`${prefix}%`]);
+  let max = 0;
+  for (const row of rows.rows) {
+    const n = Number(String(row.number).slice(prefix.length));
+    if (Number.isInteger(n) && n > max) max = n;
+  }
+  return `${prefix}${String(max + 1).padStart(4, '0')}`;
+}
+
+/** Rejects a hand-typed invoice number that is already used, with a message people can act on. */
+async function assertInvoiceNumberFree(number) {
+  const taken = await query(`SELECT id FROM invoices WHERE number = $1`, [number]);
+  if (taken.rowCount) {
+    const err = new Error(`Invoice number ${number} is already used. Leave the number blank to get the next free one, or type a different number.`);
+    err.status = 409;
+    throw err;
+  }
+}
+
 export function registerMoneyRoutes(app, ctx) {
   const {
     HttpError, requirePortal, requireWorker, ownWorker, mapWorker, visibleWorkerRows,
@@ -867,6 +892,9 @@ export function registerMoneyRoutes(app, ctx) {
     const reason = String(req.body.reason || '').trim();
     if (action === 'refused') {
       if (!reason) throw new HttpError(400, 'Enter a reason.');
+      if (!['requested', 'supervisor_ok', 'hr_ok'].includes(row.status)) {
+        throw new HttpError(400, `This advance is already ${String(row.status).replace(/_/g, ' ')} and can't be refused now.`);
+      }
       status = 'refused';
       await query(
         `UPDATE advances SET status='refused', reason=$2, decided_at=now() WHERE id=$1`,
@@ -1104,6 +1132,9 @@ export function registerMoneyRoutes(app, ctx) {
     if (!status) throw new HttpError(400, 'Approve (paid) or refuse this expense.');
     const reason = String(req.body.reason || '').trim();
     if (status === 'refused' && !reason) throw new HttpError(400, 'Enter a reason.');
+    if (row.status !== 'requested') {
+      throw new HttpError(400, `This expense was already ${row.status === 'paid' ? 'paid' : row.status}. It can't be decided again.`);
+    }
     await query(
       `UPDATE expense_claims SET status=$2, reason=$3, decided_by=$4, decided_at=now(),
          paid_at = CASE WHEN $2 = 'paid' THEN now() ELSE paid_at END
@@ -2744,6 +2775,8 @@ export function registerMoneyRoutes(app, ctx) {
         payCost: moneyText(payCost),
       });
     }
+    if (req.body.fixedFee && money(req.body.fixedFee) < 0) throw new HttpError(400, 'The fixed fee cannot be negative.');
+    if (req.body.vat !== undefined && req.body.vat !== '' && money(req.body.vat) < 0) throw new HttpError(400, 'VAT cannot be negative.');
     if (req.body.fixedFee) {
       invoiceLines.push({
         timesheetLineId: null,
@@ -2779,8 +2812,7 @@ export function registerMoneyRoutes(app, ctx) {
       ? money(req.body.vat)
       : money(subtotal * vatRate);
     const total = subtotal + vat;
-    const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
-    const number = `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
+    const number = await nextInvoiceNumber();
     const periodMonth = monthBounds(req.body.period).month;
     const created = await query(
       `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, period, created_by)
@@ -3023,6 +3055,13 @@ export function registerMoneyRoutes(app, ctx) {
       .filter((line) => money(line.amount) > 0 || line.description);
 
     if (!invoiceLines.length) throw new HttpError(400, 'Add at least one invoice line.');
+    const negativeLine = invoiceLines.find((line) => line.hours < 0 || money(line.billRate) < 0 || money(line.amount) < 0);
+    if (negativeLine) {
+      throw new HttpError(400, `"${negativeLine.description}" has a negative days/hours, rate or amount. Please enter positive numbers.`);
+    }
+    if (req.body.vat !== undefined && req.body.vat !== '' && money(req.body.vat) < 0) {
+      throw new HttpError(400, 'VAT cannot be negative.');
+    }
 
     // Refuse already-billed timesheet lines (requirements: billed once).
     const timesheetIds = invoiceLines.map((line) => Number(line.timesheetLineId)).filter(Boolean);
@@ -3055,9 +3094,9 @@ export function registerMoneyRoutes(app, ctx) {
     const deduction = proRata ? Math.max(0, money(req.body.deduction)) : 0;
     const total = Math.max(0, subtotal + vat - deduction);
 
-    const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
-    const number = String(req.body.number || '').trim()
-      || `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
+    const typedNumber = String(req.body.number || '').trim();
+    if (typedNumber) await assertInvoiceNumberFree(typedNumber);
+    const number = typedNumber || await nextInvoiceNumber();
 
     const created = await query(
       `INSERT INTO invoices (
@@ -3230,16 +3269,274 @@ export function registerMoneyRoutes(app, ctx) {
     if (found.rows[0].status === 'final' && req.user.role !== 'administrator') {
       throw new HttpError(400, 'Final invoices cannot be deleted. Ask an administrator.');
     }
+    const invoiceRow = found.rows[0];
+    const paymentRows = await query(`SELECT id FROM invoice_payments WHERE invoice_id = $1`, [req.params.id]);
+    const joRows = await query(
+      `SELECT DISTINCT job_order_id FROM invoice_lines WHERE invoice_id = $1 AND COALESCE(job_order_id, 0) > 0`,
+      [req.params.id],
+    );
     await query(`UPDATE timesheet_lines SET billed_invoice_id = NULL WHERE billed_invoice_id = $1`, [req.params.id]);
     await query(`DELETE FROM invoice_payments WHERE invoice_id = $1`, [req.params.id]);
     await query(`DELETE FROM invoice_lines WHERE invoice_id = $1`, [req.params.id]);
     await query(`DELETE FROM invoices WHERE id = $1`, [req.params.id]);
+    // Keep the client's statement in step: drop this invoice's debit and its payment credits.
+    await removeLedgerRef('client', invoiceRow.client_id, 'invoice', 'invoice', invoiceRow.id).catch(() => {});
+    for (const pay of paymentRows.rows) {
+      await removeLedgerRef('client', invoiceRow.client_id, 'invoice_payment', 'invoice_payment', pay.id).catch(() => {});
+    }
+    // Job orders billed only on this invoice become billable again.
+    for (const jo of joRows.rows) {
+      const stillBilled = await query(
+        `SELECT 1 FROM invoice_lines WHERE job_order_id = $1 LIMIT 1`,
+        [jo.job_order_id],
+      );
+      if (stillBilled.rowCount) continue;
+      await query(`UPDATE job_orders SET billing_status = 'unbilled' WHERE id = $1`, [jo.job_order_id]);
+      await removeLedgerRef('client', invoiceRow.client_id, 'job_order_bill', 'job_order', jo.job_order_id).catch(() => {});
+    }
     await writeAudit({
       actorId: req.user.id,
       action: 'invoice.delete',
       entityType: 'invoice',
       entityId: req.params.id,
       before: { number: found.rows[0].number, status: found.rows[0].status },
+    });
+    res.json({ ok: true });
+  });
+
+  // Edit an invoice. Drafts: anyone who may bill. Final: administrators only, and only before any payment.
+  app.patch('/api/invoices/:id', async (req, res) => {
+    requirePortal(req.user);
+    const isAdmin = req.user.role === 'administrator';
+    if (!req.user.caps.clientWrite && !req.user.caps.workerEditPay && !isAdmin) {
+      throw new HttpError(403, 'You cannot edit invoices.');
+    }
+    const found = await query(`SELECT * FROM invoices WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That invoice was not found.');
+    const inv = found.rows[0];
+    if (inv.status !== 'draft') {
+      if (!isAdmin) throw new HttpError(400, 'Only draft invoices can be edited. Ask an administrator to change a final invoice.');
+      if (money(inv.paid_total) > 0.001) {
+        throw new HttpError(400, 'This invoice already has payments recorded, so it can no longer be edited.');
+      }
+    }
+    const existing = await query(`SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY id`, [inv.id]);
+    const byId = new Map(existing.rows.map((row) => [String(row.id), row]));
+    const hasJobOrderLines = existing.rows.some((row) => Number(row.job_order_id) > 0);
+    if (inv.status !== 'draft' && hasJobOrderLines && Array.isArray(req.body.lines)) {
+      throw new HttpError(400, 'The lines of a final job-order invoice cannot be edited. Delete it and bill the job orders again.');
+    }
+
+    const format = req.body.format !== undefined
+      ? (req.body.format === PRORATA_FORMAT ? PRORATA_FORMAT : 'standard')
+      : (inv.invoice_format || 'standard');
+    const proRata = format === PRORATA_FORMAT;
+    const settings = await getSettings();
+    const divisor = proRataDivisor(settings);
+
+    let lines = null;
+    if (Array.isArray(req.body.lines)) {
+      lines = req.body.lines.map((line) => {
+        const prev = line.id ? byId.get(String(line.id)) : null;
+        const hours = Number(line.hours || 0);
+        const billRate = money(line.billRate);
+        const amount = proRata && hours > 0 && billRate > 0
+          ? proRataLineAmount(hours, billRate, divisor)
+          : line.amount !== undefined && line.amount !== '' ? money(line.amount) : hours * billRate;
+        return {
+          prev,
+          description: String(line.description || '').trim() || 'Line',
+          hours,
+          billRate,
+          amount,
+          payCost: prev ? prev.pay_cost : moneyText(line.payCost || 0),
+        };
+      }).filter((line) => line.amount > 0 || line.description);
+      if (!lines.length) throw new HttpError(400, 'Keep at least one invoice line.');
+      const negative = lines.find((line) => line.hours < 0 || line.billRate < 0 || line.amount < 0);
+      if (negative) {
+        throw new HttpError(400, `"${negative.description}" has a negative days/hours, rate or amount. Please enter positive numbers.`);
+      }
+    }
+    const subtotal = lines
+      ? lines.reduce((sum, line) => sum + line.amount, 0)
+      : existing.rows.reduce((sum, row) => sum + money(row.amount), 0);
+    let vat = money(inv.vat);
+    if (req.body.vat !== undefined) {
+      if (req.body.vat === '' || req.body.vat === null) {
+        const vatPercent = Number.isFinite(Number(settings.vatPercent)) ? Number(settings.vatPercent) : 5;
+        vat = proRata ? Math.round(subtotal * vatPercent) / 100 : 0;
+      } else {
+        vat = money(req.body.vat);
+        if (vat < 0) throw new HttpError(400, 'VAT cannot be negative.');
+      }
+    }
+    const deduction = proRata
+      ? Math.max(0, money(req.body.deduction !== undefined ? req.body.deduction : inv.deduction))
+      : 0;
+    const total = Math.max(0, subtotal + vat - deduction);
+
+    const typedNumber = req.body.number !== undefined ? String(req.body.number || '').trim() : '';
+    const number = typedNumber && typedNumber !== inv.number ? typedNumber : inv.number;
+    if (number !== inv.number) await assertInvoiceNumberFree(number);
+    const period = req.body.period !== undefined && String(req.body.period || '').trim()
+      ? monthBounds(req.body.period).month
+      : inv.period;
+    const notes = req.body.notes !== undefined ? String(req.body.notes || '').trim() : (inv.notes || '');
+
+    await query(
+      `UPDATE invoices SET number = $2, subtotal = $3, vat = $4, total = $5, notes = $6, period = $7,
+         invoice_format = $8, deduction = $9
+       WHERE id = $1`,
+      [inv.id, number, moneyText(subtotal), moneyText(vat), moneyText(total), notes, period, format, moneyText(deduction)],
+    );
+
+    if (lines) {
+      const keptIds = new Set(lines.filter((line) => line.prev).map((line) => String(line.prev.id)));
+      for (const row of existing.rows) {
+        if (keptIds.has(String(row.id))) continue;
+        if (row.timesheet_line_id) {
+          await query(`UPDATE timesheet_lines SET billed_invoice_id = NULL WHERE id = $1 AND billed_invoice_id = $2`, [row.timesheet_line_id, inv.id]);
+        }
+        await query(`DELETE FROM invoice_lines WHERE id = $1`, [row.id]);
+      }
+      for (const line of lines) {
+        if (line.prev) {
+          await query(
+            `UPDATE invoice_lines SET description = $2, hours = $3, bill_rate = $4, amount = $5 WHERE id = $1`,
+            [line.prev.id, line.description, line.hours, moneyText(line.billRate), moneyText(line.amount)],
+          );
+        } else {
+          await query(
+            `INSERT INTO invoice_lines (invoice_id, timesheet_line_id, description, hours, bill_rate, amount, pay_cost, job_order_id, source_key)
+             VALUES ($1,NULL,$2,$3,$4,$5,$6,NULL,'')`,
+            [inv.id, line.description, line.hours, moneyText(line.billRate), moneyText(line.amount), line.payCost],
+          );
+        }
+      }
+    }
+
+    // A final invoice is already on the client's statement: keep that charge equal to the new total.
+    if (inv.status !== 'draft' && !hasJobOrderLines) {
+      await postLedgerEntry({
+        partyType: 'client', partyId: inv.client_id, kind: 'invoice', direction: 'debit',
+        amount: moneyText(total), refType: 'invoice', refId: inv.id,
+        note: `Invoice ${number}`, entryDate: inv.issued_at || inv.created_at, createdBy: req.user.id, upsert: true,
+      });
+    }
+
+    await writeAudit({
+      actorId: req.user.id,
+      action: 'invoice.update',
+      entityType: 'invoice',
+      entityId: inv.id,
+      before: { number: inv.number, total: inv.total, vat: inv.vat, period: inv.period },
+      after: { number, total: moneyText(total), vat: moneyText(vat), period },
+    });
+    const full = await query(
+      `SELECT i.*, c.legal_name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1`,
+      [inv.id],
+    );
+    res.json(publicInvoice(full.rows[0]));
+  });
+
+  app.delete('/api/payslips/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot delete payslips.');
+    const found = await query(`SELECT * FROM payslips WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That payslip was not found.');
+    const slip = found.rows[0];
+    await query(`DELETE FROM payslips WHERE id = $1`, [slip.id]);
+    await writeAudit({
+      actorId: req.user.id,
+      action: 'payslip.delete',
+      entityType: 'payslip',
+      entityId: slip.id,
+      before: { workerId: slip.worker_id, period: slip.period, net: slip.net, status: slip.status },
+    });
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/job-orders/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite && !req.user.caps.roster) {
+      throw new HttpError(403, 'You cannot delete job orders.');
+    }
+    const found = await query(`SELECT * FROM job_orders WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That job order was not found.');
+    const order = found.rows[0];
+    const billed = await query(
+      `SELECT i.number FROM invoice_lines il JOIN invoices i ON i.id = il.invoice_id WHERE il.job_order_id = $1 LIMIT 1`,
+      [order.id],
+    );
+    if (billed.rowCount) {
+      throw new HttpError(400, `This job order is billed on invoice ${billed.rows[0].number}. Delete that invoice first, or close the job order instead.`);
+    }
+    const shifts = await query(`SELECT COUNT(*)::int AS count FROM roster_shifts WHERE job_order_id = $1`, [order.id]);
+    if (shifts.rows[0].count) {
+      throw new HttpError(400, `This job order has ${shifts.rows[0].count} rostered shift(s). Remove them from the roster first, or close the job order instead.`);
+    }
+    await query(`UPDATE client_requests SET job_order_id = NULL WHERE job_order_id = $1`, [order.id]);
+    await removeLedgerRef('client', order.client_id, 'job_order_bill', 'job_order', order.id).catch(() => {});
+    await query(`DELETE FROM job_orders WHERE id = $1`, [order.id]);
+    await writeAudit({
+      actorId: req.user.id,
+      action: 'job_order.delete',
+      entityType: 'job_order',
+      entityId: order.id,
+      before: { clientId: order.client_id, trade: order.trade, status: order.status },
+    });
+    res.json({ ok: true });
+  });
+
+  // Worker edits / cancels their own advance while nobody has acted on it yet.
+  app.patch('/api/me/advances/:id', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query(`SELECT * FROM advances WHERE id = $1 AND worker_id = $2`, [req.params.id, worker.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That request was not found.');
+    if (found.rows[0].status !== 'requested') throw new HttpError(400, 'HR has already acted on this request, so it can no longer be changed.');
+    const amount = req.body.amount !== undefined ? money(req.body.amount) : money(found.rows[0].amount);
+    if (amount <= 0) throw new HttpError(400, 'Enter an amount.');
+    const kind = req.body.kind !== undefined ? (req.body.kind === 'loan' ? 'loan' : 'advance') : (found.rows[0].kind || 'advance');
+    if (kind === 'advance') {
+      const settings = await getSettings();
+      const capPercent = Number(settings.deductionCapPercent || 50);
+      const basis = money(worker.pay?.basic) || await earnedApproved(worker.id);
+      const cap = basis * (capPercent / 100);
+      if (basis > 0 && amount > cap + 0.001) {
+        throw new HttpError(400, `Advances are capped at ${capPercent}% of wage/earnings (max AED ${moneyText(cap)}).`);
+      }
+    }
+    const note = req.body.note !== undefined ? String(req.body.note || '').trim() : found.rows[0].note;
+    const saved = await query(
+      `UPDATE advances SET amount = $2, note = $3, kind = $4 WHERE id = $1 RETURNING *`,
+      [found.rows[0].id, moneyText(amount), note, kind],
+    );
+    res.json(publicAdvance({ ...saved.rows[0], worker_name: worker.name }));
+  });
+
+  app.delete('/api/me/advances/:id', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query(`SELECT * FROM advances WHERE id = $1 AND worker_id = $2`, [req.params.id, worker.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That request was not found.');
+    if (found.rows[0].status !== 'requested') throw new HttpError(400, 'HR has already acted on this request, so it can no longer be cancelled.');
+    await query(`DELETE FROM advances WHERE id = $1`, [found.rows[0].id]);
+    res.json({ ok: true });
+  });
+
+  // Office removes an advance request that never moved money (requested or refused).
+  app.delete('/api/advances/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage && !req.user.caps.workerEditPay) throw new HttpError(403, 'You cannot delete advances.');
+    const found = await query(`SELECT * FROM advances WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That advance was not found.');
+    if (!['requested', 'supervisor_ok', 'hr_ok', 'refused'].includes(found.rows[0].status)) {
+      throw new HttpError(400, 'This advance has already been paid, so it cannot be deleted. Record a deduction or adjustment instead.');
+    }
+    await query(`DELETE FROM advances WHERE id = $1`, [found.rows[0].id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'advance.delete', entityType: 'advance', entityId: found.rows[0].id,
+      before: { workerId: found.rows[0].worker_id, amount: found.rows[0].amount, status: found.rows[0].status },
     });
     res.json({ ok: true });
   });
@@ -3254,6 +3551,14 @@ export function registerMoneyRoutes(app, ctx) {
     if (found.rows[0].status !== 'final') throw new HttpError(400, 'Finalise the invoice before recording payment.');
     const amount = money(req.body.amount);
     if (amount <= 0) throw new HttpError(400, 'Enter a payment amount.');
+    const balanceDue = Math.max(0, money(found.rows[0].total) - money(found.rows[0].paid_total));
+    if (balanceDue <= 0.001) throw new HttpError(400, 'This invoice is already fully paid.');
+    if (amount > balanceDue + 0.005) {
+      throw new HttpError(
+        400,
+        `The payment (AED ${amount.toFixed(2)}) is more than the balance due (AED ${balanceDue.toFixed(2)}). Enter AED ${balanceDue.toFixed(2)} or less.`,
+      );
+    }
     const method = ['transfer', 'cheque', 'cash', 'pdc'].includes(req.body.method) ? req.body.method : 'transfer';
     const payment = await query(
       `INSERT INTO invoice_payments (
@@ -4253,9 +4558,9 @@ export function registerMoneyRoutes(app, ctx) {
 
     const subtotal = lines.reduce((sum, line) => sum + money(line.amount), 0);
     await assertClientBillable(client.rows[0], subtotal, req.user);
-    const seq = await query(`SELECT COUNT(*)::int AS count FROM invoices`);
-    const number = String(req.body.number || '').trim()
-      || `INV-${new Date().getFullYear()}-${String(seq.rows[0].count + 1).padStart(4, '0')}`;
+    const typedNumber = String(req.body.number || '').trim();
+    if (typedNumber) await assertInvoiceNumberFree(typedNumber);
+    const number = typedNumber || await nextInvoiceNumber();
     const joPeriod = monthBounds(req.body.period).month;
     const created = await query(
       `INSERT INTO invoices (client_id, number, status, subtotal, vat, total, paid_total, notes, period, created_by, issued_at, finalized_by)

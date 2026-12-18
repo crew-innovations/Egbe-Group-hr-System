@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 
 function monthNow() {
@@ -92,6 +92,20 @@ export function Invoices() {
   const [workingDays, setWorkingDays] = useState(DEFAULT_WORKING_DAYS);
   const [vatPercent, setVatPercent] = useState(5);
   const canWrite = user.caps.clientWrite || user.caps.workerEditPay;
+
+  const isAdmin = user?.role === 'administrator';
+
+  async function removeInvoice(row) {
+    const paidNote = Number(row.paidTotal || 0) > 0 ? ` Its ${row.paidTotal} AED of payments will also be removed from the client statement.` : '';
+    if (!window.confirm(`Delete invoice ${row.number}? This cannot be undone.${paidNote}`)) return;
+    try {
+      await api.deleteInvoice(row.id);
+      toast.success(`Invoice ${row.number} deleted.`);
+      load();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
 
   function load() {
     api.invoices().then((data) => setRows(data.invoices || [])).catch((err) => setError(err.message));
@@ -256,7 +270,7 @@ export function Invoices() {
           </p>
         </div>
       </div>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       {prefillWarnings.length ? (
         <div className="banner banner-bad">
           {prefillWarnings.map((warning) => <p key={warning}>{warning}</p>)}
@@ -438,6 +452,14 @@ export function Invoices() {
                     {t('Preview')}
                   </button>
                   <a className="button button-quiet" href={api.invoicePdfUrl(row.id, { download: true })}>{t('Download')}</a>
+                  {row.status === 'draft' || (isAdmin && Number(row.paidTotal || 0) <= 0) ? (
+                    <Link className="button button-quiet" to={`/hr/invoices/${row.id}?edit=1`}>{t('Edit')}</Link>
+                  ) : null}
+                  {row.status === 'draft' || isAdmin ? (
+                    <button className="button button-quiet button-danger-quiet" type="button" onClick={() => removeInvoice(row)}>
+                      {t('Delete')}
+                    </button>
+                  ) : null}
                 </td>
               </tr>
             ))}

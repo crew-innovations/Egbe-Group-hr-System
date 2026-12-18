@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 function monthStart() {
   const now = new Date();
@@ -78,7 +79,7 @@ export function Reports() {
         </div>
         <a className="button" href={csvHref}>{t('Download CSV')}</a>
       </div>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
 
       <div className="filters">
         <label>Grain

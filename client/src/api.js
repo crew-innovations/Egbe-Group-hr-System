@@ -73,16 +73,33 @@ async function request(path, { method = 'GET', body, portal, cache = false } = {
     const cached = readGetCache(path, headers['X-EGBE-Portal']);
     if (cached) return cached;
   }
-  const response = await fetch(`${base}${path}`, {
-    method,
-    credentials: 'include',
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let response;
+  try {
+    response = await fetch(`${base}${path}`, {
+      method,
+      credentials: 'include',
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // Browser-level failure ("Failed to fetch"): offline, server restarting, or blocked.
+    const error = new Error(navigator.onLine === false
+      ? 'You appear to be offline. Check your internet connection and try again.'
+      : "We couldn't reach the server. Please check your connection and try again in a moment.");
+    error.status = 0;
+    throw error;
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401) clearTabToken(headers['X-EGBE-Portal']);
-    const error = new Error(data.message || 'Something went wrong.');
+    const fallback = response.status >= 500
+      ? 'Something went wrong on our side. Please try again in a moment.'
+      : response.status === 403
+        ? "You don't have permission to do this."
+        : response.status === 404
+          ? 'This item could not be found. It may have been removed.'
+          : 'Something went wrong. Please try again.';
+    const error = new Error(data.message || fallback);
     error.status = response.status;
     throw error;
   }
@@ -384,6 +401,24 @@ export const api = {
     period ? `/reports/margin?period=${encodeURIComponent(period)}` : '/reports/margin',
   ),
   updateInvoice: (id, body) => request(`/invoices/${id}`, { method: 'PATCH', body }),
+  // Edit / delete across portals (office documents; worker & client own pending requests).
+  deletePayslip: (id) => request(`/payslips/${id}`, { method: 'DELETE' }),
+  deleteJobOrder: (id) => request(`/job-orders/${id}`, { method: 'DELETE' }),
+  deleteAdvance: (id) => request(`/advances/${id}`, { method: 'DELETE' }),
+  deleteLeave: (id) => request(`/leave/${id}`, { method: 'DELETE' }),
+  deleteClientRequest: (id) => request(`/client-requests/${id}`, { method: 'DELETE' }),
+  updateMyAdvance: (id, body) => request(`/me/advances/${id}`, { method: 'PATCH', body }),
+  deleteMyAdvance: (id) => request(`/me/advances/${id}`, { method: 'DELETE' }),
+  updateMyLetter: (id, body) => request(`/me/letters/${id}`, { method: 'PATCH', body }),
+  deleteMyLetter: (id) => request(`/me/letters/${id}`, { method: 'DELETE' }),
+  deleteMyProfileRequest: (id) => request(`/me/profile-requests/${id}`, { method: 'DELETE' }),
+  updateMyLeave: (id, body) => request(`/me/leave/${id}`, { method: 'PATCH', body }),
+  deleteMyLeave: (id) => request(`/me/leave/${id}`, { method: 'DELETE' }),
+  deleteRecruitmentRequest: (id) => request(`/recruitment/requests/${id}`, { method: 'DELETE' }),
+  deleteClientRecruitmentRequest: (id) => request(`/client/recruitment/requests/${id}`, { method: 'DELETE' }),
+  updateRecruitmentAgreement: (id, body) => request(`/recruitment/agreements/${id}`, { method: 'PATCH', body }),
+  deleteRecruitmentAgreement: (id) => request(`/recruitment/agreements/${id}`, { method: 'DELETE' }),
+  deleteRecruitmentInvoice: (id) => request(`/recruitment/invoices/${id}`, { method: 'DELETE' }),
   invoicePdfUrl: (id, { download = false } = {}) => (
     `/api/invoices/${id}/pdf${download ? '?download=1' : ''}`
   ),

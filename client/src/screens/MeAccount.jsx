@@ -4,6 +4,7 @@ import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 export function MeAccount() {
   const { t } = useT();
@@ -70,8 +71,8 @@ export function MeAccount() {
       tab={tab}
       onTab={setTab}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {tab === 'email' ? (
         <SectionCard title={t('Email')}>

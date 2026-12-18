@@ -3,6 +3,7 @@ import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 function when(value) {
   if (!value) return '';
@@ -79,8 +80,8 @@ export function OnboardingChecklist({ workerId, compact = false }) {
       ) : (
         <p className={blocked ? 'pill pill-bad' : 'pill'}>{blocked ? t('Blocked') : t('Ready')} · {board.progress.done || 0}/{board.progress.total || 0}</p>
       )}
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
       <form className={compact ? 'grid' : 'panel form-card'} onSubmit={saveType}>
         {!compact ? <h2>{t('Hire type')}</h2> : null}
         <p className="hint">{t('Pick one checklist for this worker. Steps change with the type.')}</p>

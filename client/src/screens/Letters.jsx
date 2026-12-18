@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListTabs } from '../components/ListShell';
 import { IconButton } from '../icons';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 
 function statusText(status) {
   if (status === 'approved') return 'Ready';
@@ -107,8 +107,8 @@ export function Letters() {
       <p className="eyebrow">{t('Workers')}</p>
       <h1>{t('letters.title')}</h1>
       <p className="lede">Workers ask for a salary certificate, NOC, experience, or other letter. Generate or upload the finished document, then mark it ready — the file is saved on the worker profile too.</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
       <ListTabs
         tabs={filters.map((item) => ({
           value: item.id,

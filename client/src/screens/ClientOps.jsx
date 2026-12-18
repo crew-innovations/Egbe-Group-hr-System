@@ -5,6 +5,7 @@ import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 function soft(status) {
   return String(status || '').replace(/_/g, ' ');
@@ -34,7 +35,7 @@ export function ClientContracts() {
         { key: 'active', label: 'Active', value: active, tone: 'amber' },
       ]}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
       {!rows.length ? (
         <p className="empty-card">{t('No contracts yet.')}</p>
       ) : (
@@ -188,7 +189,7 @@ export function ClientJobOrders() {
         { key: 'open', label: 'Open', value: open, tone: 'amber' },
       ]}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
       {!rows.length ? (
         <p className="empty-card">{t('No job orders yet.')}</p>
       ) : (
@@ -375,7 +376,7 @@ export function ClientPeople() {
       tab={filter}
       onTab={setFilter}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
       {!visible.length ? (
         <p className="empty-card">{t('No people assigned yet.')}</p>
       ) : (

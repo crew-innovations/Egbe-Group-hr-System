@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 function monthNow() {
@@ -153,7 +153,7 @@ export function Shifts() {
         </>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       {!workerId ? <div className="empty-card">Choose a worker to view shifts.</div> : null}
       {workerId && loading ? <PageSkeleton rows={5} /> : null}
       {workerId && !loading && !shifts.length ? (

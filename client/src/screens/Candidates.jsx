@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
+import { Notice } from '../toast';
 
 function isToday(value) {
   if (!value) return false;
@@ -220,8 +221,8 @@ export function Candidates() {
           </label>
         )}
       >
-        {error ? <p className="banner banner-bad">{error}</p> : null}
-        {message ? <p className="banner">{message}</p> : null}
+        <Notice error={error} onShown={() => setError('')} />
+        <Notice success={message} onShown={() => setMessage('')} />
         {user.caps.candidateWrite && selectedIds.length ? (
           <div className="actions" style={{ marginBottom: '0.75rem' }}>
             <span className="hint">{selectedIds.length} selected</span>

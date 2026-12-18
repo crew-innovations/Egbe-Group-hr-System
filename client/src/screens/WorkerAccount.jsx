@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { IconButton } from '../icons';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 export function WorkerAccount() {
   const { id } = useParams();
@@ -101,8 +102,8 @@ export function WorkerAccount() {
       <p className="eyebrow"><Link to={`/hr/workers/${worker.id}`}>{worker.name}</Link></p>
       <h1>{t('Account')}</h1>
       <p className="lede">Create, edit, reset, or remove the sign-in for this worker. The profile is not deleted when the login is removed.</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {!worker.loginEmail ? (
         <form className="panel form-card" onSubmit={createLogin}>

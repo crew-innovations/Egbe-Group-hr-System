@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { BootSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 export function Register() {
   const { user, loading, register } = useAuth();
@@ -53,7 +54,7 @@ export function Register() {
         {needsAdmin ? (
           <form className="auth-card" onSubmit={onSubmit}>
             <h2>Create the administrator</h2>
-            {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}
+            <Notice error={error} onShown={() => setError('')} />
             <label>{t('Name')}<input name="name" value={name} onChange={(event) => setName(event.target.value)} /></label>
             <label>{t('Email')}<input name="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
             <label>{t('Password')}<input name="password" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
@@ -63,7 +64,7 @@ export function Register() {
         ) : (
           <section className="auth-card">
             <h2>{t('Staff accounts')}</h2>
-            {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}
+            <Notice error={error} onShown={() => setError('')} />
             <p>An administrator creates staff logins after signing in. Staff do not register themselves.</p>
             <p className="hint"><Link to="/hr/login">Staff sign in</Link></p>
           </section>

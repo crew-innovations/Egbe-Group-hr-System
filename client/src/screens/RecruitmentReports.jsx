@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
+import { Notice } from '../toast';
 
 export function RecruitmentReports() {
   const { user } = useAuth();
@@ -40,7 +41,7 @@ export function RecruitmentReports() {
         </div>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       {!data ? <p className="hint">{t('Loading…')}</p> : (
         <div className="facts">
           <article className="fact">

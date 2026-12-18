@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 const REQUIRED = [
   { type: 'trade_licence', label: 'Trade licence' },
@@ -109,8 +110,8 @@ export function ClientKyc() {
             : t('Upload exactly these two documents to continue. Your profile will be sent to EGBE for verification.')}
         </p>
 
-        {error ? <p className="banner banner-bad">{error}</p> : null}
-        {message ? <p className="banner banner-ok">{message}</p> : null}
+        <Notice error={error} />
+        <Notice success={message} onShown={() => setMessage('')} />
 
         {waiting ? (
           <div className="recruit-status-panel">

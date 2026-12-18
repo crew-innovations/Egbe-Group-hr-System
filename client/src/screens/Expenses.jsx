@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
+import { Notice } from '../toast';
 
 export function Expenses() {
   const { user } = useAuth();
@@ -25,7 +26,7 @@ export function Expenses() {
     <section className="page">
       <p className="eyebrow">{t('Payroll')}</p>
       <h1>Expense claims</h1>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       <div className="stack">
         {rows.map((row) => (
           <article className="panel" key={row.id}>

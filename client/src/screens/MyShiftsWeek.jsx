@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { statusLabel, useT } from '../i18n';
 import { api } from '../api';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { ShiftDetailModal } from './ShiftDetailModal';
 import { PageSkeleton } from './Skeleton';
 
@@ -237,7 +237,7 @@ export function MyShiftsWeek({
         </div>
       ) : null}
 
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
 
       {!board.shifts.length ? (
         <div className="empty-card">

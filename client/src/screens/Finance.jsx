@@ -6,7 +6,7 @@ import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { LedgerSummary, LedgerTable } from '../components/LedgerTable';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
@@ -674,7 +674,7 @@ export function Finance({ forcedTab } = {}) {
         },
       ]}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
 
       {tab === 'clients' && !rows.length ? (
         <div className="empty-card">{t('No clients yet.')}</div>

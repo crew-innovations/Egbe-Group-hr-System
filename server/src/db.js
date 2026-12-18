@@ -727,6 +727,7 @@ CREATE TABLE IF NOT EXISTS client_requests (
 );
 CREATE INDEX client_requests_status ON client_requests (status);
 CREATE INDEX client_requests_wp ON client_requests (wp_id);
+ALTER TABLE client_requests ADD COLUMN dismissed_at DATETIME(3) NULL;
 
 CREATE TABLE IF NOT EXISTS recruitment_requests (
   id INT AUTO_INCREMENT PRIMARY KEY,

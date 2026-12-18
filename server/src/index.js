@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { migrate } from './db.js';
 import { startCandidatePoll, syncStoredVacancies } from './website.js';
 import { HttpError, registerRoutes } from './routes.js';
+import { friendlyError } from './friendlyErrors.js';
 
 const app = express();
 // Live reverse proxies (Hostinger / nginx) terminate TLS — trust X-Forwarded-* for secure cookies.
@@ -54,9 +55,17 @@ if (fs.existsSync(clientDist)) {
   });
 }
 
-rawUse((error, _req, res, _next) => {
-  const status = error instanceof HttpError ? error.status : 500;
-  res.status(status).json({ message: error.message || 'Something went wrong.' });
+rawUse((error, req, res, _next) => {
+  if (error instanceof HttpError) {
+    // Our own messages are already written for people, but never leak raw SQL through them.
+    const { message } = friendlyError(error, error.status);
+    res.status(error.status).json({ message });
+    return;
+  }
+  const { status, message } = friendlyError(error, 500);
+  if (status >= 500) console.error(`[${req.method} ${req.originalUrl}]`, error);
+  else console.warn(`[${req.method} ${req.originalUrl}]`, error?.code || '', error?.sqlMessage || error?.message);
+  res.status(status).json({ message });
 });
 
 const port = Number(process.env.PORT || 3001);

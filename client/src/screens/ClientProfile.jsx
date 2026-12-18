@@ -5,6 +5,7 @@ import { useT } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { IconButton } from '../icons';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 const docTypes = [
   { value: 'trade_licence', label: 'Trade licence' },
@@ -122,8 +123,8 @@ export function ClientProfile() {
         ],
       }}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
       {hiringIntent || !canHire ? (
         <p className={`banner ${canHire ? '' : 'banner-bad'}`}>
           {canHire

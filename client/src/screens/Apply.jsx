@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { Notice } from '../toast';
 
 export function Apply() {
   const { t } = useT();
@@ -45,7 +46,7 @@ export function Apply() {
         ) : (
           <form className="auth-card" onSubmit={onSubmit}>
             <h2>{t('Your details')}</h2>
-            {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}
+            <Notice error={error} onShown={() => setError('')} />
             <label>Vacancy
               <select name="vacancyId" defaultValue="">
                 <option value="">{t('General application')}</option>

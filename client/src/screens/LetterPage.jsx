@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 const NOC_PURPOSES = [
   'Education',
@@ -192,8 +193,8 @@ export function LetterPage({ back }) {
         {' · '}{statusText(letter.status)}
         {letter.documentNumber ? ` · ${letter.documentNumber}` : ''}
       </p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
       {letter.note ? <p>{letter.note}</p> : null}
       {letter.reason ? <p className="banner banner-bad">{letter.reason}</p> : null}
       {letter.certificate ? <article className="certificate"><p>{certificateText(letter)}</p></article> : null}

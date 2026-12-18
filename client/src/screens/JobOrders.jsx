@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
+import { Notice } from '../toast';
 
 function isToday(value) {
   if (!value) return false;
@@ -155,8 +156,8 @@ export function JobOrders() {
         </label>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {creating && (user.caps.clientWrite || user.caps.roster) ? (
         <form className="section-card form-card" style={{ marginTop: '1rem', maxWidth: '52rem' }} onSubmit={async (event) => {
@@ -311,6 +312,24 @@ export function JobOrders() {
                         }}
                       >
                         Make contract
+                      </button>
+                    ) : null}
+                    {user.caps.clientWrite || user.caps.roster ? (
+                      <button
+                        className="button button-quiet button-danger-quiet"
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(`Delete job order ${row.ref || `JO-${row.id}`} for ${row.clientName}? This cannot be undone.`)) return;
+                          try {
+                            await api.deleteJobOrder(row.id);
+                            setMessage(`Job order ${row.ref || `JO-${row.id}`} deleted.`);
+                            load();
+                          } catch (err) {
+                            setError(err.message);
+                          }
+                        }}
+                      >
+                        {t('Delete')}
                       </button>
                     ) : null}
                   </td>

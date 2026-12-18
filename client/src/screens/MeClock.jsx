@@ -10,6 +10,7 @@ import {
 import { analyzeVideoFrame, loadFaceModels } from '../face';
 import { Icon } from '../icons';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 const GOOD_FRAMES_NEEDED = 3;
 
@@ -247,7 +248,7 @@ export function MeClock() {
   if (!data.privacyAccepted) {
     return (
       <ListShell eyebrow={t('Clock')} title={t('Attendance privacy')} lede={t('Face and location are used only to confirm attendance at EGBE sites.')}>
-        {error ? <p className="banner banner-bad">{error}</p> : null}
+        <Notice error={error} />
         <SectionCard title={t('Before you continue')}>
           <p>
             {t('Sign-in is rejected if your face or location does not match the site.')}
@@ -265,8 +266,8 @@ export function MeClock() {
   if (pendingIn) {
     return (
       <ListShell eyebrow={t('Clock')} title={t('Waiting for review')} lede={t('Your punch needs HR approval before the day continues.')}>
-        {error ? <p className="banner banner-bad">{error}</p> : null}
-        {message ? <p className="banner">{message}</p> : null}
+        <Notice error={error} />
+        <Notice success={message} onShown={() => setMessage('')} />
         <SectionCard title={t('Pending sign-in')}>
           <p>
             {t('Your sign-in at')} <strong>{formatClockTime(pendingIn.punchedAt)}</strong> {t('needs HR approval')}
@@ -286,8 +287,8 @@ export function MeClock() {
   if (openIn) {
     return (
       <ListShell eyebrow={t('Clock')} title={t('Signed in')} lede={`${openIn.clientName} / ${openIn.siteName}`}>
-        {error ? <p className="banner banner-bad">{error}</p> : null}
-        {message ? <p className="banner">{message}</p> : null}
+        <Notice error={error} />
+        <Notice success={message} onShown={() => setMessage('')} />
         <div className="clock-dash clock-dash-compact">
           <div className="signed-chip">
             <span className="signed-dot" aria-hidden="true">✓</span>
@@ -309,7 +310,7 @@ export function MeClock() {
     const autoOut = (data.punches || []).find((row) => row.kind === 'out' && row.source === 'auto');
     return (
       <ListShell eyebrow={t('Clock')} title={t('Done for today')} lede={t('Sign-in opens again tomorrow.')}>
-        {message ? <p className="banner">{message}</p> : null}
+        <Notice success={message} onShown={() => setMessage('')} />
         <SectionCard title={t('Attendance complete')}>
           <p>{t('You already completed attendance for today.')}</p>
           {autoOut ? (
@@ -332,8 +333,8 @@ export function MeClock() {
         { key: 'face', label: t('Face'), value: data.hasFacePhoto ? t('On file') : t('Missing'), tone: data.hasFacePhoto ? 'green' : 'gold', icon: 'F' },
       ]}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
       {data.attendanceRequired ? (
         <p className="banner">
           {t('You have a rostered shift today. Attendance is mandatory at the assigned site. Missing punch is marked absent. You must be inside that site location to sign in.')}

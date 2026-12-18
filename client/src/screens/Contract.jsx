@@ -7,6 +7,7 @@ import { DetailShell, SectionCard } from '../components/DetailShell';
 import { IconButton } from '../icons';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 const types = [
   { value: 'hourly', label: 'Hourly manpower' },
@@ -147,8 +148,8 @@ export function Contract() {
       onTab={setTab}
       progress={progress}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
       {tab === 'details' ? (
       <>
       {contract.jobOrder?.id ? (

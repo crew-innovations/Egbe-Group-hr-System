@@ -4,6 +4,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
+import { Notice } from '../toast';
 
 const STATUSES = [
   'selected_by_client', 'offer_in_progress', 'offer_sent', 'offer_accepted',
@@ -48,7 +49,7 @@ export function RecruitmentPlacements() {
         },
       ]}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       {!rows.length ? (
         <div className="empty-card">
           <p>{t('No recruitment placements yet.')}</p>

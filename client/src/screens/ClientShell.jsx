@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { Icon } from '../icons';
 import { PortalTopBar } from '../components/PortalTopBar';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 const MOBILE_BREAKPOINT = 980;
 
@@ -135,7 +136,7 @@ export function ClientShell() {
       <div className="shell client-shell client-shell-kyc" ref={shellRef}>
         <div className="main">
           <PortalTopBar title={t('app.portalClient')} showMenu={false} />
-          {kycError ? <p className="banner banner-bad page">{kycError}</p> : null}
+          <Notice error={kycError} />
           <Outlet />
         </div>
       </div>
@@ -200,7 +201,7 @@ export function ClientShell() {
           menuOpen={mobileNavOpen}
           onOpenMenu={() => setMobileNavOpen(true)}
         />
-        {kycError ? <p className="banner banner-bad">{kycError}</p> : null}
+        <Notice error={kycError} />
         <Outlet />
       </div>
     </div>

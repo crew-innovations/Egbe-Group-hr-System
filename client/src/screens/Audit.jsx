@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 function safeJson(value) {
   try {
@@ -81,7 +82,7 @@ export function Audit() {
       <p className="eyebrow">{t('common.control')}</p>
       <h1>{t('audit.title')}</h1>
       <p className="lede">{t('audit.lede')}</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
 
       <form
         className="grid audit-filters"

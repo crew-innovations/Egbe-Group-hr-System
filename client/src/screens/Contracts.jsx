@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
+import { Notice } from '../toast';
 
 const types = [
   { value: 'hourly', label: 'Hourly manpower' },
@@ -125,7 +126,7 @@ export function Contracts() {
         { key: 'all', label: t('All contracts'), value: counts.all, tone: 'green', icon: '📄' },
         { key: 'active', label: t('Active'), value: counts.active, to: `/hr/contracts?tab=active${presetClient ? `&clientId=${presetClient}` : ''}`, tone: 'gold', icon: 'A' },
         { key: 'draft', label: t('Draft'), value: counts.draft, to: `/hr/contracts?tab=draft${presetClient ? `&clientId=${presetClient}` : ''}`, tone: 'green', icon: 'D' },
-        { key: 'expired', label: t('Expired'), value: counts.expired, to: `/hr/contracts?tab=expired${presetClient ? `&clientId=${presetClient}` : ''}`, tone: 'green', icon: 'E' },
+        { key: 'expired', label: t('Expired'), value: counts.expired, to: `/hr/contracts?tab=expired${presetClient ? `&clientId=${presetClient}` : ''}`, tone: counts.expired > 0 ? 'amber' : 'green', icon: 'E' },
       ]}
       tabs={[
         { value: 'all', label: t('All'), count: counts.all },
@@ -150,8 +151,8 @@ export function Contracts() {
         </>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {creating && user.caps.contractWrite ? (
         <form className="section-card" style={{ marginTop: '1rem' }} onSubmit={create}>

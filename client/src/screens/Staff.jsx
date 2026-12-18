@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { IconButton } from '../icons';
+import { Notice } from '../toast';
 
 export function Staff() {
   const { user } = useAuth();
@@ -53,8 +54,8 @@ export function Staff() {
       <p className="eyebrow">{t('Access')}</p>
       <h1>{t('staff.title')}</h1>
       <p className="lede">Only an administrator can create these. The person then signs in with that email and password.</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
       <form className="grid" onSubmit={createAccount}>
         <label>{t('Name')}<input name="name" value={account.name} onChange={(event) => setAccount({ ...account, name: event.target.value })} /></label>
         <label>{t('Email')}<input name="email" type="email" required value={account.email} onChange={(event) => setAccount({ ...account, email: event.target.value })} /></label>

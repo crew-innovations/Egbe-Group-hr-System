@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 
 const STATUS_TABS = [
   { value: 'draft', label: 'Draft' },
@@ -124,7 +124,7 @@ export function Timesheets() {
         setParams(next, { replace: true });
       }}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       {!canApprove && !canLock ? (
         <p className="hint">Your role can view timesheets but cannot change status. Ask an admin for timesheet approve/lock rights.</p>
       ) : null}

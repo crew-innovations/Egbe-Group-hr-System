@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { IconButton } from '../icons';
+import { Notice } from '../toast';
 
 export function Announcements() {
   const { user } = useAuth();
@@ -42,8 +43,8 @@ export function Announcements() {
       <p className="eyebrow">Communications</p>
       <h1>{t('announcements.title')}</h1>
       <p className="lede">Publish a notice to all workers. It appears on their home and Announcements page.</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       <form className="panel form-card" onSubmit={publish}>
         <h2>New announcement</h2>

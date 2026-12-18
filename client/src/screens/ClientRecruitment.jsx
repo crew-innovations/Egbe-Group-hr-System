@@ -7,6 +7,7 @@ import { DetailShell, SectionCard } from '../components/DetailShell';
 import { PremiumDrawer } from '../components/PremiumDrawer';
 import { PageSkeleton } from './Skeleton';
 import { PdfPreviewModal } from './PdfPreviewModal';
+import { Notice } from '../toast';
 
 const EMPTY_INTERVIEW = {
   submissionId: '', interviewType: 'online', preferredDate: '', preferredTime: '',
@@ -95,7 +96,7 @@ export function ClientRecruitmentRequests() {
         },
       ]}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
       {!rows.length ? (
         <div className="empty-card">
           <p>{t('No requests yet.')}</p>
@@ -200,7 +201,7 @@ export function ClientRecruitmentRequestNew() {
       lede={t('Tell us the role you need. EGBE will review and start sourcing.')}
       secondary={<Link className="button button-quiet" to="/client/recruitment/requests">{t('Back to requests')}</Link>}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
       {ready === null ? <p className="hint">{t('Checking profile…')}</p> : null}
       <form
         className="section-card form-grid client-request-form"
@@ -367,6 +368,58 @@ export function ClientRecruitmentRequestDetail() {
   const [lastInterview, setLastInterview] = useState(null);
   const [pdfPreview, setPdfPreview] = useState(null);
   const [payingId, setPayingId] = useState(null);
+  const [editReq, setEditReq] = useState(null);
+  const navigateTo = useNavigate();
+
+  function openRequestEdit() {
+    const r = data.request;
+    setEditReq({
+      title: r.title || '',
+      jobTitle: r.jobTitle || '',
+      department: r.department || '',
+      location: r.location || '',
+      numberOfOpenings: String(r.numberOfOpenings || 1),
+      employmentType: r.employmentType || 'full-time',
+      priority: r.priority || 'normal',
+      salaryMin: r.salaryMin || '',
+      salaryMax: r.salaryMax || '',
+      workingHours: r.workingHours || '',
+      requiredJoiningDate: r.requiredJoiningDate || '',
+      requiredSkills: r.requiredSkills || '',
+      jobDescription: r.jobDescription || '',
+    });
+  }
+
+  async function saveRequestEdit(submit) {
+    try {
+      await api.updateClientRecruitmentRequest(id, { ...editReq, submit });
+      setMessage(submit ? t('Request updated and sent to EGBE.') : t('Changes saved.'));
+      setEditReq(null);
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function withdrawRequest() {
+    const r = data.request;
+    const isDraft = r.status === 'draft';
+    const question = isDraft
+      ? `Delete draft ${r.requestReference}? This cannot be undone.`
+      : `Cancel request ${r.requestReference}? EGBE will stop working on it.`;
+    if (!window.confirm(question)) return;
+    try {
+      const result = await api.deleteClientRecruitmentRequest(id);
+      if (result?.removed) {
+        navigateTo('/client/recruitment/requests');
+        return;
+      }
+      setMessage(t('Request cancelled.'));
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   function load() {
     return api.clientRecruitmentRequest(id)
@@ -429,11 +482,79 @@ export function ClientRecruitmentRequestDetail() {
         setEditingClose(false);
       }}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner banner-ok">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {request.changeRequestNotes ? (
         <p className="banner">{t('Agency requested changes')}: {request.changeRequestNotes}</p>
+      ) : null}
+
+      {tab === 'overview' && (['draft', 'changes_requested'].includes(request.status)
+        || (['submitted', 'under_review'].includes(request.status) && !(data.submissions || []).length)) ? (
+        <SectionCard
+          title={['draft', 'changes_requested'].includes(request.status) ? t('Edit or delete this request') : t('Cancel this request')}
+          lede={['draft', 'changes_requested'].includes(request.status)
+            ? t('You can change this request until EGBE starts working on it.')
+            : t('EGBE has not shared candidates yet, so you can still cancel.')}
+        >
+          {editReq ? (
+            <form
+              className="form-grid client-request-form"
+              onSubmit={(event) => { event.preventDefault(); saveRequestEdit(true); }}
+            >
+              {[
+                ['title', 'Request title', true],
+                ['jobTitle', 'Job title', true],
+                ['department', 'Department'],
+                ['location', 'Location'],
+                ['salaryMin', 'Salary min'],
+                ['salaryMax', 'Salary max'],
+                ['workingHours', 'Working hours'],
+              ].map(([key, label, required]) => (
+                <label key={key}>{t(label)}
+                  <input required={required} value={editReq[key]} onChange={(e) => setEditReq({ ...editReq, [key]: e.target.value })} />
+                </label>
+              ))}
+              <label>{t('Openings')}
+                <input type="number" min="1" value={editReq.numberOfOpenings} onChange={(e) => setEditReq({ ...editReq, numberOfOpenings: e.target.value })} />
+              </label>
+              <label>{t('Employment type')}
+                <select value={editReq.employmentType} onChange={(e) => setEditReq({ ...editReq, employmentType: e.target.value })}>
+                  <option value="full-time">Full-time</option>
+                  <option value="part-time">Part-time</option>
+                  <option value="contract">Contract</option>
+                  <option value="temporary">Temporary</option>
+                </select>
+              </label>
+              <label>{t('Priority')}
+                <select value={editReq.priority} onChange={(e) => setEditReq({ ...editReq, priority: e.target.value })}>
+                  <option value="normal">Normal</option>
+                  <option value="urgent">Urgent</option>
+                  <option value="high">High</option>
+                </select>
+              </label>
+              <label>{t('Required joining date')}
+                <input type="date" value={editReq.requiredJoiningDate} onChange={(e) => setEditReq({ ...editReq, requiredJoiningDate: e.target.value })} />
+              </label>
+              <label>{t('Skills')}<textarea rows={2} value={editReq.requiredSkills} onChange={(e) => setEditReq({ ...editReq, requiredSkills: e.target.value })} /></label>
+              <label>{t('Job description')}<textarea rows={4} value={editReq.jobDescription} onChange={(e) => setEditReq({ ...editReq, jobDescription: e.target.value })} /></label>
+              <div className="form-actions client-request-actions">
+                <button className="button" type="submit">{t('Save & send to EGBE')}</button>
+                <button className="button button-quiet" type="button" onClick={() => saveRequestEdit(false)}>{t('Save draft')}</button>
+                <button className="button button-quiet" type="button" onClick={() => setEditReq(null)}>{t('Cancel')}</button>
+              </div>
+            </form>
+          ) : (
+            <div className="form-actions">
+              {['draft', 'changes_requested'].includes(request.status) ? (
+                <button className="button" type="button" onClick={openRequestEdit}>{t('Edit request')}</button>
+              ) : null}
+              <button className="button button-quiet button-danger-quiet" type="button" onClick={withdrawRequest}>
+                {request.status === 'draft' ? t('Delete draft') : t('Cancel request')}
+              </button>
+            </div>
+          )}
+        </SectionCard>
       ) : null}
 
       {tab === 'overview' ? (
@@ -1115,8 +1236,8 @@ export function ClientRecruitmentFinance() {
       tab={tab}
       onTab={setTab}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner banner-ok">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {tab === 'agreements' ? (
         !agreements.length ? (

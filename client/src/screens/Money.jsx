@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
 import { ListShell } from '../components/ListShell';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 
 const TABS = [
   { id: 'advances', label: 'Advances' },
@@ -156,7 +156,7 @@ export function Money() {
       tab={tab}
       onTab={(value) => setParams(value === 'advances' ? {} : { tab: value })}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
 
       {tab === 'advances' && canMoney ? (
         <div className="stack">

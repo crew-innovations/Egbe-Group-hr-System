@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
 import { ListShell, StatCard } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 function money(value) {
@@ -175,7 +175,7 @@ export function Accounts() {
       tab={tab}
       onTab={(value) => { setTab(value); setDetail(null); }}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
 
       <div className="hub-links">
         <Link className="hub-link" to="/hr/payroll">

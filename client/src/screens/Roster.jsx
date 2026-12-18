@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 function weekdayLabel(date, grain = 'week') {
@@ -523,8 +523,8 @@ export function Roster() {
         </>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
       {warnings.length ? <ul className="warn">{warnings.map((item) => <li key={item}>{item}</li>)}</ul> : null}
 
       {!board.siteId ? <div className="empty-card">Create a site first, then open the roster.</div> : (

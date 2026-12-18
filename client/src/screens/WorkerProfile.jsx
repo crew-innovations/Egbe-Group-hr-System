@@ -6,7 +6,7 @@ import { AuthImage } from '../components/AuthImage';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { descriptorFromImage } from '../face';
 import { IconButton } from '../icons';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { OnboardingChecklist } from './OnboardingChecklist';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
@@ -213,7 +213,7 @@ export function WorkerProfile({ creating = false }) {
         title={t('Add worker')}
         subtitle="Create a profile, then fill immigration, pay, and placements."
       >
-        {error ? <p className="banner banner-bad">{error}</p> : null}
+        <Notice error={error} />
         <SectionCard title={t('Basics')}>
           <form className="grid" onSubmit={createWorker}>
             <Text label="English name" value={draft.name} onChange={(name) => setDraft({ ...draft, name })} />
@@ -299,8 +299,8 @@ export function WorkerProfile({ creating = false }) {
     >
       {worker.readiness.reasons?.length ? <ul className="warn">{worker.readiness.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
       {worker.warnings?.length ? <ul className="warn">{worker.warnings.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
       {section === 'identity' && worker.can.identity ? (
         <SectionCard title={t('Face photo for clock')} lede={worker.hasFacePhoto ? 'A face photo is on file.' : 'No face photo yet.'}>
           {worker.hasFacePhoto

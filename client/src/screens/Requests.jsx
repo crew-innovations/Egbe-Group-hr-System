@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
 import { ListTabs } from '../components/ListShell';
 import { IconButton } from '../icons';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 
 const labels = {
   phone: 'Phone',
@@ -83,8 +83,8 @@ export function Requests() {
       <p className="eyebrow">{t('Workers')}</p>
       <h1>{t('requests.title')}</h1>
       <p className="lede">A worker asks here to change their own phone, address, emergency contact, or skills. Nothing on the profile changes until you approve it. Refusing needs a reason the worker can read.</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
       <ListTabs
         tabs={filters.map((item) => ({
           value: item.id,

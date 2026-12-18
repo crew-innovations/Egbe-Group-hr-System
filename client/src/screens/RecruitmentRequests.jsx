@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
+import { Notice } from '../toast';
 
 const TABS = [
   { value: 'submitted', label: 'Submitted' },
@@ -79,7 +80,7 @@ export function RecruitmentRequests() {
         setParams(next, { replace: true });
       }}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       {creating ? (
         <form
           className="section-card form-grid"

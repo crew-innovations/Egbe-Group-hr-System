@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { statusLabel, useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
+import { Notice } from '../toast';
 
 const STATUS_TABS = [
   { value: 'new', label: 'New' },
@@ -99,8 +100,8 @@ export function ClientRequests() {
         setParams(next, { replace: true });
       }}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
       {!rows.length ? <p className="empty-card">{t('No client requests in this view.')}</p> : (
         <div className="table-wrap">
           <table>
@@ -147,6 +148,24 @@ export function ClientRequests() {
                       <Link className="button button-quiet" to={`/hr/job-orders?new=1&requestRef=${encodeURIComponent(row.reference)}`}>
                         {t('Job order')}
                       </Link>
+                      {user.caps.clientWrite && !row.jobOrderId ? (
+                        <button
+                          className="button button-quiet button-danger-quiet"
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(`Delete request ${row.reference} from ${row.company || 'this company'}? It will be removed from this list and will not come back from the website sync.`)) return;
+                            try {
+                              await api.deleteClientRequest(row.id);
+                              setRows((current) => current.filter((item) => item.id !== row.id));
+                              setMessage(`Request ${row.reference} deleted.`);
+                            } catch (err) {
+                              setError(err.message);
+                            }
+                          }}
+                        >
+                          {t('Delete')}
+                        </button>
+                      ) : null}
                     </div>
                   </td>
                 </tr>

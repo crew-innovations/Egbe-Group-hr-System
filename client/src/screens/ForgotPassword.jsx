@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { LangToggle, useT } from '../i18n';
 import { ThemeToggle } from '../theme';
+import { Notice } from '../toast';
 
 export function ForgotPassword({ portal }) {
   const { t } = useT();
@@ -80,8 +81,8 @@ export function ForgotPassword({ portal }) {
             </div>
           </div>
           <h2>{t('forgot.title')}</h2>
-          {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}
-          {message ? <p className="banner">{message}</p> : null}
+          <Notice error={error} onShown={() => setError('')} />
+          <Notice success={message} onShown={() => setMessage('')} />
 
           {step === 'request' ? (
             <form className="stack" onSubmit={requestCode}>

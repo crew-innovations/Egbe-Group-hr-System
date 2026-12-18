@@ -4,6 +4,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { PremiumDrawer } from '../components/PremiumDrawer';
+import { Notice } from '../toast';
 
 export function RecruitmentInterviews() {
   const { user } = useAuth();
@@ -87,7 +88,7 @@ export function RecruitmentInterviews() {
         },
       ]}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       {!rows.length ? (
         <div className="empty-card">
           <p>{t('No interviews scheduled.')}</p>

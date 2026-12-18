@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
+import { Notice } from '../toast';
 
 export function Advances() {
   const { user } = useAuth();
@@ -39,8 +40,8 @@ export function Advances() {
       <p className="eyebrow">{t('Payroll')}</p>
       <h1>{t('Advances')}</h1>
       <p className="lede">Second-person approval. Paid advances become recovery deductions on the next pay run.</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
       <div className="table-wrap">
         <table>
           <thead><tr><th>{t('Worker')}</th><th>{t('Amount')}</th><th>{t('Earned')}</th><th>{t('Status')}</th><th /></tr></thead>

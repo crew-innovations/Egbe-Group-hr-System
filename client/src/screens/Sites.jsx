@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
 import { IconButton } from '../icons';
 import { SiteMapPicker } from './SiteMapPicker';
+import { Notice } from '../toast';
 
 const blank = {
   clientId: '', name: '', address: '', lat: null, lng: null, radiusM: 150,
@@ -139,8 +140,8 @@ export function Sites() {
         </>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {creating && user.caps.siteWrite ? (
         <form className="section-card site-form" style={{ marginTop: '1rem' }} onSubmit={create}>

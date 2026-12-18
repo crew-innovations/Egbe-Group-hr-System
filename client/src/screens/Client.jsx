@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { IconButton } from '../icons';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
@@ -141,8 +141,8 @@ export function Client() {
       onTab={setTab}
       progress={progress}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
       {tab === 'details' ? (
       <SectionCard title={t('Company details')}>
       <form onSubmit={save}>

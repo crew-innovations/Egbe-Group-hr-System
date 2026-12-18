@@ -6,7 +6,7 @@ import { useT, statusLabel } from '../i18n';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { IconButton } from '../icons';
 import { PageSkeleton } from './Skeleton';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 
 const STAGES = ['new', 'screening', 'interview', 'offer', 'hold', 'placed', 'rejected'];
 
@@ -135,7 +135,7 @@ export function Candidate() {
       onTab={setTab}
       progress={progress}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
 
       {tab === 'details' ? (
         <>

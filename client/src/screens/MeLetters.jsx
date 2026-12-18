@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
+import { Notice } from '../toast';
 
 function statusText(t, status) {
   if (status === 'approved') return t('Ready');
@@ -19,6 +20,33 @@ export function MeLetters() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [tab, setTab] = useState('list');
+  // Set while changing a pending request instead of sending a new one.
+  const [editingId, setEditingId] = useState(null);
+
+  function startEdit(letter) {
+    setEditingId(letter.id);
+    setType(letter.type || 'salary');
+    setNote(letter.note || '');
+    setTab('request');
+  }
+
+  function resetForm() {
+    setEditingId(null);
+    setNote('');
+    setTab('list');
+  }
+
+  async function cancelLetter(letter) {
+    if (!window.confirm(t('Cancel this letter request?'))) return;
+    try {
+      await api.deleteMyLetter(letter.id);
+      setMessage(t('Letter request cancelled.'));
+      if (editingId === letter.id) resetForm();
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   function load() {
     api.myLetters().then((data) => setLetters(data.letters || [])).catch((err) => setError(err.message));
@@ -36,12 +64,16 @@ export function MeLetters() {
     event.preventDefault();
     setError('');
     setMessage('');
-      try {
+    try {
+      if (editingId) {
+        await api.updateMyLetter(editingId, { type, note });
+        setMessage(t('Letter request updated.'));
+      } else {
         await api.requestLetter({ type, note });
-        setNote('');
         setMessage(t('Request sent. HR will mark it ready or refused.'));
-        setTab('list');
-        load();
+      }
+      resetForm();
+      load();
     } catch (err) {
       setError(err.message);
     }
@@ -65,11 +97,11 @@ export function MeLetters() {
       tab={tab}
       onTab={setTab}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {tab === 'request' ? (
-        <SectionCard title={t('New letter request')}>
+        <SectionCard title={editingId ? t('Change letter request') : t('New letter request')}>
           <form className="grid" onSubmit={send}>
             <label>{t('Letter')}
               <select value={type} onChange={(event) => setType(event.target.value)}>
@@ -83,8 +115,8 @@ export function MeLetters() {
               <textarea value={note} onChange={(event) => setNote(event.target.value)} />
             </label>
             <div className="form-actions">
-              <button className="button" type="submit">{t('Request letter')}</button>
-              <button className="button button-quiet" type="button" onClick={() => setTab('list')}>{t('Cancel')}</button>
+              <button className="button" type="submit">{editingId ? t('Save changes') : t('Request letter')}</button>
+              <button className="button button-quiet" type="button" onClick={resetForm}>{t('Cancel')}</button>
             </div>
           </form>
         </SectionCard>
@@ -94,7 +126,7 @@ export function MeLetters() {
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>{t('Type')}</th><th>{t('Status')}</th><th>{t('File')}</th></tr>
+                  <tr><th>{t('Type')}</th><th>{t('Status')}</th><th>{t('File')}</th><th /></tr>
                 </thead>
                 <tbody>
                   {letters.map((letter) => (
@@ -106,6 +138,14 @@ export function MeLetters() {
                           ? <Link to={`/me/letters/${letter.id}`}>{t('Preview / download')}</Link>
                           : '—'}
                         {letter.reason ? <div className="hint">{letter.reason}</div> : null}
+                      </td>
+                      <td className="row-actions">
+                        {letter.status === 'pending' ? (
+                          <>
+                            <button className="button button-quiet" type="button" onClick={() => startEdit(letter)}>{t('Edit')}</button>
+                            <button className="button button-quiet button-danger-quiet" type="button" onClick={() => cancelLetter(letter)}>{t('Cancel request')}</button>
+                          </>
+                        ) : null}
                       </td>
                     </tr>
                   ))}

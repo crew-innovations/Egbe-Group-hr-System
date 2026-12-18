@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { PageSkeleton } from './Skeleton';
 
@@ -74,6 +74,66 @@ export function Payslips() {
     return workers.filter((worker) => !issued.has(String(worker.id)));
   }, [workers, payslips]);
 
+  const [editSlip, setEditSlip] = useState(null);
+  const slipFields = [
+    ['basic', 'Basic salary'],
+    ['allowHousing', 'Housing allowance'],
+    ['allowTransport', 'Transport allowance'],
+    ['allowFood', 'Food allowance'],
+    ['allowOther', 'Other allowance'],
+    ['overtimePay', 'Overtime'],
+    ['leavePay', 'Leave pay'],
+    ['advanceRecovery', 'Advance recovery (deduct)'],
+    ['otherDeductions', 'Other deductions (deduct)'],
+    ['unpaidDeduction', 'Unpaid leave (deduct)'],
+  ];
+  const slipNumber = (value) => Number(String(value ?? '').replace(/,/g, '')) || 0;
+  const editGross = editSlip
+    ? ['basic', 'allowHousing', 'allowTransport', 'allowFood', 'allowOther', 'overtimePay', 'leavePay']
+      .reduce((sum, key) => sum + slipNumber(editSlip[key]), 0)
+    : 0;
+  const editNet = editSlip
+    ? Math.max(0, editGross - slipNumber(editSlip.advanceRecovery) - slipNumber(editSlip.otherDeductions) - slipNumber(editSlip.unpaidDeduction))
+    : 0;
+
+  function openSlipEdit(row) {
+    const next = { id: row.id, workerId: row.workerId, workerName: row.workerName, period: row.period };
+    for (const [key] of slipFields) next[key] = String(row[key] ?? '0').replace(/^-/, '');
+    setEditSlip(next);
+    setTimeout(() => document.getElementById('payslip-edit')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  }
+
+  async function saveSlipEdit(event) {
+    event.preventDefault();
+    setBusyId(editSlip.workerId);
+    try {
+      const body = { workerId: editSlip.workerId, period: editSlip.period, issue: true };
+      for (const [key] of slipFields) body[key] = editSlip[key] || '0';
+      await api.generatePayslip(body);
+      toast.success(`Payslip for ${editSlip.workerName || 'worker'} (${editSlip.period}) updated.`);
+      setEditSlip(null);
+      load();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function removeSlip(row) {
+    if (!window.confirm(`Delete the ${row.period} payslip for ${row.workerName || 'this worker'}? The worker will no longer see it. This cannot be undone.`)) return;
+    setBusyId(row.workerId);
+    try {
+      await api.deletePayslip(row.id);
+      toast.success('Payslip deleted.');
+      load();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function issueForWorker(workerId) {
     setBusyId(workerId);
     setError('');
@@ -128,7 +188,7 @@ export function Payslips() {
         </>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
       {loading ? <PageSkeleton rows={6} /> : null}
 
       {!loading ? (
@@ -168,6 +228,15 @@ export function Payslips() {
                     </button>
                     <a className="button button-quiet" href={api.payslipPdfUrl(row.id, { download: true })}>{t('PDF')}</a>
                     <Link className="button button-quiet" to={`/hr/workers/${row.workerId}`}>{t('Profile')}</Link>
+                    <button className="button button-quiet" type="button" onClick={() => openSlipEdit(row)}>{t('Edit')}</button>
+                    <button
+                      className="button button-quiet button-danger-quiet"
+                      type="button"
+                      disabled={busyId === row.workerId}
+                      onClick={() => removeSlip(row)}
+                    >
+                      {t('Delete')}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -179,6 +248,34 @@ export function Payslips() {
             </tbody>
           </table>
         </div>
+      ) : null}
+
+      {editSlip ? (
+        <form id="payslip-edit" className="panel form-card" style={{ marginTop: '1rem' }} onSubmit={saveSlipEdit}>
+          <h2>{t('Edit payslip')} · {editSlip.workerName} · {editSlip.period}</h2>
+          <p className="hint">{t('Saving re-issues this payslip with the new amounts and notifies the worker.')}</p>
+          <div className="grid">
+            {slipFields.map(([key, label]) => (
+              <label key={key}>{t(label)}
+                <input
+                  inputMode="decimal"
+                  value={editSlip[key]}
+                  onChange={(e) => setEditSlip({ ...editSlip, [key]: e.target.value })}
+                />
+              </label>
+            ))}
+          </div>
+          <div className="facts">
+            <article className="fact"><span>{t('Gross')}</span><strong>{editGross.toFixed(2)}</strong></article>
+            <article className="fact"><span>{t('Net')}</span><strong>{editNet.toFixed(2)}</strong></article>
+          </div>
+          <div className="actions">
+            <button className="button" type="submit" disabled={busyId === editSlip.workerId}>
+              {busyId === editSlip.workerId ? t('Saving…') : t('Save & re-issue')}
+            </button>
+            <button className="button button-quiet" type="button" onClick={() => setEditSlip(null)}>{t('Cancel')}</button>
+          </div>
+        </form>
       ) : null}
 
       {!loading && workersWithoutSlip.length ? (

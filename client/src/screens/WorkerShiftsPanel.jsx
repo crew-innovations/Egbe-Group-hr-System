@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useT } from '../i18n';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 
 export function WorkerShiftsPanel({ workerId }) {
   const { t } = useT();
@@ -52,7 +52,7 @@ export function WorkerShiftsPanel({ workerId }) {
 
   return (
     <div className="stack">
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
       <p className="hint">
         Pending {pending.length} · Accepted {accepted.length} · Rejected {rejected.length}.{' '}
         <Link to={`/hr/shifts?worker=${workerId || ''}`}>{t('Open shifts')}</Link>

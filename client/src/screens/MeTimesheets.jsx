@@ -6,6 +6,7 @@ import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
 import { MyShiftsWeek } from './MyShiftsWeek';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 function todayIso() {
   const now = new Date();
@@ -113,7 +114,7 @@ export function MeTimesheets() {
         </>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
 
       {tab === 'roster' ? (
         <SectionCard title={t('Week shifts')} lede={t('Tap a shift for details, map, and accept/reject. Full month board is on My shifts.')}>

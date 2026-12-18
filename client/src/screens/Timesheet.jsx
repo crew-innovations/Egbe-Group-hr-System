@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT, statusLabel } from '../i18n';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 export function Timesheet() {
@@ -55,7 +55,7 @@ export function Timesheet() {
       <p className="lede">
         Status flow: <strong>draft</strong> → approve → <strong>approved</strong> → lock → <strong>locked</strong> (used by payroll & invoices).
       </p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
       <div className="facts">
         <article className="fact"><span>{t('Site')}</span><strong>{row.clientName} / {row.siteName}</strong></article>
         <article className="fact"><span>{t('In')}</span><strong>{row.timeIn ? new Date(row.timeIn).toLocaleString() : '—'}</strong></article>

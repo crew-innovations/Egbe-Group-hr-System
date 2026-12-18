@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { IconButton } from '../icons';
 import { SiteMapPicker } from './SiteMapPicker';
 import { PageSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 export function Site() {
   const { id } = useParams();
@@ -53,8 +54,8 @@ export function Site() {
           <p className="lede">Update the fence pin so workers can only clock inside this site.</p>
         </div>
       </div>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
       <form className="panel site-form" onSubmit={save}>
         <div className="site-form-fields">
           <label>{t('Name')}<input disabled={!user.caps.siteWrite} value={site.name} onChange={(e) => setSite({ ...site, name: e.target.value })} /></label>

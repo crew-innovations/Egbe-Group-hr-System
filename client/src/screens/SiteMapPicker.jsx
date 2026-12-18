@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../i18n';
+import { Notice } from '../toast';
 
 const defaultCenter = [25.2697, 55.3095];
 
@@ -227,7 +228,7 @@ export function SiteMapPicker({
   return (
     <div className="site-map-wrap site-map-wrap-full" ref={wrapRef}>
       <p className="hint">{disabled ? 'Site pin on the map.' : 'Click the map (or drag the pin) to set the exact site location.'}</p>
-      {tileError ? <p className="banner banner-bad">{tileError}</p> : null}
+      <Notice error={tileError} onShown={() => setTileError('')} />
       <div ref={mapRef} className="site-map" />
       {Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? (
         <p className="hint">Pin set · fence {Number(radiusM) || 150}m</p>

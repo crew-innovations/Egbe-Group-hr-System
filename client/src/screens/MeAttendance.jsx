@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ListShell } from '../components/ListShell';
 import { SectionCard } from '../components/DetailShell';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 function getWeekdays(t) {
@@ -41,6 +41,8 @@ export function MeAttendance() {
   const [error, setError] = useState('');
   const [draft, setDraft] = useState({ kind: 'paid', startDate: '', endDate: '', note: '' });
   const [busy, setBusy] = useState(false);
+  // Set while changing a still-pending leave request.
+  const [editingLeaveId, setEditingLeaveId] = useState(null);
 
   function loadCalendar() {
     setDays(null);
@@ -71,14 +73,37 @@ export function MeAttendance() {
   const absent = useMemo(() => (days || []).filter((d) => d.mark === 'A').length, [days]);
   const leaveDays = useMemo(() => (days || []).filter((d) => d.mark === 'L').length, [days]);
 
+  function resetLeaveForm() {
+    setEditingLeaveId(null);
+    setDraft({ kind: 'paid', startDate: '', endDate: '', note: '' });
+  }
+
+  async function cancelLeave(row) {
+    if (!window.confirm(t('Cancel this leave request?'))) return;
+    try {
+      await api.deleteMyLeave(row.id);
+      toast.success(t('Leave request cancelled.'));
+      if (editingLeaveId === row.id) resetLeaveForm();
+      window.dispatchEvent(new Event('egbe-queues'));
+      loadLeave();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
   async function requestLeave(event) {
     event.preventDefault();
     setError('');
     setBusy(true);
     try {
-      await api.requestLeave(draft);
-      toast.success(t('Leave sent to HR.'));
-      setDraft({ kind: 'paid', startDate: '', endDate: '', note: '' });
+      if (editingLeaveId) {
+        await api.updateMyLeave(editingLeaveId, draft);
+        toast.success(t('Leave request updated.'));
+      } else {
+        await api.requestLeave(draft);
+        toast.success(t('Leave sent to HR.'));
+      }
+      resetLeaveForm();
       window.dispatchEvent(new Event('egbe-queues'));
       loadLeave();
       loadCalendar();
@@ -118,7 +143,7 @@ export function MeAttendance() {
         </div>
       )}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
+      <Notice error={error} />
 
       <SectionCard title={t('Calendar')}>
         <div className="cal-legend">
@@ -164,7 +189,12 @@ export function MeAttendance() {
             <label>{t('Note')}<input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
           </div>
           <div className="form-actions">
-            <button className="button" type="submit" disabled={busy}>{busy ? t('Sending…') : t('Send to HR')}</button>
+            <button className="button" type="submit" disabled={busy}>
+              {busy ? t('Sending…') : editingLeaveId ? t('Save changes') : t('Send to HR')}
+            </button>
+            {editingLeaveId ? (
+              <button className="button button-quiet" type="button" onClick={resetLeaveForm}>{t('Cancel')}</button>
+            ) : null}
             <Link className="button button-quiet" to="/me/pay">{t('Pay balances')}</Link>
           </div>
         </form>
@@ -174,7 +204,7 @@ export function MeAttendance() {
         {pay?.requests?.length ? (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>{t('Dates')}</th><th>{t('Type')}</th><th>{t('Days')}</th><th>{t('Status')}</th></tr></thead>
+              <thead><tr><th>{t('Dates')}</th><th>{t('Type')}</th><th>{t('Days')}</th><th>{t('Status')}</th><th /></tr></thead>
               <tbody>
                 {pay.requests.map((row) => (
                   <tr key={row.id}>
@@ -182,6 +212,26 @@ export function MeAttendance() {
                     <td>{row.kind}</td>
                     <td>{row.days}</td>
                     <td><span className={`pill${row.status === 'approved' ? ' pill-wait' : row.status === 'refused' ? ' pill-bad' : ''}`}>{statusLabel(t, row.status)}</span></td>
+                    <td className="row-actions">
+                      {row.status === 'pending' ? (
+                        <>
+                          <button
+                            className="button button-quiet"
+                            type="button"
+                            onClick={() => {
+                              setEditingLeaveId(row.id);
+                              setDraft({ kind: row.kind || 'paid', startDate: row.startDate || '', endDate: row.endDate || '', note: row.note || '' });
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                          >
+                            {t('Edit')}
+                          </button>
+                          <button className="button button-quiet button-danger-quiet" type="button" onClick={() => cancelLeave(row)}>
+                            {t('Cancel request')}
+                          </button>
+                        </>
+                      ) : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>

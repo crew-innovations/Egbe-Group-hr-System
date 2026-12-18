@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { LangToggle, useT } from '../i18n';
 import { ThemeToggle } from '../theme';
 import { BootSkeleton } from './Skeleton';
+import { Notice } from '../toast';
 
 export function Login({ portal }) {
   const { user, loading, signIn } = useAuth();
@@ -73,7 +74,7 @@ export function Login({ portal }) {
             </div>
           </div>
           <h2>{office ? t('login.staff') : client ? t('login.client') : t('login.worker')}</h2>
-          {error ? <p className="banner banner-bad" role="alert">{error}</p> : null}
+          <Notice error={error} onShown={() => setError('')} />
           <label>{t('login.email')}<input name="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
           <label>{t('login.password')}<input name="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
           <button className="button" type="submit" disabled={busy}>{busy ? t('login.busy') : t('login.submit')}</button>

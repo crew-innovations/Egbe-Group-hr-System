@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useT } from '../i18n';
-import { useToast } from '../toast';
+import { Notice, useToast } from '../toast';
 import { PageSkeleton } from './Skeleton';
 
 const companyFields = [
@@ -76,8 +76,8 @@ export function Settings() {
       <p className="eyebrow">{t('common.control')}</p>
       <h1>{t('settings.title')}</h1>
       <p className="lede">{t('Your company address, TRN, VAT number, and bank details appear on tax invoices and contract PDFs.')}</p>
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       <form className="panel form-card" onSubmit={async (event) => {
         event.preventDefault();

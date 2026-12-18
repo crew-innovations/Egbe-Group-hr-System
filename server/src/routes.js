@@ -1241,6 +1241,13 @@ function publicPayslip(row) {
     allowOther: row.allow_other,
     overtimePay: row.overtime_pay,
     unpaidDeduction: row.unpaid_deduction,
+    advanceRecovery: row.advance_recovery,
+    otherDeductions: row.other_deductions,
+    leavePay: (() => {
+      let lines = row.lines;
+      if (typeof lines === 'string') { try { lines = JSON.parse(lines); } catch { lines = []; } }
+      return (Array.isArray(lines) ? lines : []).find((line) => line?.label === 'Leave pay')?.amount || '0';
+    })(),
     gross: row.gross,
     net: row.net,
     currency: row.currency || 'AED',
@@ -2773,7 +2780,7 @@ export function registerRoutes(app) {
     const status = String(req.query.status || '');
     const result = await query(
       `SELECT * FROM client_requests
-       ${status ? 'WHERE status = $1' : ''}
+       WHERE dismissed_at IS NULL ${status ? 'AND status = $1' : ''}
        ORDER BY created_at DESC, id DESC`,
       status ? [status] : [],
     );
@@ -2803,6 +2810,23 @@ export function registerRoutes(app) {
       [req.params.id, status, clientId],
     );
     res.json(publicClientRequest(saved.rows[0]));
+  });
+
+  app.delete('/api/client-requests/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.clientWrite) throw new HttpError(403, 'You cannot delete client requests.');
+    const found = await query(`SELECT * FROM client_requests WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That client request was not found.');
+    if (found.rows[0].job_order_id) {
+      throw new HttpError(400, 'This request already became a job order. Delete or close the job order first.');
+    }
+    // Website leads re-sync from WordPress, so a hard delete would come back. Dismiss instead: hidden for good.
+    await query(`UPDATE client_requests SET dismissed_at = now() WHERE id = $1`, [found.rows[0].id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'client_request.delete', entityType: 'client_request', entityId: found.rows[0].id,
+      before: { reference: found.rows[0].reference, company: found.rows[0].company },
+    });
+    res.json({ ok: true });
   });
 
   app.get('/api/candidates', async (req, res) => {
@@ -3340,6 +3364,94 @@ export function registerRoutes(app) {
       kind: 'letter',
     });
     res.status(201).json(publicLetter({ ...created.rows[0], worker_name: worker.name }));
+  });
+
+  // Worker edits / cancels their own letter request while HR has not acted on it.
+  app.patch('/api/me/letters/:id', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query(`SELECT * FROM letter_requests WHERE id = $1 AND worker_id = $2`, [req.params.id, worker.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That letter request was not found.');
+    if (found.rows[0].status !== 'pending') throw new HttpError(400, 'HR has already acted on this request, so it can no longer be changed.');
+    const type = req.body.type !== undefined ? String(req.body.type || '') : found.rows[0].type;
+    if (!letterTypes[type]) throw new HttpError(400, 'Choose a letter.');
+    const note = req.body.note !== undefined ? String(req.body.note || '').trim() : found.rows[0].note;
+    const saved = await query(
+      `UPDATE letter_requests SET type = $2, note = $3 WHERE id = $1 RETURNING *`,
+      [found.rows[0].id, type, note],
+    );
+    res.json(publicLetter({ ...saved.rows[0], worker_name: worker.name }));
+  });
+
+  app.delete('/api/me/letters/:id', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query(`SELECT * FROM letter_requests WHERE id = $1 AND worker_id = $2`, [req.params.id, worker.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That letter request was not found.');
+    if (found.rows[0].status !== 'pending') throw new HttpError(400, 'HR has already acted on this request, so it can no longer be cancelled.');
+    await query(`DELETE FROM letter_requests WHERE id = $1`, [found.rows[0].id]);
+    res.json({ ok: true });
+  });
+
+  // Worker withdraws their pending profile change.
+  app.delete('/api/me/profile-requests/:id', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query(`SELECT * FROM profile_requests WHERE id = $1 AND worker_id = $2`, [req.params.id, worker.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That request was not found.');
+    if (found.rows[0].status !== 'pending') throw new HttpError(400, 'HR has already decided this change.');
+    await query(`DELETE FROM profile_requests WHERE id = $1`, [found.rows[0].id]);
+    res.json({ ok: true });
+  });
+
+  // Worker edits / cancels their own pending leave.
+  app.patch('/api/me/leave/:id', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query(`SELECT * FROM leave_requests WHERE id = $1 AND worker_id = $2`, [req.params.id, worker.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That leave request was not found.');
+    const row = found.rows[0];
+    if (row.status !== 'pending') throw new HttpError(400, 'HR has already decided this leave, so it can no longer be changed.');
+    const kind = req.body.kind !== undefined ? (req.body.kind === 'unpaid' ? 'unpaid' : 'paid') : row.kind;
+    const startDate = req.body.startDate !== undefined ? String(req.body.startDate || '').trim() : row.start_date;
+    const endDate = req.body.endDate !== undefined ? String(req.body.endDate || startDate).trim() : row.end_date;
+    if (!startDate || !endDate) throw new HttpError(400, 'Choose the leave dates.');
+    const days = inclusiveDays(startDate, endDate);
+    if (!days) throw new HttpError(400, 'Enter a valid date range.');
+    if (kind === 'paid') {
+      const summary = await leaveMonthSummary(worker.id, startDate.slice(0, 7), worker.pay);
+      if (summary.paidTaken + days > summary.paidAllowed + 0.001) {
+        throw new HttpError(400, `Only ${summary.paidRemaining} paid leave day(s) remain this month.`);
+      }
+    }
+    const note = req.body.note !== undefined ? String(req.body.note || '').trim() : row.note;
+    const saved = await query(
+      `UPDATE leave_requests SET kind = $2, start_date = $3, end_date = $4, days = $5, note = $6 WHERE id = $1 RETURNING *`,
+      [row.id, kind, startDate, endDate, days, note],
+    );
+    res.json(publicLeave({ ...saved.rows[0], worker_name: worker.name }));
+  });
+
+  app.delete('/api/me/leave/:id', async (req, res) => {
+    const worker = await ownWorker(req.user);
+    const found = await query(`SELECT * FROM leave_requests WHERE id = $1 AND worker_id = $2`, [req.params.id, worker.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That leave request was not found.');
+    if (found.rows[0].status !== 'pending') throw new HttpError(400, 'HR has already decided this leave, so it can no longer be cancelled.');
+    await query(`DELETE FROM leave_requests WHERE id = $1`, [found.rows[0].id]);
+    res.json({ ok: true });
+  });
+
+  // Office removes a leave record. Approved leave feeds payroll, so only administrators may remove it.
+  app.delete('/api/leave/:id', async (req, res) => {
+    requirePortal(req.user);
+    if (!req.user.caps.requestManage) throw new HttpError(403, 'You cannot delete leave.');
+    const found = await query(`SELECT * FROM leave_requests WHERE id = $1`, [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That leave request was not found.');
+    if (found.rows[0].status === 'approved' && req.user.role !== 'administrator') {
+      throw new HttpError(400, 'Approved leave affects pay, so only an administrator can delete it.');
+    }
+    await query(`DELETE FROM leave_requests WHERE id = $1`, [found.rows[0].id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'leave.delete', entityType: 'leave', entityId: found.rows[0].id,
+      before: { workerId: found.rows[0].worker_id, startDate: found.rows[0].start_date, endDate: found.rows[0].end_date, status: found.rows[0].status },
+    });
+    res.json({ ok: true });
   });
 
   app.get('/api/requests', async (req, res) => {
@@ -4376,8 +4488,22 @@ export function registerRoutes(app) {
   app.delete('/api/contracts/:id', async (req, res) => {
     requirePortal(req.user);
     if (!req.user.caps.contractWrite) throw new HttpError(403, 'You cannot delete this contract.');
-    const removed = await query('DELETE FROM contracts WHERE id = $1', [req.params.id]);
-    if (!removed.rowCount) throw new HttpError(404, 'That contract was not found.');
+    const found = await query('SELECT * FROM contracts WHERE id = $1', [req.params.id]);
+    if (!found.rowCount) throw new HttpError(404, 'That contract was not found.');
+    const billed = await query(
+      `SELECT i.number FROM timesheet_lines tl JOIN invoices i ON i.id = tl.billed_invoice_id
+       WHERE tl.contract_id = $1 LIMIT 1`,
+      [found.rows[0].id],
+    );
+    if (billed.rowCount) {
+      throw new HttpError(400, `Hours under this contract are already billed on invoice ${billed.rows[0].number}. Set the contract to ended instead of deleting it.`);
+    }
+    await query('UPDATE job_orders SET contract_id = NULL WHERE contract_id = $1', [found.rows[0].id]);
+    await query('DELETE FROM contracts WHERE id = $1', [found.rows[0].id]);
+    await writeAudit({
+      actorId: req.user.id, action: 'contract.delete', entityType: 'contract', entityId: found.rows[0].id,
+      before: { clientId: found.rows[0].client_id, reference: found.rows[0].reference },
+    });
     res.json({ ok: true });
   });
 

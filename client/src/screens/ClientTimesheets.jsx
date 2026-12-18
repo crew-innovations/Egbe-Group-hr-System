@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { ListShell } from '../components/ListShell';
+import { Notice } from '../toast';
 
 export function ClientTimesheets() {
   const { t } = useT();
@@ -30,8 +31,8 @@ export function ClientTimesheets() {
         { key: 'pending', label: 'Awaiting your approval', value: pending, tone: 'amber' },
       ]}
     >
-      {error ? <p className="banner banner-bad">{error}</p> : null}
-      {message ? <p className="banner">{message}</p> : null}
+      <Notice error={error} onShown={() => setError('')} />
+      <Notice success={message} onShown={() => setMessage('')} />
 
       {!rows.length ? (
         <p className="empty-card">{t('No timesheets to review yet.')}</p>
