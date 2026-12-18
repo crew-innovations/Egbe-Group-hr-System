@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useT } from '../i18n';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
+import { useAuth } from '../auth';
 import { AuthImage } from '../components/AuthImage';
 import { DetailShell, SectionCard } from '../components/DetailShell';
 import { descriptorFromImage } from '../face';
@@ -97,6 +98,7 @@ function SiteRatesEditor({ rates, onChange, disabled }) {
 
 export function WorkerProfile({ creating = false }) {
   const { t } = useT();
+  const { user } = useAuth();
   const { id } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -207,6 +209,9 @@ export function WorkerProfile({ creating = false }) {
   }
 
   if (creating) {
+    if (!user.caps.workerEditIdentity) {
+      return <p className="page">{t('common.noAccess')}</p>;
+    }
     return (
       <DetailShell
         crumbs={[{ label: t('Workers'), to: '/hr/workers' }, { label: t('New') }]}

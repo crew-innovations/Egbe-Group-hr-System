@@ -460,10 +460,10 @@ export function Invoices() {
                     {t('Preview')}
                   </button>
                   <a className="button button-quiet" href={api.invoicePdfUrl(row.id, { download: true })}>{t('Download')}</a>
-                  {row.status === 'draft' || (isAdmin && Number(row.paidTotal || 0) <= 0) ? (
+                  {(canWrite || isAdmin) && (row.status === 'draft' || (isAdmin && Number(row.paidTotal || 0) <= 0)) ? (
                     <Link className="button button-quiet" to={`/hr/invoices/${row.id}?edit=1`}>{t('Edit')}</Link>
                   ) : null}
-                  {row.status === 'draft' || isAdmin ? (
+                  {(canWrite || isAdmin) && (row.status === 'draft' || isAdmin) ? (
                     <button className="button button-quiet button-danger-quiet" type="button" onClick={() => removeInvoice(row)}>
                       {t('Delete')}
                     </button>

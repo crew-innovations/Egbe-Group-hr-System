@@ -34,6 +34,7 @@ const Contract = lazy(() => import('./screens/Contract').then((m) => ({ default:
 const Contracts = lazy(() => import('./screens/Contracts').then((m) => ({ default: m.Contracts })));
 const ForgotPassword = lazy(() => import('./screens/ForgotPassword').then((m) => ({ default: m.ForgotPassword })));
 const Forbidden = lazy(() => import('./screens/Forbidden').then((m) => ({ default: m.Forbidden })));
+const NotFound = lazy(() => import('./screens/NotFound').then((m) => ({ default: m.NotFound })));
 const Invoice = lazy(() => import('./screens/Invoice').then((m) => ({ default: m.Invoice })));
 const Invoices = lazy(() => import('./screens/Invoices').then((m) => ({ default: m.Invoices })));
 const JobOrder = lazy(() => import('./screens/JobOrder').then((m) => ({ default: m.JobOrder })));
@@ -173,7 +174,7 @@ export function App() {
           <Route path="settings" element={<Settings />} />
           <Route path="guide" element={<SystemGuide />} />
           <Route path="audit" element={<Audit />} />
-          <Route path="*" element={<Forbidden />} />
+          <Route path="*" element={<NotFound homeTo="/hr" />} />
         </Route>
         <Route path="/me" element={<Gate portal="me"><MeShell /></Gate>}>
           <Route index element={<MeHome />} />
@@ -189,6 +190,7 @@ export function App() {
           <Route path="letters" element={<MeLetters />} />
           <Route path="letters/:id" element={<LetterPage back="/me/letters" />} />
           <Route path="announcements" element={<MeAnnouncements />} />
+          <Route path="*" element={<NotFound homeTo="/me" />} />
         </Route>
         <Route path="/client" element={<Gate portal="client"><ClientShell /></Gate>}>
           <Route index element={<ClientHome />} />
@@ -206,6 +208,7 @@ export function App() {
           <Route path="recruitment/requests/new" element={<ClientRecruitmentRequestNew />} />
           <Route path="recruitment/requests/:id" element={<ClientRecruitmentRequestDetail />} />
           <Route path="recruitment/finance" element={<ClientRecruitmentFinance />} />
+          <Route path="*" element={<NotFound homeTo="/client" />} />
         </Route>
         <Route path="/" element={<Navigate to="/hr/login" replace />} />
         <Route path="*" element={<Navigate to="/hr/login" replace />} />

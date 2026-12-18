@@ -128,23 +128,22 @@ export function SystemGuide() {
             <div className="guide-portal-grid">
               <div className="guide-portal">
                 <strong>{t('Office HR')}</strong>
-                <p>Staff run hiring, roster, attendance, pay, and billing.</p>
+                <p>{t('Staff run hiring, roster, attendance, pay, and billing.')}</p>
                 <code>/hr/login</code>
               </div>
               <div className="guide-portal">
                 <strong>{t('Worker')}</strong>
-                <p>People clock in/out, see hours, pay, documents, and letters.</p>
+                <p>{t('People clock in/out, see hours, pay, documents, and letters.')}</p>
                 <code>/me/login</code>
               </div>
               <div className="guide-portal">
                 <strong>{t('Client')}</strong>
-                <p>Customers request hires, review anonymous candidates, timesheets, and invoices.</p>
+                <p>{t('Customers request hires, review anonymous candidates, timesheets, and invoices.')}</p>
                 <code>/client/login</code>
               </div>
             </div>
             <p className="hint" style={{ marginTop: '0.75rem' }}>
-              The same account can stay signed in on <strong>multiple devices/browsers</strong> at once (up to eight sessions per portal). On one computer you can also keep <strong>Office, Client, and Worker</strong> portals signed in together, and use different accounts in different browser tabs.
-              Office, worker, and client sessions are separate — open them in different tabs without kicking each other out.
+              {t('guide.sessionsHint')}
             </p>
           </article>
 
@@ -195,8 +194,8 @@ export function SystemGuide() {
             <Flow
               steps={[
                 { title: 'Open Staff access', body: 'Only administrators (Staff manage) can create office logins. Staff do not self-register.', to: '/hr/staff', cta: 'Open Staff access' },
-                { title: 'Name, email, password, role', body: 'Roles: HR, Recruiter, PRO, Payroll, Finance, Operations, Supervisor.' },
-                { title: 'Teammate signs in', body: 'They use /hr/login. Same person can stay signed in on up to two browsers/devices.' },
+                { title: 'Name, email, password, role', body: 'Roles: HR, Recruiter, PRO, Payroll, Finance, Sales, Operations, Supervisor, Auditor.' },
+                { title: 'Teammate signs in', body: 'They use /hr/login. Same person can stay signed in on up to eight browsers/devices.' },
                 { title: 'Worker logins are separate', body: 'Create those from the worker profile → Account, then they use /me/login.' },
               ]}
             />

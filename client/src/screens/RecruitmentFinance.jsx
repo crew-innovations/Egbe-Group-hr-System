@@ -243,7 +243,7 @@ export function RecruitmentFinance() {
                       refundPolicy: 'refund_if_no_selection',
                       termsText: form.termsText,
                     });
-                    setMessage(t('Agreement created. Form cleared — see the list below. Client must accept before profiles are shared.'));
+                    setMessage(t('Agreement created. Form cleared — see the list below. The client can accept it at any time; sharing candidates does not require acceptance first.'));
                     load();
                   } catch (err) {
                     setError(err.message);

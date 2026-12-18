@@ -24,9 +24,17 @@ const companyFields = [
   { key: 'bankSwift', label: 'SWIFT / BIC' },
 ];
 
-const payrollKeys = [
-  'deductionCapPercent', 'vatPercent', 'standardDayHours', 'ramadanDayHours', 'otFlagHours',
-  'dayFlagHours', 'emiratiMinBasic', 'partTimeMinHours', 'wpsOnTimePercent', 'selfieRetentionDays',
+const payrollFields = [
+  { key: 'deductionCapPercent', label: 'Deduction limit (%)' },
+  { key: 'vatPercent', label: 'VAT (%)' },
+  { key: 'standardDayHours', label: 'Standard day hours' },
+  { key: 'ramadanDayHours', label: 'Ramadan day hours' },
+  { key: 'otFlagHours', label: 'Overtime flag hours' },
+  { key: 'dayFlagHours', label: 'Day flag hours' },
+  { key: 'emiratiMinBasic', label: 'Emirati minimum basic (AED)' },
+  { key: 'partTimeMinHours', label: 'Part-time minimum hours / week' },
+  { key: 'wpsOnTimePercent', label: 'WPS on-time (%)' },
+  { key: 'selfieRetentionDays', label: 'Selfie retention (days)' },
 ];
 
 const attendanceFields = [
@@ -130,12 +138,12 @@ export function Settings() {
           <>
             <h2>{t('UAE / payroll')}</h2>
             <div className="grid">
-              {payrollKeys.map((key) => (
-                <label key={key}>{key}
+              {payrollFields.map((field) => (
+                <label key={field.key}>{t(field.label)}
                   <input
-                    value={data[key] ?? ''}
+                    value={data[field.key] ?? ''}
                     disabled={!canEditPayroll}
-                    onChange={(e) => setData({ ...data, [key]: e.target.value })}
+                    onChange={(e) => setData({ ...data, [field.key]: e.target.value })}
                   />
                 </label>
               ))}

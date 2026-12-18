@@ -129,7 +129,7 @@ export function Home() {
         <p className="home-lede">{t('home.lede', { role: t(user.roleLabel || user.role || 'Staff') })}</p>
         <div className="hero-dash-actions">
           {user.caps.workerEditIdentity ? <Link className="button" to="/hr/workers/new">{t('home.addWorker')}</Link> : null}
-          {user.caps.clientRead ? <Link className="button button-quiet" to="/hr/job-orders">{t('home.newJobOrder')}</Link> : null}
+          {(user.caps.clientWrite || user.caps.roster) ? <Link className="button button-quiet" to="/hr/job-orders">{t('home.newJobOrder')}</Link> : null}
           {user.caps.candidateWrite ? <Link className="button button-quiet" to="/hr/candidates">{t('nav.candidates')}</Link> : null}
           {(user.caps.workerEditPay || user.caps.requestManage || user.caps.clientRead) ? <Link className="button button-quiet" to="/hr/finance">{t('common.finance')}</Link> : null}
         </div>
