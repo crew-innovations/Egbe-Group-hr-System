@@ -3085,11 +3085,18 @@ export function registerMoneyRoutes(app, ctx) {
       .filter((line) => money(line.amount) > 0 || line.description);
 
     if (!invoiceLines.length) throw new HttpError(400, 'Add at least one invoice line.');
-    const negativeLine = invoiceLines.find((line) => (
-      line.hours <= 0 || line.hours > 31 || money(line.billRate) < 0 || money(line.amount) < 0
-    ));
+    const negativeLine = invoiceLines.find((line) => {
+      if (money(line.billRate) < 0 || money(line.amount) < 0) return true;
+      if (proRata) return line.hours <= 0 || line.hours > 31;
+      return line.hours < 0;
+    });
     if (negativeLine) {
-      throw new HttpError(400, `"${negativeLine.description}" needs duty days between 1 and 31, with a non-negative rate and amount.`);
+      throw new HttpError(
+        400,
+        proRata
+          ? `"${negativeLine.description}" needs duty days between 1 and 31, with a non-negative rate and amount.`
+          : `"${negativeLine.description}" has a negative days/hours, rate or amount. Please enter positive numbers.`,
+      );
     }
     if (req.body.vat !== undefined && req.body.vat !== '' && money(req.body.vat) < 0) {
       throw new HttpError(400, 'VAT cannot be negative.');
@@ -3385,9 +3392,18 @@ export function registerMoneyRoutes(app, ctx) {
         };
       }).filter((line) => line.amount > 0 || line.description);
       if (!lines.length) throw new HttpError(400, 'Keep at least one invoice line.');
-      const negative = lines.find((line) => line.hours <= 0 || line.hours > 31 || line.billRate < 0 || line.amount < 0);
+      const negative = lines.find((line) => {
+        if (line.billRate < 0 || line.amount < 0) return true;
+        if (proRata) return line.hours <= 0 || line.hours > 31;
+        return line.hours < 0;
+      });
       if (negative) {
-        throw new HttpError(400, `"${negative.description}" needs duty days between 1 and 31, with a non-negative rate and amount.`);
+        throw new HttpError(
+          400,
+          proRata
+            ? `"${negative.description}" needs duty days between 1 and 31, with a non-negative rate and amount.`
+            : `"${negative.description}" has a negative days/hours, rate or amount. Please enter positive numbers.`,
+        );
       }
     }
     const subtotal = lines
@@ -3785,15 +3801,16 @@ export function registerMoneyRoutes(app, ctx) {
     const gross = basic + allowHousing + allowTransport + allowFood + allowOther + overtimePay + leavePay;
     const net = Math.max(0, gross - advanceRecovery - otherDeductions - unpaidDeduction);
     const issue = req.body.issue !== false;
-    if (issue && basic <= 0) {
-      throw new HttpError(400, 'Cannot issue a payslip with no basic salary.');
+    // Block empty AED 0.00 issues; allow shift/OT/allowance-only payslips with no basic.
+    if (issue && gross <= 0) {
+      throw new HttpError(400, 'Cannot issue a payslip with nothing to pay.');
     }
     const settings = await getSettings();
     const capPercent = Number(settings.deductionCapPercent || 50);
-    const wage = money(worker.pay?.basic) || basic;
+    const wage = money(worker.pay?.basic) || basic || gross;
     const cap = wage * (capPercent / 100);
-    const cappedDeductions = otherDeductions + unpaidDeduction;
-    if (wage > 0 && cappedDeductions > cap + 0.001) {
+    // Cap voluntary "other" deductions only — unpaid leave is not earned wage.
+    if (wage > 0 && otherDeductions > cap + 0.001) {
       throw new HttpError(
         400,
         `Deductions are capped at ${capPercent}% of wage (max AED ${moneyText(cap)}).`,

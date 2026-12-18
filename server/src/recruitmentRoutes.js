@@ -1904,7 +1904,11 @@ export function registerRecruitmentRoutes(app, ctx) {
       );
       return res.json({ agreements: result.rows.map(mapAgreement) });
     }
-    requireRecruitmentFinance(req.user);
+    // Fee agreements: recruitment read/finance only (not bare candidateRead / payroll).
+    requirePortal(req.user);
+    if (!req.user.caps.recruitmentRead && !req.user.caps.recruitmentFinance) {
+      throw new HttpError(403, 'You do not have access to recruitment fees.');
+    }
     const result = await query(
       `SELECT a.*, c.legal_name AS client_name FROM recruitment_agreements a
        JOIN clients c ON c.id = a.client_id
@@ -2150,7 +2154,11 @@ export function registerRecruitmentRoutes(app, ctx) {
       );
       return res.json({ invoices: result.rows.map(mapInvoice) });
     }
-    requireRecruitmentFinance(req.user);
+    // Fee invoices: recruitment read/finance only (not bare candidateRead / payroll).
+    requirePortal(req.user);
+    if (!req.user.caps.recruitmentRead && !req.user.caps.recruitmentFinance) {
+      throw new HttpError(403, 'You do not have access to recruitment fees.');
+    }
     const result = await query(
       `SELECT i.*, c.legal_name AS client_name FROM recruitment_invoices i
        JOIN clients c ON c.id = i.client_id

@@ -224,10 +224,15 @@ export function Invoices() {
       const badLine = draft.lines.find((line) => {
         if (!line.description && !line.amount) return false;
         const hours = Number(line.hours || 0);
-        return hours <= 0 || hours > 31;
+        if (draft.format === PRORATA) return hours <= 0 || hours > 31;
+        return hours < 0;
       });
       if (badLine) {
-        throw new Error('Duty days must be between 1 and 31 on each invoice line.');
+        throw new Error(
+          draft.format === PRORATA
+            ? 'Duty days must be between 1 and 31 on each invoice line.'
+            : 'Hours cannot be negative on an invoice line.',
+        );
       }
       const totals = totalsFromLines(draft.lines, draft.vat, workingDays, totalsOpts(draft));
       const body = {

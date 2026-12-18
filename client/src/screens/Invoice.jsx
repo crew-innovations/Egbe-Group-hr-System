@@ -86,11 +86,19 @@ export function Invoice() {
     setSaving(true);
     try {
       if (!linesLocked) {
+        const proRata = invoice.format === 'monthly_prorata';
         const badLine = edit.lines.find((line) => {
           const hours = Number(line.hours || 0);
-          return hours <= 0 || hours > 31;
+          if (proRata) return hours <= 0 || hours > 31;
+          return hours < 0;
         });
-        if (badLine) throw new Error('Duty days must be between 1 and 31 on each invoice line.');
+        if (badLine) {
+          throw new Error(
+            proRata
+              ? 'Duty days must be between 1 and 31 on each invoice line.'
+              : 'Hours cannot be negative on an invoice line.',
+          );
+        }
       }
       const body = {
         number: edit.number,
